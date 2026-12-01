@@ -1,0 +1,1074 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 2,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "9aadc2b70",
+      "ids": [
+        "B09"
+      ],
+      "sha": "9aadc2b7073df133b665c1943b2f5ea804be76ed",
+      "subject": "tests: drop the legacy copy and the rapid switch script",
+      "files": [
+        {
+          "path": "tests/legacy/makefile",
+          "hunks": [
+            "@@ -1,13 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/area.c",
+          "hunks": [
+            "@@ -1,89 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/structures.c",
+          "hunks": [
+            "@@ -1,404 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/tests.m",
+          "hunks": [
+            "@@ -1,74 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_rapid_switch.py",
+          "hunks": [
+            "@@ -1,210 +0,0 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "86215d616",
+      "ids": [
+        "B09"
+      ],
+      "sha": "86215d616694351f7315acf369cbd1198cf1c82e",
+      "subject": "tests: cover zoom, windowed and native fullscreen, expose and pip",
+      "files": [
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -667,3 +667,281 @@ ANGRY_TEST(findsScratchpadWindowByLabel)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -333,10 +333,21 @@ static int64_t tests_bridged_window_management_operation(void *operation)",
+            "@@ -489,6 +500,64 @@ static uint32_t angry_test_window(void)",
+            "@@ -1080,7 +1149,23 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -1130,6 +1215,10 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "509e24118",
+      "ids": [
+        "B09"
+      ],
+      "sha": "509e24118a32860d29e7c675e332a16454ef782a",
+      "subject": "tests: name the condition that broke in a compound assertion",
+      "files": [
+        {
+          "path": "tests/src/angry_application_tests.c",
+          "hunks": [
+            "@@ -8,7 +8,7 @@ ANGRY_TEST(createsApplicationInstanceFromCurrentProcess) {",
+            "@@ -150,7 +150,7 @@ ANGRY_TEST(postsMenuOpenedEventCarryingApplicationPid) {",
+            "@@ -160,7 +160,7 @@ ANGRY_TEST(postsMenuClosedEventCarryingApplicationPid) {",
+            "@@ -170,7 +170,7 @@ ANGRY_TEST(postsWindowMinimizedEventCarryingContext) {",
+            "@@ -180,7 +180,7 @@ ANGRY_TEST(postsWindowDeminimizedEventCarryingContext) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_display_manager_tests.c",
+          "hunks": [
+            "@@ -7,7 +7,9 @@ ANGRY_TEST(queriesAllActiveDisplaysToJsonStream) {",
+            "@@ -17,7 +19,11 @@ ANGRY_TEST(managesDisplayLabelsSettingAndQueryingAndRemoving) {",
+            "@@ -46,7 +52,9 @@ ANGRY_TEST(evaluatesDisplayCoordinateComparatorAcrossAxes) {",
+            "@@ -57,7 +65,10 @@ ANGRY_TEST(calculatesDisplayArrangementWithCustomSortOrders) {",
+            "@@ -78,20 +89,26 @@ ANGRY_TEST(resolvesPreviousAndNextDisplayOtherThanCurrent) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_display_space_tests.c",
+          "hunks": [
+            "@@ -5,25 +5,33 @@",
+            "@@ -32,7 +40,10 @@ ANGRY_TEST(serializesDisplayPropertiesToJsonStream) {",
+            "@@ -41,7 +52,9 @@ ANGRY_TEST(serializesIndividualDisplayPropertyFields) {",
+            "@@ -64,7 +77,9 @@ ANGRY_TEST(resolvesDisplayBoundsConstrainedWithExternalBarPadding) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_serialize_tests.c",
+          "hunks": [
+            "@@ -84,5 +84,7 @@ ANGRY_TEST(rejectsTruncatedFieldHeaderInEventData) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_layout_store_tests.m",
+          "hunks": [
+            "@@ -6,13 +6,17 @@",
+            "@@ -27,14 +31,18 @@",
+            "@@ -47,15 +55,19 @@",
+            "@@ -65,14 +77,18 @@",
+            "@@ -87,11 +103,15 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_message_tests.c",
+          "hunks": [
+            "@@ -7,27 +7,35 @@ ANGRY_TEST(advancesTokenPointerAndExtractsTokenText) {",
+            "@@ -36,7 +44,9 @@ ANGRY_TEST(evaluatesTokenIsPositiveIntegerForValidAndInvalidStrings) {",
+            "@@ -45,7 +55,9 @@ ANGRY_TEST(evaluatesTokenIsHexadecimalForPrefixedNumbers) {",
+            "@@ -54,15 +66,19 @@ ANGRY_TEST(evaluatesTokenIsFloatForValidFloatingPointNumbers) {",
+            "@@ -72,21 +88,31 @@ ANGRY_TEST(parsesKeyValuePairExtractingKeyAndValueAndExclusion) {",
+            "@@ -96,7 +122,9 @@ ANGRY_TEST(parsesLabelValidatingReservedIdentifiers) {",
+            "@@ -106,7 +134,9 @@ ANGRY_TEST(parsesPropertiesFromCommaSeparatedToken) {",
+            "@@ -116,7 +146,9 @@ ANGRY_TEST(parsesDisplaySelectorForIndexAndDirections) {",
+            "@@ -126,7 +158,9 @@ ANGRY_TEST(parsesSpaceSelectorForIndexAndRelativeSelectors) {",
+            "@@ -146,7 +180,9 @@ ANGRY_TEST(parsesInsertSelectorForCardinalDirectionsAndStack) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -2,7 +2,7 @@ ANGRY_TEST(allocatesAndPushesElementsIntoStretchBuffer)",
+            "@@ -12,7 +12,7 @@ ANGRY_TEST(deletesElementFromStretchBufferDecreasingLength)",
+            "@@ -23,7 +23,7 @@ ANGRY_TEST(allocatesAndPushesElementsIntoTemporaryStretchBuffer)",
+            "@@ -33,7 +33,7 @@ ANGRY_TEST(deletesElementFromTemporaryStretchBufferDecreasingLength)",
+            "@@ -49,7 +49,7 @@ ANGRY_TEST(expandsTemporaryStorageBufferInPlace)",
+            "@@ -73,7 +73,9 @@ ANGRY_TEST(readsNonZeroMonotonicCpuTimerTicks)",
+            "@@ -122,7 +124,7 @@ ANGRY_TEST(returnsNullWhenSearchingInNonexistentLibrary)",
+            "@@ -134,7 +136,7 @@ ANGRY_TEST(populatesLegacyCurrentUserLaunchdPlistPath)",
+            "@@ -150,7 +152,10 @@ ANGRY_TEST(executesSimpleBinaryViaSafeExecReturningZero)",
+            "@@ -281,15 +286,13 @@ ANGRY_TEST(computesEaseInOutCircBoundaryValues)",
+            "@@ -303,7 +306,7 @@ ANGRY_TEST(copiesCfStringToHeapAllocatedCString)",
+            "@@ -312,7 +315,7 @@ ANGRY_TEST(copiesHeapStringAccurately)",
+            "@@ -322,25 +325,25 @@ ANGRY_TEST(clampsCornerRadiiToHalfDimensionBoundary)",
+            "@@ -372,7 +375,9 @@ ANGRY_TEST(resolvesConfigurationFileUnderXdgConfigHome)",
+            "@@ -430,8 +435,9 @@ ANGRY_TEST(terminatesWithExitFailureOnError)",
+            "@@ -444,8 +450,9 @@ ANGRY_TEST(terminatesWithExitSuccessOnRequire)",
+            "@@ -467,7 +474,7 @@ ANGRY_TEST(populatesLaunchdServicePlist)",
+            "@@ -487,7 +494,9 @@ ANGRY_TEST(installsServiceInternalToFile)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mission_control_tests.c",
+          "hunks": [
+            "@@ -30,28 +30,36 @@ ANGRY_TEST(postsSpaceCreatedEventCarryingSpaceId) {",
+            "@@ -101,10 +109,6 @@ ANGRY_TEST(returnsCachedMissionControlStateWhenCalledWithinFiftyMilliseconds) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mouse_tests.c",
+          "hunks": [
+            "@@ -4,7 +4,11 @@",
+            "@@ -22,7 +26,13 @@ ANGRY_TEST(populatesMouseWindowInfoCalculatingDeltasAndFlags) {",
+            "@@ -104,7 +114,9 @@ ANGRY_TEST(swapsWindowsBetweenNodesUpdatingInsertionPoints) {",
+            "@@ -115,7 +127,9 @@ ANGRY_TEST(consumesMouseClickWhenModifiersMatchAndFreesOnRelease) {",
+            "@@ -127,7 +141,7 @@ ANGRY_TEST(stacksWindowIntoDestinationNodeOnMouseDropActionStack) {",
+            "@@ -142,15 +156,17 @@ ANGRY_TEST(warpsWindowBetweenSiblingsWithMatchingSplitSwappingNodes) {",
+            "@@ -186,7 +202,9 @@ ANGRY_TEST(handlesDockSwipeGestureBeganAndEndedEvents) {",
+            "@@ -201,7 +219,9 @@ ANGRY_TEST(swapsWindowsAcrossDifferentSpacesUpdatingManagedTable) {",
+            "@@ -213,7 +233,9 @@ ANGRY_TEST(warpsWindowBetweenSiblingsWithDifferentSplitModifyingParent) {",
+            "@@ -234,7 +256,7 @@ ANGRY_TEST(handlesZoomedNodeOnMouseDropActionStack) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_process_tests.c",
+          "hunks": [
+            "@@ -30,7 +30,7 @@ ANGRY_TEST(createsProcessInstanceForCurrentProcess) {",
+            "@@ -53,7 +53,9 @@ ANGRY_TEST(findsProcessInProcessManagerTable) {",
+            "@@ -79,7 +81,9 @@ ANGRY_TEST(handlesProcessLaunchEventInProcessHandler) {",
+            "@@ -127,7 +131,9 @@ ANGRY_TEST(handlesProcessTerminatedEventMarkingProcessTerminated) {",
+            "@@ -155,5 +161,7 @@ ANGRY_TEST(addsRunningProcessesAndCachesFinderPsn) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_rule_tests.c",
+          "hunks": [
+            "@@ -21,7 +21,7 @@ ANGRY_TEST(serializesRuleConfigurationWithLabelAndEscapedStringsToJsonStream) {",
+            "@@ -33,7 +33,7 @@ ANGRY_TEST(serializesRuleConfigurationWithoutOptionalStringsUsingEmptyDefaults)",
+            "@@ -42,49 +42,61 @@ ANGRY_TEST(copiesDisplayIdentifierAndFollowSpaceWhenFollowSpaceFlagSet) {",
+            "@@ -93,21 +105,28 @@ ANGRY_TEST(preservesDestinationPropertyWhenSourcePropertyIsUndecided) {",
+            "@@ -128,7 +147,7 @@ ANGRY_TEST(replacesExistingRuleWhenAddingRuleWithIdenticalLabel) {",
+            "@@ -142,7 +161,7 @@ ANGRY_TEST(removesRuleByIndexFromWindowManagerBuffer) {",
+            "@@ -161,7 +180,7 @@ ANGRY_TEST(removesRuleByLabelFromWindowManagerBuffer) {",
+            "@@ -178,7 +197,10 @@ ANGRY_TEST(combinesStickyMffAndFullscreenProperties) {",
+            "@@ -242,7 +264,9 @@ ANGRY_TEST(returnsFalseWhenReapplyingByNonexistentLabel) {",
+            "@@ -254,5 +278,7 @@ ANGRY_TEST(setsRuleFlagInRuleBitmask) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_sa_tests.m",
+          "hunks": [
+            "@@ -14,8 +14,9 @@ - (BOOL)mock_terminate",
+            "@@ -47,7 +48,9 @@ - (BOOL)mock_terminate",
+            "@@ -61,7 +64,9 @@ - (BOOL)mock_terminate",
+            "@@ -113,7 +118,9 @@ - (BOOL)mock_terminate",
+            "@@ -135,7 +142,10 @@ - (BOOL)mock_terminate",
+            "@@ -147,8 +157,9 @@ - (BOOL)mock_terminate",
+            "@@ -170,7 +181,9 @@ - (BOOL)mock_terminate",
+            "@@ -201,7 +214,9 @@ - (BOOL)mock_terminate",
+            "@@ -213,7 +228,10 @@ - (BOOL)mock_terminate",
+            "@@ -228,7 +246,9 @@ - (BOOL)mock_terminate"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_signal_tests.c",
+          "hunks": [
+            "@@ -37,7 +37,7 @@ ANGRY_TEST(replacesSignalWhenAddingWithDuplicateLabel) {",
+            "@@ -51,7 +51,9 @@ ANGRY_TEST(removesSignalByIndexAcrossGlobalSignalTypes) {",
+            "@@ -71,7 +73,9 @@ ANGRY_TEST(removesSignalByLabelFromSignalEventBuffer) {",
+            "@@ -95,7 +99,7 @@ ANGRY_TEST(serializesSignalListToJsonStream) {",
+            "@@ -114,7 +118,7 @@ ANGRY_TEST(serializesEmptySignalListAsEmptyJsonArray) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -20,7 +20,9 @@ ANGRY_TEST(comparesViewsUsingKeyEquality) {",
+            "@@ -29,7 +31,9 @@ ANGRY_TEST(queriesSpaceToJsonStream) {",
+            "@@ -39,7 +43,9 @@ ANGRY_TEST(queriesSpacesForWindowToJsonStream) {",
+            "@@ -48,15 +54,19 @@ ANGRY_TEST(queriesSpacesForDisplayToJsonStream) {",
+            "@@ -91,7 +101,11 @@ ANGRY_TEST(managesSpaceLabelsSettingAndQueryingAndRemoving) {",
+            "@@ -101,7 +115,9 @@ ANGRY_TEST(configuresSpaceLayoutAndValidates) {",
+            "@@ -110,15 +126,20 @@ ANGRY_TEST(configuresGapForSpaceWithAbsAndRelTypes) {",
+            "@@ -146,15 +167,14 @@ ANGRY_TEST(configuresAllPaddingDimensionsForAllSpaces) {",
+            "@@ -165,31 +185,40 @@ ANGRY_TEST(configuresPaddingForSpaceWithAbsAndRelTypes) {",
+            "@@ -199,7 +228,9 @@ ANGRY_TEST(tilesWindowOnSpaceWithInsertionPoint) {",
+            "@@ -223,7 +254,9 @@ ANGRY_TEST(togglesWindowSplitDirectionInBspSubtree) {",
+            "@@ -235,13 +268,17 @@ ANGRY_TEST(resolvesPreviousAndNextSpaceOtherThanCurrent) {",
+            "@@ -254,23 +291,29 @@ ANGRY_TEST(swapsSpaceWithSpaceOnSameAndCrossDisplay) {",
+            "@@ -284,7 +327,9 @@ ANGRY_TEST(destroysSpaceDetectingMissingAndInvalidSrc) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_tests.c",
+          "hunks": [
+            "@@ -65,7 +65,9 @@ ANGRY_TEST(removesKeyAndCleansEntryFromTable)",
+            "@@ -82,7 +84,9 @@ ANGRY_TEST(preservesUnremovedKeysAfterPartialDeletion)",
+            "@@ -92,7 +96,9 @@ ANGRY_TEST(ignoresDuplicateAddWhenKeyAlreadyExists)",
+            "@@ -156,7 +162,7 @@ ANGRY_TEST(splitsParentAreaEquallyWithSpecifiedGapOnVerticalAxis)",
+            "@@ -165,7 +171,7 @@ ANGRY_TEST(splitsParentAreaAsymmetricallyOnHorizontalAxis)",
+            "@@ -184,7 +190,7 @@ ANGRY_TEST(allocatesMinimumDimensionWhenSplitRatioIsExtremelySmall)",
+            "@@ -193,7 +199,7 @@ ANGRY_TEST(allocatesMinimumDimensionWhenSplitRatioIsExtremelyLarge)",
+            "@@ -235,7 +241,7 @@ ANGRY_TEST(swapsWindowIdsBetweenTwoBspNodesPreservingTreeStructure)",
+            "@@ -245,7 +251,7 @@ ANGRY_TEST(mirrorsBspTreeHorizontallyInvertingChildOrder)",
+            "@@ -255,7 +261,7 @@ ANGRY_TEST(mirrorsBspTreeVerticallyInvertingChildOrder)",
+            "@@ -268,7 +274,7 @@ ANGRY_TEST(promotesSiblingToRootWhenRemovingLeafFromTwoNodeTree)",
+            "@@ -314,7 +320,9 @@ ANGRY_TEST(updatesLastGestureTimeOnVerticalGestureEnd)",
+            "@@ -328,7 +336,7 @@ ANGRY_TEST(capturesFrontmostWindowAndSpaceStateOnMissionControlEnter)",
+            "@@ -343,7 +351,7 @@ ANGRY_TEST(maintainsIdempotencyWhenMissionControlStateAlreadyRecorded)",
+            "@@ -454,7 +462,7 @@ ANGRY_TEST(rotatesBspNodeNinetyDegreesTogglingSplitAxis)",
+            "@@ -463,7 +471,7 @@ ANGRY_TEST(rotatesBspNodeOneEightyDegreesInvertingRatioAndChildren)",
+            "@@ -472,7 +480,7 @@ ANGRY_TEST(rotatesBspNodeTwoSeventyDegreesTogglingSplitAxis)",
+            "@@ -497,7 +505,7 @@ ANGRY_TEST(stacksWindowOnLeafNodePlacingItAtFrontOfOrder)",
+            "@@ -514,7 +522,7 @@ ANGRY_TEST(combinesRuleEffectsClampingOpacityToUnitInterval)",
+            "@@ -523,7 +531,7 @@ ANGRY_TEST(combinesRuleEffectsPreservingScratchpadIdentifier)",
+            "@@ -532,7 +540,7 @@ ANGRY_TEST(parsesRgbaColorFromHexWithAlphaChannel)",
+            "@@ -580,7 +588,7 @@ ANGRY_TEST(escapesSpecialCharactersForJsonSerialization)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_view_tests.c",
+          "hunks": [
+            "@@ -56,7 +56,10 @@ ANGRY_TEST(allocatesAndPopulatesWindowListFromLeafNodes) {",
+            "@@ -78,7 +81,9 @@ ANGRY_TEST(serializesBspViewPropertiesToJsonStream) {",
+            "@@ -94,5 +99,7 @@ ANGRY_TEST(displaysAndDestroysInsertFeedbackWindow) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -38,7 +38,9 @@ ANGRY_TEST(swapsHiddenTabIntoNode)",
+            "@@ -109,7 +111,9 @@ ANGRY_TEST(appliesGeneralRuleEffectsToWindow)",
+            "@@ -142,7 +146,9 @@ ANGRY_TEST(togglesGlobalWindowOpacityState)",
+            "@@ -178,7 +184,9 @@ ANGRY_TEST(setsWindowPurifyModeAndIteratesWindows)",
+            "@@ -438,7 +446,7 @@ ANGRY_TEST(focusesWindowOfAnotherProcessWithoutRaiseByMakingItKey)",
+            "@@ -453,7 +461,7 @@ ANGRY_TEST(deactivatesFocusedWindowBeforeFocusingSiblingWithoutRaise)",
+            "@@ -462,15 +470,19 @@ ANGRY_TEST(tracksLostFrontSwitchedEventInTable)",
+            "@@ -479,7 +491,9 @@ ANGRY_TEST(addsAndRemovesWindowFromTable)",
+            "@@ -488,15 +502,19 @@ ANGRY_TEST(addsAndRemovesApplicationFromTable)",
+            "@@ -510,7 +528,7 @@ ANGRY_TEST(addressesKeyWindowEventsToWindow)",
+            "@@ -527,7 +545,9 @@ ANGRY_TEST(addsApplicationWindowsSafely)",
+            "@@ -637,7 +657,9 @@ ANGRY_TEST(setsAndRemovesScratchpadForWindow)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_tests.c",
+          "hunks": [
+            "@@ -17,7 +17,9 @@ ANGRY_TEST(reportsNormalLevelOfTestWindow) {",
+            "@@ -28,7 +30,9 @@ ANGRY_TEST(serializesIdAndPidOfTestWindow) {",
+            "@@ -38,7 +42,9 @@ ANGRY_TEST(serializesWindowStructurePropertiesToJsonStream) {",
+            "@@ -48,7 +54,9 @@ ANGRY_TEST(serializesWindowSelectedPropertiesWithoutOptionalAttributes) {",
+            "@@ -86,20 +94,21 @@ ANGRY_TEST(identifiesUnknownSubroleWindow) {",
+            "@@ -120,6 +129,8 @@ ANGRY_TEST(manipulatesWindowFlagsAndRuleFlagsBitmasks) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_workspace_tests.m",
+          "hunks": [
+            "@@ -22,8 +22,9 @@",
+            "@@ -34,7 +35,9 @@",
+            "@@ -56,8 +59,9 @@",
+            "@@ -111,13 +115,17 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_yabai_tests.c",
+          "hunks": [
+            "@@ -9,7 +9,9 @@ ANGRY_TEST(abortsWhenClientSendMessageReceivesNoArguments)",
+            "@@ -23,5 +25,7 @@ ANGRY_TEST(printsVersionAndExitsInParseArguments)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -24,6 +24,8 @@",
+            "@@ -42,11 +44,62 @@",
+            "@@ -1083,6 +1136,7 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "e6b0549c3",
+      "ids": [
+        "B09"
+      ],
+      "sha": "e6b0549c31f7d047487dff48717fc764ad52652d",
+      "subject": "tests: stop reaching into other applications and check what handlers post",
+      "files": [
+        {
+          "path": "tests/src/angry_application_tests.c",
+          "hunks": [
+            "@@ -70,18 +70,29 @@ ANGRY_TEST(reportsNoFocusedWindowForApplicationWithoutWindows) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -382,12 +382,12 @@ ANGRY_TEST(executesConfigurationFileSafelyWhenMissing)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -59,11 +59,10 @@ ANGRY_TEST(queriesSpacesForDisplaysToJsonStream) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -514,11 +514,12 @@ ANGRY_TEST(addressesKeyWindowEventsToWindow)",
+            "@@ -536,14 +537,13 @@ ANGRY_TEST(addsExistingApplicationWindowsSafely)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_tests.c",
+          "hunks": [
+            "@@ -123,47 +123,3 @@ ANGRY_TEST(manipulatesWindowFlagsAndRuleFlagsBitmasks) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_workspace_tests.m",
+          "hunks": [
+            "@@ -1,23 +1,21 @@",
+            "@@ -72,46 +70,54 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -15,6 +15,15 @@",
+            "@@ -341,16 +350,19 @@ void dispatch_after(dispatch_time_t when, dispatch_queue_t queue, dispatch_block",
+            "@@ -581,7 +593,7 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -669,7 +681,8 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -782,7 +795,6 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -804,7 +816,7 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -882,21 +894,22 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -997,10 +1010,10 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "3c6aa3ddd",
+      "ids": [
+        "B09"
+      ],
+      "sha": "3c6aa3ddd765014586875c8b25c52e771b9aa8d5",
+      "subject": "tests: keep the suite from changing the session and give it its own window",
+      "files": [
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -502,7 +502,6 @@ ANGRY_TEST(removesLegacyServicePlist)",
+            "@@ -516,12 +515,10 @@ ANGRY_TEST(removesLegacyServicePlist)",
+            "@@ -540,40 +537,34 @@ ANGRY_TEST(uninstallsLaunchdServiceFromMockHomeDirectory)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_sa_tests.m",
+          "hunks": [
+            "@@ -66,17 +66,13 @@ - (BOOL)mock_terminate"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -33,13 +33,13 @@ ANGRY_TEST(queriesSpaceToJsonStream) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_tests.c",
+          "hunks": [
+            "@@ -2,55 +2,33 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -78,7 +78,6 @@ int csr_get_active_config(uint32_t *config)",
+            "@@ -191,20 +190,99 @@ static uint32_t angry_posted_event_window_id(int index)",
+            "@@ -321,6 +399,31 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct",
+            "@@ -661,11 +764,11 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -951,10 +1054,16 @@ static void tests_reset_shared_state(void)",
+            "@@ -1016,7 +1125,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "8ce14bfb7",
+      "ids": [
+        "B09"
+      ],
+      "sha": "8ce14bfb7f7946ac08738ef2659d2a0219b9014a",
+      "subject": "tests: replace the remaining line hitters with real checks",
+      "files": [
+        {
+          "path": "tests/src/angry_application_tests.c",
+          "hunks": [
+            "@@ -13,60 +13,61 @@ ANGRY_TEST(createsApplicationInstanceFromCurrentProcess) {",
+            "@@ -83,43 +84,94 @@ ANGRY_TEST(observesAndUnobservesApplicationNotifications) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_display_manager_tests.c",
+          "hunks": [
+            "@@ -27,11 +27,9 @@ ANGRY_TEST(resolvesMainDisplayUuidMatchingMainDisplayId) {",
+            "@@ -76,11 +74,11 @@ ANGRY_TEST(resolvesCursorDisplayIdFromCurrentCursorLocation) {",
+            "@@ -89,31 +87,21 @@ ANGRY_TEST(resolvesFirstAndLastDisplayIdsAccurately) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_display_space_tests.c",
+          "hunks": [
+            "@@ -2,24 +2,28 @@",
+            "@@ -76,27 +80,8 @@ ANGRY_TEST(identifiesSystemSpaceAccurately) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_serialize_tests.c",
+          "hunks": [
+            "@@ -60,11 +60,6 @@ ANGRY_TEST(augmentsBareEventDefaultingMissingFieldsToZero) {",
+            "@@ -91,10 +86,3 @@ ANGRY_TEST(clampsExtremePositiveAndNegativeFixedPointValues) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_layout_store_tests.m",
+          "hunks": [
+            "@@ -50,20 +50,22 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_message_tests.c",
+          "hunks": [
+            "@@ -182,34 +182,34 @@ ANGRY_TEST(configuresSpaceGestureNaturalScrollingMode) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -350,12 +350,6 @@ ANGRY_TEST(readsOperatingSystemFrequency)",
+            "@@ -364,11 +358,21 @@ ANGRY_TEST(convertsInt32ToCfString)",
+            "@@ -378,12 +382,6 @@ ANGRY_TEST(executesConfigurationFileSafelyWhenMissing)",
+            "@@ -392,12 +390,12 @@ ANGRY_TEST(resolvesWindowPidFromAccessibilityElement)",
+            "@@ -492,17 +490,27 @@ ANGRY_TEST(installsServiceInternalToFile)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mission_control_tests.c",
+          "hunks": [
+            "@@ -20,33 +20,38 @@ ANGRY_TEST(preservesMissionControlStateIdempotencyWhenAlreadyRecorded) {",
+            "@@ -57,24 +62,24 @@ ANGRY_TEST(updatesLastCmdTabTimeOnConnectionHandlerType1202) {",
+            "@@ -83,15 +88,16 @@ ANGRY_TEST(observesAndUnobservesMissionControlDockEvents) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mouse_tests.c",
+          "hunks": [
+            "@@ -96,22 +96,6 @@ ANGRY_TEST(returnsDropActionNoneWhenCursorIsOutsideWindowBounds) {",
+            "@@ -205,12 +189,6 @@ ANGRY_TEST(handlesDockSwipeGestureBeganAndEndedEvents) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_process_tests.c",
+          "hunks": [
+            "@@ -41,9 +41,8 @@ ANGRY_TEST(rejectsInvalidProcessInProcessCreateReturningNull) {",
+            "@@ -66,14 +65,6 @@ ANGRY_TEST(returnsNullWhenProcessNotFoundInProcessManager) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_rule_tests.c",
+          "hunks": [
+            "@@ -181,23 +181,6 @@ ANGRY_TEST(combinesStickyMffAndFullscreenProperties) {",
+            "@@ -273,11 +256,3 @@ ANGRY_TEST(clearsRuleEffectsFlagFromEffectsBitmask) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_sa_tests.m",
+          "hunks": [
+            "@@ -64,14 +64,6 @@ - (BOOL)mock_terminate",
+            "@@ -128,16 +120,6 @@ - (BOOL)mock_terminate"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_signal_tests.c",
+          "hunks": [
+            "@@ -83,20 +83,6 @@ ANGRY_TEST(returnsFalseWhenRemovingSignalByNonexistentLabel) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_tests.c",
+          "hunks": [
+            "@@ -26,19 +26,9 @@ ANGRY_TEST(resolvesWindowDisplayUuidAndDisplayId) {",
+            "@@ -48,19 +38,6 @@ ANGRY_TEST(queriesWindowLevelAndSubLevel) {",
+            "@@ -148,20 +125,13 @@ ANGRY_TEST(mapsWindowLevelsToLayerStrings) {",
+            "@@ -175,17 +145,6 @@ ANGRY_TEST(manipulatesWindowFlagsAndRuleFlagsBitmasks) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_workspace_tests.m",
+          "hunks": [
+            "@@ -20,15 +20,12 @@",
+            "@@ -42,11 +39,9 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_yabai_tests.c",
+          "hunks": [
+            "@@ -25,11 +25,3 @@ ANGRY_TEST(printsVersionAndExitsInParseArguments)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -312,6 +312,15 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct",
+            "@@ -466,13 +475,11 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -482,7 +489,7 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -506,7 +513,6 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -522,12 +528,10 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -537,7 +541,6 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -558,17 +561,22 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -583,8 +591,6 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -593,7 +599,6 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -604,10 +609,9 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -618,35 +622,32 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -661,11 +662,8 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -679,26 +677,23 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -760,9 +755,9 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -778,17 +773,17 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -805,14 +800,12 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -843,7 +836,6 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f6ba8760c",
+      "ids": [
+        "B09"
+      ],
+      "sha": "f6ba8760cab1be7388c8af7299d9bd37e449ff92",
+      "subject": "tests: replace line hitters in window, space and event loop tests",
+      "files": [
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -1,9 +1,3 @@",
+            "@@ -45,128 +39,29 @@ ANGRY_TEST(handlesApplicationLaunchedEventForTerminatedAndRunningProcess)",
+            "@@ -255,60 +150,40 @@ ANGRY_TEST(entersShowDesktopModeOnMissionControlShowDesktop)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -37,9 +37,9 @@ ANGRY_TEST(queriesSpacesForWindowToJsonStream) {",
+            "@@ -76,12 +76,13 @@ ANGRY_TEST(marksViewInvalidForSpace) {",
+            "@@ -121,11 +122,14 @@ ANGRY_TEST(togglesGapForSpaceUpdatingState) {",
+            "@@ -200,10 +204,21 @@ ANGRY_TEST(tilesWindowOnSpaceWithInsertionPoint) {",
+            "@@ -217,11 +232,11 @@ ANGRY_TEST(resolvesCursorSpaceMatchingCurrentCursor) {",
+            "@@ -230,29 +245,9 @@ ANGRY_TEST(resolvesFirstAndLastSpaceAcrossDisplays) {",
+            "@@ -298,39 +293,25 @@ ANGRY_TEST(addsSpaceDetectingMissingSrc) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -112,20 +112,29 @@ ANGRY_TEST(appliesGeneralRuleEffectsToWindow)",
+            "@@ -157,40 +166,13 @@ ANGRY_TEST(movesWindowRelativelyForUnmanagedWindow)",
+            "@@ -199,11 +181,11 @@ ANGRY_TEST(setsWindowPurifyModeAndIteratesWindows)",
+            "@@ -224,11 +206,11 @@ ANGRY_TEST(setsNormalWindowOpacityDirectly)",
+            "@@ -238,19 +220,6 @@ ANGRY_TEST(findsRankOfWindowInWindowList)",
+            "@@ -265,13 +234,6 @@ ANGRY_TEST(destroysWindowProxyCleaningUpResources)",
+            "@@ -302,16 +264,60 @@ ANGRY_TEST(findsNextManagedWindowOnActiveSpace)",
+            "@@ -365,14 +371,22 @@ ANGRY_TEST(findsWindowInStackByIndexReturningNull)",
+            "@@ -417,18 +431,30 @@ ANGRY_TEST(findsSecondCousinForManagedWindowReturningNull)",
+            "@@ -473,18 +499,19 @@ ANGRY_TEST(findsWindowsBelongingToApplication)",
+            "@@ -561,97 +588,33 @@ ANGRY_TEST(closesWindowReturningFailureOnNullButton)",
+            "@@ -682,39 +645,3 @@ ANGRY_TEST(findsScratchpadWindowByLabel)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -40,8 +40,14 @@",
+            "@@ -155,11 +161,26 @@ CGError CGEnableEventStateCombining(boolean_t doCombineState)",
+            "@@ -206,6 +227,15 @@ uint64_t SLSGetActiveSpace(int cid)",
+            "@@ -683,7 +713,8 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -696,22 +727,19 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -796,35 +824,22 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -841,29 +856,22 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -885,15 +893,15 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -904,25 +912,14 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -971,6 +968,8 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "bb9a04d81",
+      "ids": [
+        "B09"
+      ],
+      "sha": "bb9a04d812ca2c3678ef4abd03b3f7540f7f0632",
+      "subject": "tests: run in a shuffled order and share no state between tests",
+      "files": [
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -161,28 +161,35 @@ void mission_control_unobserve(void)",
+            "@@ -211,30 +218,30 @@ static inline bool mission_control_is_active(void)",
+            "@@ -248,7 +255,7 @@ static inline bool mission_control_is_active(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -234,12 +234,25 @@ ANGRY_TEST(ignoresFencelessLiveResizeStepAfterSplitHasMoved)",
+            "@@ -298,13 +311,18 @@ ANGRY_TEST(handlesMenuAndSystemStateNotificationEventsSafely)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -424,10 +424,11 @@ ANGRY_TEST(formatsDebugMessageIteratingTokens)",
+            "@@ -437,10 +438,11 @@ ANGRY_TEST(terminatesWithExitFailureOnError)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_sa_tests.m",
+          "hunks": [
+            "@@ -34,10 +34,10 @@ - (BOOL)mock_terminate"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -2,6 +2,20 @@",
+            "@@ -53,18 +67,16 @@ ANGRY_TEST(findsAndRefreshesViewForSpace) {",
+            "@@ -83,7 +95,8 @@ ANGRY_TEST(managesSpaceLabelsSettingAndQueryingAndRemoving) {",
+            "@@ -92,15 +105,17 @@ ANGRY_TEST(configuresSpaceLayoutAndValidates) {",
+            "@@ -141,7 +156,8 @@ ANGRY_TEST(configuresSplitTypeAndAutoBalanceForAllSpaces) {",
+            "@@ -150,28 +166,32 @@ ANGRY_TEST(configuresPaddingForSpaceWithAbsAndRelTypes) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_yabai_tests.c",
+          "hunks": [
+            "@@ -1,6 +1,6 @@",
+            "@@ -14,7 +14,7 @@ ANGRY_TEST(abortsWhenClientSendMessageReceivesNoArguments)",
+            "@@ -30,5 +30,6 @@ ANGRY_TEST(initializesSettingsAndAttemptsLockAcquisition)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -68,9 +68,18 @@ int csr_get_active_config(uint32_t *config)",
+            "@@ -267,6 +276,19 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct",
+            "@@ -795,13 +817,15 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -900,13 +924,77 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -929,17 +1017,42 @@ int main(int argc, char **argv)",
+            "@@ -953,6 +1066,7 @@ int main(int argc, char **argv)",
+            "@@ -962,6 +1076,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f3b8dffe2",
+      "ids": [
+        "B09"
+      ],
+      "sha": "f3b8dffe2e5bc3ee8553614928404be049cc7083",
+      "subject": "tests: let every assertion in a test run",
+      "files": [
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -16,18 +16,26 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "9a5c3356a",
+      "ids": [
+        "B09"
+      ],
+      "sha": "9a5c3356a7b1052ccd5e193d61df004d574e6322",
+      "subject": "tests: keep the suite away from the live scripting addition",
+      "files": [
+        {
+          "path": "tests/src/angry_yabai_tests.c",
+          "hunks": [
+            "@@ -29,5 +29,6 @@ ANGRY_TEST(printsVersionAndExitsInParseArguments)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -253,6 +253,19 @@ - (BOOL)mock_isFinishedLaunching { return YES; }",
+            "@@ -889,6 +902,7 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "4647a5c3d",
+      "ids": [
+        "B10",
+        "I01"
+      ],
+      "sha": "4647a5c3d3ea314496e0e455ed551468873b5b35",
+      "subject": "fix(ipc): Bound reading a request and writing its reply.",
+      "files": [
+        {
+          "path": "src/events/handlers/messages.c",
+          "hunks": [
+            "@@ -9,46 +9,120 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/fuzz/daemon_message.m",
+          "hunks": [
+            "@@ -36,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/daemon_message_io.c",
+          "hunks": [
+            "@@ -0,0 +1,192 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -111,6 +111,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -120,6 +121,9 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "bb25b2940",
+      "ids": [
+        "B10"
+      ],
+      "sha": "bb25b2940bad512cbe8d401b15e4bb343c6f446c",
+      "subject": "test(fuzz): Run the rule and signal handlers in the daemon message fuzzer.",
+      "files": [
+        {
+          "path": "tests/fuzz/corpus/daemon_message/rule_apply_label",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/rule_duplicate_keys",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/rule_list",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/rule_pattern_bounds",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/signal_duplicate_keys",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/signal_list_remove",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/corpus/daemon_message/signal_pattern_optional",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "tests/fuzz/daemon_message.m",
+          "hunks": [
+            "@@ -1,8 +1,10 @@",
+            "@@ -14,6 +16,53 @@",
+            "@@ -39,6 +88,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "926a17e61",
+      "ids": [
+        "I01"
+      ],
+      "sha": "926a17e6199575830a0dbf536f6a22aab4371557",
+      "subject": "fix(message): bound the socket read and validate the message length",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -2670,6 +2670,8 @@ static EVENT_HANDLER(SYSTEM_WOKE)",
+            "@@ -2678,8 +2680,16 @@ static EVENT_HANDLER(DAEMON_MESSAGE)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -3134,6 +3134,16 @@ static void *message_loop_run(void *context)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "edcfd34bd",
+      "ids": [
+        "I01"
+      ],
+      "sha": "edcfd34bd8c6c73053353f600af6e226d1182024",
+      "subject": "fix(ipc): Tell a client why its request was refused or could not be read.",
+      "files": [
+        {
+          "path": "src/events/handlers/messages.c",
+          "hunks": [
+            "@@ -43,35 +43,47 @@ static bool daemon_message_wait(int sockfd, short events, uint64_t deadline)",
+            "@@ -107,7 +119,9 @@ static EVENT_HANDLER(DAEMON_MESSAGE)",
+            "@@ -123,9 +137,12 @@ static EVENT_HANDLER(DAEMON_MESSAGE)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message.h",
+          "hunks": [
+            "@@ -346,5 +346,6 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message_loop.c",
+          "hunks": [
+            "@@ -3,10 +3,19 @@",
+            "@@ -33,18 +42,51 @@ void handle_message(FILE *rsp, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/fuzz/daemon_message.m",
+          "hunks": [
+            "@@ -36,7 +36,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/daemon_message_io.c",
+          "hunks": [
+            "@@ -1,6 +1,7 @@",
+            "@@ -51,19 +52,30 @@ static void *daemon_message_test_drain(void *context)",
+            "@@ -78,11 +90,13 @@ TEST_FUNC(daemon_message_bounded_read,",
+            "@@ -93,8 +107,9 @@ TEST_FUNC(daemon_message_bounded_read,",
+            "@@ -110,13 +125,34 @@ TEST_FUNC(daemon_message_bounded_read,",
+            "@@ -164,7 +200,8 @@ TEST_FUNC(daemon_message_bounded_reply,",
+            "@@ -175,9 +212,11 @@ TEST_FUNC(daemon_message_round_trip,",
+            "@@ -187,6 +226,53 @@ TEST_FUNC(daemon_message_round_trip,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -129,6 +129,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "94668fb8c",
+      "ids": [
+        "I01"
+      ],
+      "sha": "94668fb8c0cd9399b409992cda02db926e0e9838",
+      "subject": "fix(client): Read the whole reply before printing it.",
+      "files": [
+        {
+          "path": "src/client/client.c",
+          "hunks": [
+            "@@ -0,0 +1,180 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -53,74 +53,7 @@ int g_connection;"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/client_reply.c",
+          "hunks": [
+            "@@ -0,0 +1,155 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -117,6 +117,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -130,6 +131,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,573 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 12,
+  "commits": [
+    {
+      "repo": "performave/yabai-plus",
+      "short": "1cd51ce",
+      "ids": [
+        "R03"
+      ],
+      "sha": "1cd51ce2ac83e9af448666cd0acbc60af83a2208",
+      "subject": "fix: ignore zero-area windows when managing",
+      "files": [
+        {
+          "path": "docs/backlog-handoff.md",
+          "hunks": [
+            "@@ -17,10 +17,10 @@ the source of truth for status**.",
+            "@@ -134,7 +134,14 @@ z-order) on the target space; a sticky Arc window qualifies and wins. Likely fix",
+            "@@ -155,7 +162,10 @@ the mouse-warp patch in `src/event_loop.c` (`window_did_receive_focus`) — it",
+            "@@ -166,8 +176,37 @@ targeting or space switching. Specifically:"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -310,6 +310,16 @@ bool window_manager_should_manage_window(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "54b2e66",
+      "ids": [
+        "R03"
+      ],
+      "sha": "54b2e66d655ec74a5b1f965305d2214eb15086f8",
+      "subject": "feat: add manage and window_sublayer_auto config keys",
+      "files": [
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -162,6 +162,21 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/backlog-handoff.md",
+          "hunks": [
+            "@@ -15,7 +15,7 @@ the source of truth for status**.",
+            "@@ -49,7 +49,22 @@ yabai -m config window_sublayer_auto off   # floats no longer forced above tiles"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -22,6 +22,8 @@ extern bool g_verbose;",
+            "@@ -1189,6 +1191,28 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -229,6 +229,39 @@ void window_manager_set_focus_follows_mouse(struct window_manager *wm, enum ffm_",
+            "@@ -277,6 +310,8 @@ bool window_manager_should_manage_window(struct window *window)",
+            "@@ -830,7 +865,9 @@ bool window_manager_set_window_layer(struct window *window, int layer)",
+            "@@ -1502,7 +1539,8 @@ struct window *window_manager_create_and_add_window(struct space_manager *sm, st",
+            "@@ -2742,6 +2780,8 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -88,6 +88,8 @@ struct window_manager",
+            "@@ -177,6 +179,8 @@ void window_manager_set_window_opacity_enabled(struct window_manager *wm, bool e"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "31876a9",
+      "ids": [
+        "R03"
+      ],
+      "sha": "31876a9291621b305a3d8f173430fdcb645ad2c6",
+      "subject": "fix: gate window_manager_adjust_layer on window_sublayer_auto",
+      "files": [
+        {
+          "path": "docs/backlog-handoff.md",
+          "hunks": [
+            "@@ -52,8 +52,14 @@ yabai -m config window_sublayer_auto off   # floats no longer forced above tiles",
+            "@@ -64,7 +70,28 @@ yabai -m config window_sublayer_auto off   # floats no longer forced above tiles"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -856,6 +856,16 @@ void window_manager_adjust_layer(struct window *window, int layer)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "fda359b",
+      "ids": [
+        "R03"
+      ],
+      "sha": "fda359b3602cfa70b04dc064072ee21e067541b8",
+      "subject": "fix(manage): mark on-demand-tiled windows so layout switches keep them",
+      "files": [
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -2296,8 +2296,17 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2209,7 +2209,6 @@ void window_manager_send_window_to_space(struct space_manager *sm, struct window",
+            "@@ -2219,18 +2218,9 @@ void window_manager_send_window_to_space(struct space_manager *sm, struct window",
+            "@@ -2693,16 +2683,7 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "5463194",
+      "ids": [
+        "R03"
+      ],
+      "sha": "54631949690f58e892c9e11b2e4b175af17e9b4f",
+      "subject": "fix(layout,ffm,scratchpad): fix bsp gap on close (#2828), ffm rule exclusion (#2750), windowed-fullscreen bar (#2776), and scratchpad focus (#2807)",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -13,24 +13,31 @@ volatile bool __pending_gesture;",
+            "@@ -403,6 +410,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -420,6 +428,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -670,6 +679,7 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1397,11 +1407,16 @@ static EVENT_HANDLER(MOUSE_MOVED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -72,5 +72,7 @@ struct event_loop"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -206,6 +206,7 @@ extern bool g_verbose;",
+            "@@ -2743,7 +2744,7 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke",
+            "@@ -2754,6 +2755,17 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.c",
+          "hunks": [
+            "@@ -30,6 +30,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)",
+            "@@ -50,6 +51,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)",
+            "@@ -98,6 +100,7 @@ void rule_combine_effects(struct rule_effects *effects, struct rule_effects *res"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.h",
+          "hunks": [
+            "@@ -34,6 +34,7 @@ struct rule_effects"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -136,7 +136,7 @@ void space_manager_untile_window(struct view *view, struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -122,7 +122,9 @@ enum window_rule_flag"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -142,6 +142,14 @@ void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struc",
+            "@@ -1742,6 +1750,10 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s",
+            "@@ -2395,7 +2407,7 @@ void window_manager_toggle_window_windowed_fullscreen(struct window *window)",
+            "@@ -2484,6 +2496,12 @@ mode_2:;",
+            "@@ -2573,6 +2591,12 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "a9caf3d",
+      "ids": [
+        "R03"
+      ],
+      "sha": "a9caf3d78cd21b561bf120603f1752ed10bab044",
+      "subject": "fix(bsp): reliably retile and flush layout on native fullscreen exit (#2758, #2576)",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -739,24 +739,24 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -774,12 +774,9 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -789,11 +786,57 @@ static EVENT_HANDLER(WINDOW_RESIZED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2265,7 +2265,8 @@ void window_manager_wait_for_native_fullscreen_transition(struct window *window)",
+            "@@ -2338,7 +2339,7 @@ void window_manager_toggle_window_zoom_parent(struct window_manager *wm, struct",
+            "@@ -2367,7 +2368,7 @@ void window_manager_toggle_window_zoom_fullscreen(struct window_manager *wm, str",
+            "@@ -2580,7 +2581,21 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "016826b47",
+      "ids": [
+        "R03"
+      ],
+      "sha": "016826b47b0d2db584284fdfb9ae64695e4d9791",
+      "subject": "fix(event_tap,service): isolate mouse tap runloop on dedicated thread (#2829) and migrate legacy launchd service (#2808)",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -3,7 +3,9 @@",
+            "@@ -98,6 +100,50 @@ static char *populate_plist_path(void)",
+            "@@ -170,6 +216,7 @@ static int service_install_internal(char *yabai_plist_path)",
+            "@@ -192,6 +239,7 @@ static int service_uninstall(void)",
+            "@@ -249,6 +297,7 @@ static int service_start(void)",
+            "@@ -263,6 +312,7 @@ static int service_restart(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -271,6 +271,18 @@ void mouse_state_init(struct mouse_state *state)",
+            "@@ -285,7 +297,10 @@ bool mouse_handler_begin(struct mouse_state *mouse_state, uint32_t mask)",
+            "@@ -296,7 +311,9 @@ void mouse_handler_end(struct mouse_state *mouse_state)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -63,6 +63,9 @@ struct mouse_state"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -174,7 +174,17 @@ static inline bool configure_settings_and_acquire_lock(void)",
+            "@@ -285,7 +295,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "d1f88bfbc",
+      "ids": [
+        "R03"
+      ],
+      "sha": "d1f88bfbc79f15cd23d9fdbd2d65f243c9f0bc27",
+      "subject": "fix(mouse): retain worker run loop until teardown completes",
+      "files": [
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -275,7 +275,7 @@ static void *mouse_handler_thread(void *context)",
+            "@@ -314,6 +314,7 @@ void mouse_handler_end(struct mouse_state *mouse_state)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "0e29064b7",
+      "ids": [
+        "R03"
+      ],
+      "sha": "0e29064b77def707cc9d345be6bf8a9cbebf6c93",
+      "subject": "fix(mouse): retain worker run loop until teardown completes (#2)",
+      "files": [
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -275,7 +275,7 @@ static void *mouse_handler_thread(void *context)",
+            "@@ -314,6 +314,7 @@ void mouse_handler_end(struct mouse_state *mouse_state)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "009593778",
+      "ids": [
+        "R03"
+      ],
+      "sha": "009593778770852ed171429824c3d8f0bb0278f9",
+      "subject": "feat: multi-space workspace session save and restore",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,7 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -56,8 +56,9 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -553,6 +553,29 @@ If an argument is not provided, loads from \\f(CR~/.config/yabai/layouts/space_<I"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -371,6 +371,19 @@ COMMAND"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.h",
+          "hunks": [
+            "@@ -9,4 +9,8 @@ bool layout_store_save(uint64_t sid, const char *name_or_path, char *out_path, s"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.m",
+          "hunks": [
+            "@@ -26,6 +26,28 @@",
+            "@@ -73,6 +95,23 @@ static bool layout_store_ensure_dir(NSString *path)",
+            "@@ -292,6 +331,10 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path",
+            "@@ -353,3 +396,307 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -112,9 +112,12 @@ extern bool g_verbose;",
+            "@@ -2042,27 +2045,71 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "0dca1b2",
+      "ids": [
+        "R03"
+      ],
+      "sha": "0dca1b28fa140c7635ef5b01a1677bfeab38b473",
+      "subject": "fix(window): guard NULL AX ref in window_destroy",
+      "files": [
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -1152,6 +1152,9 @@ void window_destroy(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "1640f6f",
+      "ids": [
+        "R03"
+      ],
+      "sha": "1640f6f5b6fa0ed7ed896fa8709bd9441dd7e687",
+      "subject": "fix(sa): pass the window owner's PSN to set_front_window",
+      "files": [
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -1417,7 +1417,7 @@ static void do_window_focus(char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "817edb0",
+      "ids": [
+        "R04"
+      ],
+      "sha": "817edb0ce7dd52ce8788c5f3fb479d163aaf9f10",
+      "subject": "fix(manage): respect disabled management at startup",
+      "files": [
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -2295,7 +2295,11 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -486,6 +486,56 @@ static void exec_config_file(char *config_file, int config_file_size)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -302,10 +302,10 @@ void window_manager_center_mouse(struct window_manager *wm, struct window *windo",
+            "@@ -320,11 +320,28 @@ bool window_manager_should_manage_window(struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -195,6 +195,7 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -356,6 +356,14 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "6fd2b7c177",
+      "ids": [
+        "R05"
+      ],
+      "sha": "6fd2b7c177e37e2508f2c4c3df61421555f478de",
+      "subject": "Merge pull request #10 from josephcourtney/feature/service-manager-status-20261113",
+      "files": [
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -23,7 +23,7 @@ yabai - window manager",
+            "@@ -51,20 +51,41 @@ Options"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -17,6 +17,8 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -98,6 +98,263 @@ static char *populate_plist_path(void)",
+            "@@ -111,21 +368,29 @@ static char *populate_plist(int *length)",
+            "@@ -154,29 +419,110 @@ static inline void ensure_directory_exists(char *yabai_plist_path)",
+            "@@ -192,15 +538,15 @@ static int service_uninstall(void)",
+            "@@ -233,7 +579,9 @@ static int service_start(void)",
+            "@@ -243,22 +591,41 @@ static int service_start(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -6,6 +6,8 @@",
+            "@@ -188,7 +190,9 @@ static void parse_arguments(int argc, char **argv)",
+            "@@ -227,7 +231,16 @@ static void parse_arguments(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/service.c",
+          "hunks": [
+            "@@ -0,0 +1,93 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -13,6 +13,7 @@",
+            "@@ -53,7 +54,12 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "f227d38f2",
+      "ids": [
+        "R05"
+      ],
+      "sha": "f227d38f261ebc257fb016ad840036dc921f68cc",
+      "subject": "Wait for launchd daemon identity and message-socket readiness after start/restart",
+      "files": [
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -207,6 +207,45 @@ static bool service_message_socket_reachable(void)",
+            "@@ -271,8 +310,8 @@ static int service_status(void)",
+            "@@ -540,7 +579,9 @@ static int service_start(void)",
+            "@@ -550,7 +591,9 @@ static int service_start(void)",
+            "@@ -580,7 +623,9 @@ static int service_restart(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

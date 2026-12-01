@@ -1,0 +1,568 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 8,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "7956bd995",
+      "ids": [
+        "M05"
+      ],
+      "sha": "7956bd995302ce74688a00629a1a62f53605995d",
+      "subject": "fix(space): follow an application running under a debugger to its space",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -411,6 +411,60 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)",
+            "@@ -538,10 +592,6 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -579,47 +629,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -691,6 +701,34 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -7,6 +7,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/process_manager.c",
+          "hunks": [
+            "@@ -210,7 +210,21 @@ static PROCESS_EVENT_HANDLER(process_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -294,3 +294,34 @@ ANGRY_TEST(handsFocusAwayFromApplicationWhoseOnlyWindowOnSpaceIsHiddenTab)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1240,7 +1240,8 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -1290,6 +1291,7 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "c715bd446",
+      "ids": [
+        "M06"
+      ],
+      "sha": "c715bd446f5b018ff00b6b4960b03c74bddba050",
+      "subject": "fix(space): keep the layout of a space when its display comes back",
+      "files": [
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1282,6 +1282,31 @@ bool space_manager_refresh_application_windows(struct space_manager *sm)",
+            "@@ -1298,36 +1323,69 @@ void space_manager_handle_display_add(struct space_manager *sm, uint32_t did)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -359,3 +359,44 @@ ANGRY_TEST(disablesNaturalScrollingWhenExplicitlyOff) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1045,6 +1045,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "77585c931",
+      "ids": [
+        "M06"
+      ],
+      "sha": "77585c931da51c00b95fc0db5be2b015a897698d",
+      "subject": "fix(display): re-track Finder role windows on display add/remove",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1559,6 +1559,13 @@ static EVENT_HANDLER(DISPLAY_ADDED)",
+            "@@ -1568,6 +1575,13 @@ static EVENT_HANDLER(DISPLAY_REMOVED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -3976,7 +3976,11 @@ void window_manager_init(struct window_manager *wm)",
+            "@@ -3995,6 +3999,17 @@ static void window_manager_track_role_windows(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -409,6 +409,7 @@ void window_manager_wait_for_native_fullscreen_transition(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f65d1dcd9",
+      "ids": [
+        "M07"
+      ],
+      "sha": "f65d1dcd94be83e5ecc0851983227b50f715e352",
+      "subject": "fix(space): read prev and next space ids like mission control does",
+      "files": [
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -559,10 +559,27 @@ uint64_t space_manager_cursor_space(void)",
+            "@@ -575,17 +592,19 @@ uint64_t space_manager_prev_space(uint64_t sid)",
+            "@@ -604,14 +623,15 @@ uint64_t space_manager_next_space(uint64_t sid)",
+            "@@ -768,8 +788,8 @@ static enum space_op_error space_manager_swap_space_with_space_on_display(uint32"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "33a40bf97",
+      "ids": [
+        "M07"
+      ],
+      "sha": "33a40bf979029846c3c270ec45b74e3e1506042a",
+      "subject": "fix(space,mouse): prevent space jump on sticky/pip focus (#2825) and fix single window warp frame (#2817)",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -364,19 +364,34 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -670,10 +685,13 @@ static EVENT_HANDLER(WINDOW_FOCUSED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -208,7 +208,7 @@ void mouse_drop_action_warp(struct window_manager *wm, struct view *src_view, st"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "0910c60",
+      "ids": [
+        "M07"
+      ],
+      "sha": "0910c6097f50f26cb605eeb3c18ee857a707a30a",
+      "subject": "fix: stop Arc PiP from breaking space switching",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -462,7 +462,7 @@ void display_manager_set_active_display_id(uint32_t did)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1,4 +1,5 @@",
+            "@@ -1008,6 +1009,16 @@ enum space_op_error space_manager_focus_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -977,6 +977,34 @@ struct window *window_manager_find_window_on_space_by_rank_filtering_window(stru"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -125,6 +125,7 @@ void window_manager_animate_window_list(struct window_capture *window_list, int"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "7f61e9185",
+      "ids": [
+        "M07"
+      ],
+      "sha": "7f61e91857b28c82e2062771c4990465d0fc8b60",
+      "subject": "fix(focus): CGWindowList tier for the desktop-window resolver",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -511,13 +511,62 @@ static uint32_t display_manager_desktop_window_on_space(uint32_t did, uint64_t s",
+            "@@ -545,6 +594,7 @@ uint32_t display_manager_resident_desktop_window(uint32_t did, uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "21473ab3c",
+      "ids": [
+        "M07"
+      ],
+      "sha": "21473ab3c6a1d9c8697d90d1f11ffea9fd3e13ac",
+      "subject": "fix(focus): key the RESIDENT desktop window on empty-space display focus",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -1,5 +1,6 @@",
+            "@@ -461,6 +462,92 @@ void display_manager_set_active_display_id(uint32_t did)",
+            "@@ -471,43 +558,25 @@ void display_manager_focus_display(uint32_t did, uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display_manager.h",
+          "hunks": [
+            "@@ -86,6 +86,7 @@ int display_manager_active_display_count(void);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -3912,35 +3912,18 @@ static void window_manager_track_role_windows(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "7d9d6e686",
+      "ids": [
+        "M07"
+      ],
+      "sha": "7d9d6e68603bb10295f7a06728584c3198f99202",
+      "subject": "refactor(focus): drop the window_focus_method lever — AX-only focus",
+      "files": [
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -183,7 +183,6 @@ yabai -m config expose_animation_duration      -1              # MC enter/exit t"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -171,11 +171,6 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -32,7 +32,6 @@ extern bool g_verbose;",
+            "@@ -116,8 +115,6 @@ extern bool g_verbose;",
+            "@@ -1443,17 +1440,6 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2165,17 +2165,6 @@ void window_manager_focus_window_with_raise(ProcessSerialNumber *window_psn, uin",
+            "@@ -3927,7 +3916,6 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -65,18 +65,6 @@ static const char *window_origin_mode_str[] =",
+            "@@ -180,7 +168,6 @@ struct window_manager"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "92f31a1c7",
+      "ids": [
+        "M07"
+      ],
+      "sha": "92f31a1c743e8b1ea86107aa5311db2b857c200a",
+      "subject": "refactor(focus): remove the focus_unify lever — key-focus stamping is always on",
+      "files": [
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -96,7 +96,7 @@ A built-in replacement for yabai's borders that follows the focused window and r",
+            "@@ -187,7 +187,6 @@ yabai -m config space_focus_target_display default             # default | mouse"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -309,10 +309,6 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -145,7 +145,7 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta",
+            "@@ -258,11 +258,6 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta",
+            "@@ -276,7 +271,7 @@ static void refocus_ring(uint32_t wake_wid, bool settled)",
+            "@@ -1347,7 +1342,7 @@ static EVENT_HANDLER(SLS_WINDOW_CREATED)",
+            "@@ -1483,10 +1478,8 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -33,7 +33,6 @@ extern bool g_verbose;",
+            "@@ -1454,17 +1453,6 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2269,7 +2269,7 @@ uint32_t window_manager_space_key_focus_window(struct window_manager *wm, uint64",
+            "@@ -2294,8 +2294,6 @@ uint32_t window_manager_space_key_focus_window(struct window_manager *wm, uint64",
+            "@@ -2310,15 +2308,14 @@ void window_manager_stamp_focused_window(struct window_manager *wm, uint32_t wid",
+            "@@ -3928,7 +3925,6 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -172,7 +172,7 @@ struct window_manager",
+            "@@ -181,12 +181,6 @@ struct window_manager"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "d1c0f413f",
+      "ids": [
+        "M07"
+      ],
+      "sha": "d1c0f413fae0d2e3539f3ecb500487ba87c2ab4c",
+      "subject": "feat(config): gate floating directional focus behind window_focus_for_floating_enabled",
+      "files": [
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -102,7 +102,7 @@ The \"which window is focused?\" logic is refactored onto the window server's `SLS",
+            "@@ -131,9 +131,6 @@ Which display a bare `space --focus prev|next` acts on is configurable: `mouse`",
+            "@@ -222,7 +219,7 @@ yabai -m config mission_control_always_show_spaces_strip_enabled off  # reveal M"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -194,9 +194,13 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -59,6 +59,7 @@ extern bool g_verbose;",
+            "@@ -1801,6 +1802,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1776,8 +1776,9 @@ static struct window *window_manager_find_window_in_direction_on_space(struct wi",
+            "@@ -1788,8 +1789,10 @@ struct window *window_manager_find_closest_window_in_direction(struct window_man",
+            "@@ -3962,6 +3965,7 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -235,8 +235,10 @@ struct window_manager"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "4e8169ea7",
+      "ids": [
+        "M07"
+      ],
+      "sha": "4e8169ea7ca03f44ea1b7b9418913f7a83039dfc",
+      "subject": "fix(space): cover outer space edges in the contain guard and default it on",
+      "files": [
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -110,7 +110,7 @@ Developed and daily-driven on a dual-display rig, so multi-display behavior is a",
+            "@@ -170,7 +170,7 @@ yabai -m config window_animation_warp_min_ms   100             # lb_warp mesh tw"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -295,8 +295,8 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -2342,18 +2342,26 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1285,10 +1285,14 @@ uint64_t space_manager_focus_target_space(void)",
+            "@@ -1321,7 +1325,8 @@ enum space_op_error space_manager_focus_relative_space(uint64_t from_sid, int di",
+            "@@ -1332,7 +1337,9 @@ enum space_op_error space_manager_focus_relative_space(uint64_t from_sid, int di"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -3965,7 +3965,7 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "fc8d9e7",
+      "ids": [
+        "S01"
+      ],
+      "sha": "fc8d9e708711351f5ef7e147eb1dc126f4790606",
+      "subject": "Fix Sequoia SA loading and prefer SA window moves",
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "hunks": [
+            "@@ -36,6 +36,11 @@ git rebase upstream/master     # rebase the patch branch onto latest",
+            "@@ -80,6 +85,9 @@ Mission Control / multi-display debugging notes."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -11,6 +11,32 @@ inherited from upstream."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/debugging.md",
+          "hunks": [
+            "@@ -87,33 +87,40 @@ from your hotkeys working — verify with `--check-sa` or the table below."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -119,13 +119,152 @@ static bool scripting_addition_write_file(char *buffer, unsigned int size, char",
+            "@@ -397,6 +536,15 @@ int scripting_addition_load(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -685,7 +685,9 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list",
+            "@@ -697,7 +699,7 @@ void space_manager_move_window_to_space(uint64_t sid, struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "16b3e9e5",
+      "ids": [
+        "S01"
+      ],
+      "sha": "16b3e9e5c7b6cb4342c0f1131ebe71d42eac6a46",
+      "subject": "fix(space): move windows through the scripting addition first",
+      "files": [
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -695,6 +695,10 @@ uint64_t space_manager_active_space(void)",
+            "@@ -707,7 +711,7 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list",
+            "@@ -716,6 +720,10 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list",
+            "@@ -728,7 +736,7 @@ void space_manager_move_window_to_space(uint64_t sid, struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "916d56d0f",
+      "ids": [
+        "S01"
+      ],
+      "sha": "916d56d0f6ae63c1a56a74fcb39800c48a275485",
+      "subject": "fix(space): move windows through the scripting addition first (#11)",
+      "files": [
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -695,6 +695,10 @@ uint64_t space_manager_active_space(void)",
+            "@@ -707,7 +711,7 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list",
+            "@@ -716,6 +720,10 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list",
+            "@@ -728,7 +736,7 @@ void space_manager_move_window_to_space(uint64_t sid, struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

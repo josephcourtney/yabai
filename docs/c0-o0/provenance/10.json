@@ -1,0 +1,544 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 10,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f3da71b67",
+      "ids": [
+        "S04"
+      ],
+      "sha": "f3da71b67aeee578b0d9877986cc65523f91e399",
+      "subject": "fix(spaces): ensure window focus handover and revert direct SkyLight space call",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -491,23 +491,7 @@ enum space_op_error display_manager_focus_space(uint32_t did, uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/extern.h",
+          "hunks": [
+            "@@ -40,7 +40,6 @@ extern CGError CGSNewRegionWithRect(CGRect *rect, CFTypeRef *region);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1029,32 +1029,15 @@ enum space_op_error space_manager_focus_space(uint64_t sid)",
+            "@@ -1083,23 +1066,7 @@ enum space_op_error space_manager_switch_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "e4e42b0d6",
+      "ids": [
+        "S04"
+      ],
+      "sha": "e4e42b0d6d5824684e336c4e2c3ab42ff0de8f90",
+      "subject": "fix(spaces): resolve SIP-on space switching, menu bar glitch, and same-space error",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -453,9 +453,12 @@ uint32_t display_manager_focus_display_with_window_at_point(CGPoint point)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -654,9 +654,15 @@ uint64_t space_manager_last_space(void)",
+            "@@ -1027,17 +1033,35 @@ enum space_op_error space_manager_focus_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1329,18 +1329,25 @@ void window_manager_focus_window_without_raise(ProcessSerialNumber *window_psn,"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "89f66d264",
+      "ids": [
+        "S04"
+      ],
+      "sha": "89f66d26417343e95b3c07c16a63ddfccfd0a87c",
+      "subject": "feat(spaces): enable native instant space switching via SLS on macOS 27",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -494,7 +494,17 @@ enum space_op_error display_manager_focus_space(uint32_t did, uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/extern.h",
+          "hunks": [
+            "@@ -40,6 +40,7 @@ extern CGError CGSNewRegionWithRect(CGRect *rect, CFTypeRef *region);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1052,13 +1052,17 @@ enum space_op_error space_manager_focus_space(uint64_t sid)",
+            "@@ -1090,7 +1094,17 @@ enum space_op_error space_manager_switch_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "b80f430cf",
+      "ids": [
+        "S04"
+      ],
+      "sha": "b80f430cf45d69bcb8e224192a4d60af80cf6508",
+      "subject": "fix(spaces): restore clean gesture-based instant space switching on macOS 27",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -499,12 +499,8 @@ enum space_op_error display_manager_focus_space(uint32_t did, uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -964,7 +964,7 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)",
+            "@@ -993,6 +993,10 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)",
+            "@@ -1052,20 +1056,7 @@ enum space_op_error space_manager_focus_space(uint64_t sid)",
+            "@@ -1099,12 +1090,8 @@ enum space_op_error space_manager_switch_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "874687935",
+      "ids": [
+        "S04"
+      ],
+      "sha": "87468793541e72f280747bce93b30236e0fafd26",
+      "subject": "space: add natural scrolling detection and config for space gestures (#6)",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -180,6 +180,11 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -54,9 +54,12 @@ extern bool g_verbose;",
+            "@@ -1283,6 +1286,19 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -999,6 +999,9 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)",
+            "@@ -1300,6 +1303,23 @@ void space_manager_handle_display_add(struct space_manager *sm, uint32_t did)",
+            "@@ -1311,6 +1331,7 @@ void space_manager_begin(struct space_manager *sm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.h",
+          "hunks": [
+            "@@ -7,6 +7,20 @@ struct space_label",
+            "@@ -27,6 +41,7 @@ struct space_manager",
+            "@@ -108,6 +123,7 @@ void space_manager_mark_spaces_invalid_for_display(struct space_manager *sm, uin"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_message_tests.c",
+          "hunks": [
+            "@@ -172,6 +172,16 @@ ANGRY_TEST(dispatchesConfigDomainModifyingRuntimeSettings) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -303,3 +303,14 @@ ANGRY_TEST(evaluatesIsSpaceLastUserSpaceAndFindFirstUserSpace) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -665,6 +665,7 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct",
+            "@@ -684,6 +685,7 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "17ad96abc",
+      "ids": [
+        "S04"
+      ],
+      "sha": "17ad96abcd855461b2d96a8b4693155906dde397",
+      "subject": "fix(space): stop dropping steps of multi-space gesture jumps on macOS 27",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1005,9 +1005,14 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)",
+            "@@ -1034,10 +1039,6 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "734173730",
+      "ids": [
+        "S04"
+      ],
+      "sha": "734173730fd962299ea7da1175904656c4dd82df",
+      "subject": "Make macOS 27 space switching work on the 27.0 release",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -70,6 +70,9 @@ static bool swipeOverrideEnabled = false;",
+            "@@ -141,11 +144,17 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type,",
+            "@@ -201,6 +210,14 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type,",
+            "@@ -426,19 +443,81 @@ bool iss_can_move(ISSSpaceInfo info, ISSDirection direction) {",
+            "@@ -449,29 +528,6 @@ static bool iss_post_dock_swipe(CGSGesturePhase phase, ISSDirection direction, d",
+            "@@ -597,6 +653,7 @@ bool iss_init(void) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "23dff86f6",
+      "ids": [
+        "S04"
+      ],
+      "sha": "23dff86f64e83da0b03a65420c90ff9f14917e5c",
+      "subject": "Keep space predictions while synthetic gestures are in flight",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -78,8 +78,24 @@ static ISSSwitchCallback switchCallback = NULL;",
+            "@@ -482,6 +498,7 @@ static bool iss_post_dock_swipe(CGSGesturePhase phase, ISSDirection direction, d",
+            "@@ -710,6 +727,9 @@ void iss_set_gesture_speed(double speed) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "f66da87b4",
+      "ids": [
+        "S04"
+      ],
+      "sha": "f66da87b42909a456e28bbd72de4433b53ab3861",
+      "subject": "Harden macOS 27 switching against stale state",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -157,12 +157,20 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type,",
+            "@@ -463,10 +471,25 @@ bool iss_can_move(ISSSpaceInfo info, ISSDirection direction) {",
+            "@@ -515,7 +538,9 @@ static bool iss_post_modern_dock_swipe(CGSGesturePhase phase, ISSDirection direc",
+            "@@ -666,6 +691,12 @@ bool iss_init(void) {",
+            "@@ -676,6 +707,10 @@ void iss_destroy(void) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "bd6f9fcb9",
+      "ids": [
+        "S04"
+      ],
+      "sha": "bd6f9fcb9afde21ff4dbc2d882eae275e9574998",
+      "subject": "fix: carry full swipe progress on Changed/Ended so destination windows paint",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -422,10 +422,34 @@ bool iss_can_move(ISSSpaceInfo info, ISSDirection direction) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Tests/ISSTests/SwipeProgressTests.swift",
+          "hunks": [
+            "@@ -0,0 +1,48 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "ea59bcd07",
+      "ids": [
+        "S04"
+      ],
+      "sha": "ea59bcd079f875e41fb00b1ae79f38c3e3d22b0e",
+      "subject": "fix: preserve physical swipe direction on macOS 27",
+      "files": [
+        {
+          "path": "Info.plist",
+          "hunks": [
+            "@@ -13,9 +13,9 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -112,11 +112,8 @@ static bool iss_switch_with_info(const ISSSpaceInfo *info, ISSDirection directio"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "130670d3c",
+      "ids": [
+        "S04"
+      ],
+      "sha": "130670d3cefca6f3e7b7a0b7ea277671777791c1",
+      "subject": "fix: harden macOS 27 gesture switching",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -111,6 +111,15 @@ static bool iss_perform_switch_gesture(ISSDirection direction, double velocity);",
+            "@@ -178,8 +187,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type,",
+            "@@ -193,14 +201,23 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type,",
+            "@@ -467,8 +484,20 @@ static bool iss_post_dock_swipe(CGSGesturePhase phase, ISSDirection direction, d",
+            "@@ -590,6 +619,11 @@ bool iss_init(void) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Sources/ISS/event_serialize.c",
+          "hunks": [
+            "@@ -46,6 +46,14 @@ typedef struct {",
+            "@@ -195,7 +203,7 @@ bool iss_requires_event_augmentation(void) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jurplel/InstantSpaceSwitcher",
+      "short": "6bad72e11",
+      "ids": [
+        "S04"
+      ],
+      "sha": "6bad72e11ebca28955b5aa80a19c6b04babb65f4",
+      "subject": "Use minimal signed swipe progress on macOS 26.",
+      "files": [
+        {
+          "path": "Sources/ISS/ISS.c",
+          "hunks": [
+            "@@ -476,28 +476,15 @@ bool iss_can_move(ISSSpaceInfo info, ISSDirection direction) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Tests/ISSTests/SwipeProgressTests.swift",
+          "hunks": [
+            "@@ -15,25 +15,18 @@ private let phaseEnded: UInt8 = 4"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "bcfd48f18",
+      "ids": [
+        "R01"
+      ],
+      "sha": "bcfd48f18870c99011bcebef0138c6cdc8e5f65d",
+      "subject": "feat: smooth live mouse resizing and save/restore BSP layout sessions",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "README.md",
+          "hunks": [
+            "@@ -53,6 +53,12 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -530,6 +530,29 @@ Label the selected space, allowing that label to be used as an alias in commands"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -358,6 +358,19 @@ COMMAND"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1211,6 +1211,7 @@ static EVENT_HANDLER(MOUSE_DOWN)",
+            "@@ -1292,12 +1293,15 @@ static EVENT_HANDLER(MOUSE_UP)",
+            "@@ -1335,12 +1339,35 @@ static EVENT_HANDLER(MOUSE_DRAGGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.h",
+          "hunks": [
+            "@@ -0,0 +1,12 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.m",
+          "hunks": [
+            "@@ -0,0 +1,355 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -76,6 +76,7 @@",
+            "@@ -94,4 +95,5 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -110,8 +110,11 @@ extern bool g_verbose;",
+            "@@ -2039,6 +2042,27 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -80,6 +80,7 @@ struct mouse_state"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "a901b780b",
+      "ids": [
+        "R01"
+      ],
+      "sha": "a901b780b6df7acf2e0bfdd42b7e3c493d02759c",
+      "subject": "fix: eliminate lag during interactive BSP split resizing (#5)",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1545,6 +1545,7 @@ static EVENT_HANDLER(MOUSE_DRAGGED)",
+            "@@ -2032,7 +2033,19 @@ static void *event_loop_run(void *context)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -378,6 +378,18 @@ void window_node_flush(struct window_node *node)",
+            "@@ -857,6 +869,16 @@ void view_flush(struct view *view)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -223,6 +223,7 @@ void insert_feedback_show(struct window_node *node);",
+            "@@ -245,6 +246,7 @@ void view_serialize(FILE *rsp, struct view *view, uint64_t flags);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -404,7 +404,11 @@ enum window_op_error window_manager_resize_window_relative(struct window_manager"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -276,3 +276,70 @@ TEST_FUNC(mission_control_focus_state_record, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -26,7 +26,8 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

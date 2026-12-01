@@ -1,0 +1,571 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 13,
+  "commits": [
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "b4158c1fd",
+      "ids": [
+        "R05"
+      ],
+      "sha": "b4158c1fd1a99f9b941f18f90926d32d38b00340",
+      "subject": "Install LaunchAgent using canonical absolute executable path",
+      "files": [
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -104,8 +104,9 @@ static bool service_self_executable(char *output, size_t capacity)",
+            "@@ -328,9 +329,8 @@ static char *populate_plist(int *length)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "b208833b1",
+      "ids": [
+        "R05"
+      ],
+      "sha": "b208833b113be0f7971fcd3309ba4b98ba7172a9",
+      "subject": "Validate generated plist and block competing launchd service starts",
+      "files": [
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -384,6 +384,14 @@ static int service_install_internal(char *yabai_plist_path)",
+            "@@ -471,6 +479,11 @@ static int service_uninstall(void)",
+            "@@ -523,6 +536,11 @@ static int service_start(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "271c529a4",
+      "ids": [
+        "R05"
+      ],
+      "sha": "271c529a4bfa1a99260f140db937edb58d05de59",
+      "subject": "Expose --service-status and explicit --install-service --replace CLI options",
+      "files": [
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -6,6 +6,8 @@",
+            "@@ -188,7 +190,9 @@ static void parse_arguments(int argc, char **argv)",
+            "@@ -227,7 +231,16 @@ static void parse_arguments(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "592366a9b",
+      "ids": [
+        "R05"
+      ],
+      "sha": "592366a9bc888d8fd440718df05abfded4b5bf7c",
+      "subject": "Make service installation idempotent, explicit for replacement, and atomic",
+      "files": [
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -313,29 +313,82 @@ static inline void ensure_directory_exists(char *yabai_plist_path)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "afc8d6009",
+      "ids": [
+        "R05"
+      ],
+      "sha": "afc8d60094d04328b565f31f5d7549aedc16a450",
+      "subject": "fix(service): create every missing directory on the way to the plist",
+      "files": [
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -178,24 +178,21 @@ static char *populate_plist(int *length)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_misc_tests.c",
+          "hunks": [
+            "@@ -536,6 +536,7 @@ ANGRY_TEST(uninstallsLaunchdServiceFromMockHomeDirectory)",
+            "@@ -558,6 +559,7 @@ ANGRY_TEST(restartsLaunchdServiceInMockEnvironment)",
+            "@@ -570,6 +572,7 @@ ANGRY_TEST(stopsLaunchdServiceInMockEnvironment)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "e21c9661c",
+      "ids": [
+        "F01"
+      ],
+      "sha": "e21c9661cae5f9c589d52d681ecce71d56e223e5",
+      "subject": "feat(window): keep floating windows behind the focused window with float_layer focused",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -169,6 +169,12 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -100,6 +100,8 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -26,6 +26,7 @@ extern bool g_verbose;",
+            "@@ -73,6 +74,8 @@ extern bool g_verbose;",
+            "@@ -1254,6 +1257,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -854,16 +854,31 @@ void window_manager_adjust_layer(struct window *window, int layer)",
+            "@@ -907,6 +922,55 @@ bool window_manager_set_window_layer(struct window *window, int layer)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -65,6 +65,18 @@ static const char *window_origin_mode_str[] =",
+            "@@ -102,6 +114,8 @@ struct window_manager",
+            "@@ -204,6 +218,9 @@ void window_manager_make_window_floating(struct space_manager *sm, struct window"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_message_tests.c",
+          "hunks": [
+            "@@ -218,6 +218,30 @@ ANGRY_TEST(configuresSpaceGestureNaturalScrollingMode) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1047,3 +1047,96 @@ ANGRY_TEST(keepsOrderedInWindowOnSameSpaceDuringSpaceValidation)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1290,7 +1290,16 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "ff8ac85db",
+      "ids": [
+        "F01"
+      ],
+      "sha": "ff8ac85db1a15ad6c7edeba3ffe077e14b1f2f65",
+      "subject": "fix(window): keep float_front_wid in sync across layer, tab, and restore paths",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -561,6 +561,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -693,6 +694,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -968,6 +970,9 @@ static void tabbed_window_hand_over_float(struct window *from, struct window *to",
+            "@@ -2702,6 +2707,7 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -850,39 +850,36 @@ void window_manager_set_normal_window_opacity(struct window_manager *wm, float o",
+            "@@ -922,6 +919,41 @@ bool window_manager_set_window_layer(struct window *window, int layer)",
+            "@@ -968,23 +1000,14 @@ struct window *window_manager_find_summon_window(struct window_manager *wm, stru",
+            "@@ -1001,7 +1024,7 @@ void window_manager_relayer_on_focus(struct window_manager *wm, struct window *f",
+            "@@ -1012,8 +1035,7 @@ void window_manager_relayer_on_focus(struct window_manager *wm, struct window *f",
+            "@@ -1588,6 +1610,7 @@ struct window *window_manager_find_window(struct window_manager *wm, uint32_t wi",
+            "@@ -3342,6 +3365,8 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1204,3 +1204,68 @@ ANGRY_TEST(leavesIneligibleWindowOutOfFloatLayering)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1298,6 +1298,9 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "693a4df77",
+      "ids": [
+        "F01"
+      ],
+      "sha": "693a4df776eb1addc650cb1877783cec3202ecca",
+      "subject": "docs: document float_layer SIP requirement, sticky filtering, and regenerate man page",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -2,12 +2,12 @@",
+            "@@ -233,6 +233,19 @@ Specify which display a newly created window should be managed in.",
+            "@@ -774,6 +787,20 @@ This can be useful if windows become inaccessible due to a restart or crash."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -173,7 +173,8 @@ Global Settings",
+            "@@ -512,7 +513,7 @@ COMMAND"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "farhantamzid/yabai",
+      "short": "e21c9661c",
+      "ids": [
+        "F01"
+      ],
+      "sha": "e21c9661cae5f9c589d52d681ecce71d56e223e5",
+      "subject": "feat(window): keep floating windows behind the focused window with float_layer focused",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -169,6 +169,12 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -100,6 +100,8 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -26,6 +26,7 @@ extern bool g_verbose;",
+            "@@ -73,6 +74,8 @@ extern bool g_verbose;",
+            "@@ -1254,6 +1257,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -854,16 +854,31 @@ void window_manager_adjust_layer(struct window *window, int layer)",
+            "@@ -907,6 +922,55 @@ bool window_manager_set_window_layer(struct window *window, int layer)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -65,6 +65,18 @@ static const char *window_origin_mode_str[] =",
+            "@@ -102,6 +114,8 @@ struct window_manager",
+            "@@ -204,6 +218,9 @@ void window_manager_make_window_floating(struct space_manager *sm, struct window"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_message_tests.c",
+          "hunks": [
+            "@@ -218,6 +218,30 @@ ANGRY_TEST(configuresSpaceGestureNaturalScrollingMode) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1047,3 +1047,96 @@ ANGRY_TEST(keepsOrderedInWindowOnSameSpaceDuringSpaceValidation)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1290,7 +1290,16 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "farhantamzid/yabai",
+      "short": "ff8ac85db",
+      "ids": [
+        "F01"
+      ],
+      "sha": "ff8ac85db1a15ad6c7edeba3ffe077e14b1f2f65",
+      "subject": "fix(window): keep float_front_wid in sync across layer, tab, and restore paths",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -561,6 +561,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -693,6 +694,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -968,6 +970,9 @@ static void tabbed_window_hand_over_float(struct window *from, struct window *to",
+            "@@ -2702,6 +2707,7 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -850,39 +850,36 @@ void window_manager_set_normal_window_opacity(struct window_manager *wm, float o",
+            "@@ -922,6 +919,41 @@ bool window_manager_set_window_layer(struct window *window, int layer)",
+            "@@ -968,23 +1000,14 @@ struct window *window_manager_find_summon_window(struct window_manager *wm, stru",
+            "@@ -1001,7 +1024,7 @@ void window_manager_relayer_on_focus(struct window_manager *wm, struct window *f",
+            "@@ -1012,8 +1035,7 @@ void window_manager_relayer_on_focus(struct window_manager *wm, struct window *f",
+            "@@ -1588,6 +1610,7 @@ struct window *window_manager_find_window(struct window_manager *wm, uint32_t wi",
+            "@@ -3342,6 +3365,8 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1204,3 +1204,68 @@ ANGRY_TEST(leavesIneligibleWindowOutOfFloatLayering)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1298,6 +1298,9 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "c70994c44",
+      "ids": [
+        "A01"
+      ],
+      "sha": "c70994c4449d08cb5f9f601ba81fccff6f55e29d",
+      "subject": "docs(debugging): note VirtualBuddy VM masks the mouse_follows_focus cursor warp",
+      "files": [
+        {
+          "path": "docs/debugging.md",
+          "hunks": [
+            "@@ -70,6 +70,39 @@ rebuilds keep Accessibility as long as the identifier is unchanged. If the daemo"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "78511a219",
+      "ids": [
+        "A01"
+      ],
+      "sha": "78511a219203196aa0ea94856075d8cda64083df",
+      "subject": "fix(focus): geometric directional focus for floating windows under `manage off`",
+      "files": [
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -8,9 +8,9 @@ use std::time::Duration;",
+            "@@ -1219,6 +1219,79 @@ fn is_window_focus(tokens: &[String]) -> bool {",
+            "@@ -3475,7 +3548,13 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {",
+            "@@ -3817,6 +3896,42 @@ mod tests {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "27aa01d8b",
+      "ids": [
+        "A01"
+      ],
+      "sha": "27aa01d8bb86effad9d5369feb4c3d7fc7a3530a",
+      "subject": "fix(mouse): make mouse/focus-follow work under `config manage off`",
+      "files": [
+        {
+          "path": "crates/yabai-macos/src/ax.rs",
+          "hunks": [
+            "@@ -406,6 +406,44 @@ pub fn windows_for_pid_diagnostics(pid: i32) -> AxPidDiagnostics {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-macos/src/cgwindow.rs",
+          "hunks": [
+            "@@ -12,6 +12,7 @@",
+            "@@ -21,6 +22,22 @@ type CFNumberRef = *const c_void;",
+            "@@ -32,8 +49,10 @@ unsafe extern \"C\" {",
+            "@@ -45,11 +64,43 @@ unsafe extern \"C\" {",
+            "@@ -72,7 +123,9 @@ fn dict_i32(dict: CFDictionaryRef, key: CFStringRef) -> Option<i32> {",
+            "@@ -93,16 +146,18 @@ pub fn on_screen_windows() -> Vec<CgWindow> {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-macos/src/lib.rs",
+          "hunks": [
+            "@@ -25,8 +25,8 @@ pub mod workspace;"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-runtime/src/app_state/mod.rs",
+          "hunks": [
+            "@@ -228,6 +228,12 @@ pub struct AppState {",
+            "@@ -547,6 +553,14 @@ impl AppState {",
+            "@@ -2892,8 +2906,11 @@ impl AppState {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-runtime/src/app_state/tests.rs",
+          "hunks": [
+            "@@ -714,6 +714,34 @@ fn window_mouse_selector_resolves_window_under_cursor() {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -19,15 +19,15 @@ use yabai_macos::{",
+            "@@ -2389,11 +2389,20 @@ fn fire_signals(",
+            "@@ -2438,6 +2447,62 @@ fn apply_auto_opacity(sa: &ScriptingAddition, runtime: &Runtime<AxSink>, focused",
+            "@@ -3025,61 +3090,12 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {",
+            "@@ -3159,6 +3175,21 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {",
+            "@@ -3376,6 +3407,10 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai/src/mouse_ctl.rs",
+          "hunks": [
+            "@@ -22,7 +22,7 @@ pub(crate) fn handle_mouse_moved(",
+            "@@ -59,6 +59,52 @@ pub(crate) fn handle_mouse_moved("
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "2bcb36775",
+      "ids": [
+        "A01"
+      ],
+      "sha": "2bcb367750a3232b32968b538f57262a2480eab1",
+      "subject": "fix(runtime): make opted-in windows follow spaces under `config manage off`",
+      "files": [
+        {
+          "path": "crates/yabai-runtime/src/app_state/mod.rs",
+          "hunks": [
+            "@@ -1397,14 +1397,22 @@ impl AppState {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-runtime/src/app_state/tests.rs",
+          "hunks": [
+            "@@ -1860,6 +1860,72 @@ fn manage_off_floats_and_tracks_unmatched_new_window() {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -3028,13 +3028,40 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "756fcf7b0",
+      "ids": [
+        "A01"
+      ],
+      "sha": "756fcf7b0c8eb946effd21dfc9840d5702d0762f",
+      "subject": "feat(runtime): make `config manage` toggle retroactive",
+      "files": [
+        {
+          "path": "crates/yabai-runtime/src/app_state/mod.rs",
+          "hunks": [
+            "@@ -1452,6 +1452,7 @@ impl AppState {",
+            "@@ -1462,6 +1463,13 @@ impl AppState {",
+            "@@ -2076,6 +2084,24 @@ impl AppState {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-runtime/src/app_state/tests.rs",
+          "hunks": [
+            "@@ -1885,6 +1885,95 @@ fn manage_on_default_tiles_unmatched_new_window() {"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

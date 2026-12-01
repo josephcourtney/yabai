@@ -1,0 +1,407 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 5,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "9db612ce7",
+      "ids": [
+        "N02"
+      ],
+      "sha": "9db612ce7780e67887c4aec2746f05aee7b53428",
+      "subject": "fix(tabs): reapply opacity when a hidden tab is shown",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -841,16 +841,38 @@ static bool tabbed_window_adopt_hidden(struct window *window)",
+            "@@ -1058,6 +1080,7 @@ static void tabbed_window_promote(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "ac2525e32",
+      "ids": [
+        "N02"
+      ],
+      "sha": "ac2525e328ec2e4fb84297ce773c378b6d6fcd23",
+      "subject": "fix(tabs): keep a hidden tab from flashing when it is selected",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -71,10 +71,27 @@ void event_loop_reset_open_menus(void)",
+            "@@ -864,12 +881,12 @@ static void tabbed_window_sync_opacity(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "3876b2f59",
+      "ids": [
+        "N02"
+      ],
+      "sha": "3876b2f59b8fdad085adf3735411862e209d58d5",
+      "subject": "fix(tabs): follow an application to its space past its hidden tabs",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -514,8 +514,15 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -556,6 +563,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -634,6 +642,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -1754,6 +1763,7 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f39a1f755",
+      "ids": [
+        "N02"
+      ],
+      "sha": "f39a1f755745e599306b16c70b0432b3e8473456",
+      "subject": "tests: cover following an application past a hidden tab left on the visible space",
+      "files": [
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -201,3 +201,96 @@ ANGRY_TEST(answersConfigQueryReceivedOnDaemonSocket)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -387,8 +387,32 @@ uint64_t SLSManagedDisplayGetCurrentSpace(int cid, CFStringRef uuid)",
+            "@@ -401,6 +425,55 @@ CFArrayRef SLSCopySpacesForWindows(int cid, int selector, CFArrayRef window_list",
+            "@@ -1165,7 +1238,9 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -1212,6 +1287,9 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "579192ccd",
+      "ids": [
+        "N03"
+      ],
+      "sha": "579192ccde91fb7965b408284d6a5e399df576df",
+      "subject": "fix(window): untile ordered-out windows during space validation",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -3009,8 +3009,11 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -991,3 +991,59 @@ ANGRY_TEST(keepsSpacePaddingForPictureInPicture)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -392,6 +392,28 @@ uint64_t SLSManagedDisplayGetCurrentSpace(int cid, CFStringRef uuid)",
+            "@@ -1261,7 +1283,9 @@ static void tests_isolate_scripting_addition(void)",
+            "@@ -1308,6 +1332,7 @@ static void tests_reset_shared_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "beba047bb",
+      "ids": [
+        "N03"
+      ],
+      "sha": "beba047bb0664eedb56157b5ffda1c57aaeb8cae",
+      "subject": "fix(window): ignore SLS_WINDOW_HIDDEN on invisible spaces",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1700,7 +1700,7 @@ static EVENT_HANDLER(SLS_WINDOW_HIDDEN)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -378,6 +378,7 @@ ANGRY_TEST(ignoresDuplicateMissionControlExitAfterUserSpaceSwitch)",
+            "@@ -401,6 +402,32 @@ ANGRY_TEST(untilesOrderedOutWindowOnSlsWindowHidden)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1287,6 +1287,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "c5626becd",
+      "ids": [
+        "N04"
+      ],
+      "sha": "c5626becd6adc4e5fa4fd4d06bdd501be4f024fa",
+      "subject": "feat(view): add view_swap_node_window",
+      "files": [
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -618,6 +618,31 @@ struct window_node *view_find_window_node(struct view *view, uint32_t window_id)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -235,6 +235,7 @@ void window_node_capture_windows(struct window_node *node, struct window_capture"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "2be014167",
+      "ids": [
+        "N04"
+      ],
+      "sha": "2be0141671b97dd088e7f54992e27dbc2b0f064e",
+      "subject": "feat(window): add WINDOW_TAB_MEMBER",
+      "files": [
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -99,7 +99,7 @@ struct window",
+            "@@ -114,7 +114,10 @@ enum window_flag"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "a6177de78",
+      "ids": [
+        "N04"
+      ],
+      "sha": "a6177de782858c946fc6067035cce47982a6df31",
+      "subject": "feat(tabs): seed the hidden tabs of an application at launch",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1604,6 +1604,73 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat",
+            "@@ -2582,6 +2649,9 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2744,6 +2814,7 @@ void window_manager_begin(struct space_manager *sm, struct window_manager *wm)",
+            "@@ -2755,6 +2826,8 @@ void window_manager_begin(struct space_manager *sm, struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -187,6 +187,7 @@ bool window_manager_close_window(struct window *window);"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "d0ba32f20",
+      "ids": [
+        "N04"
+      ],
+      "sha": "d0ba32f20f20054cebe9bc336c67d205b20ffb0d",
+      "subject": "feat(tabs): swap the BSP node to the incoming tab on a tab switch",
+      "files": [
+        {
+          "path": "src/application.c",
+          "hunks": [
+            "@@ -10,6 +10,8 @@ static OBSERVER_CALLBACK(application_notification_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.h",
+          "hunks": [
+            "@@ -11,6 +11,9 @@ typedef OBSERVER_CALLBACK(observer_callback);",
+            "@@ -51,7 +54,8 @@ static const char *ax_application_notification_str[] =",
+            "@@ -62,7 +66,8 @@ static CFStringRef ax_application_notification[] ="
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -13,6 +13,8 @@ volatile bool __pending_gesture;",
+            "@@ -672,6 +674,59 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -949,6 +1004,51 @@ static EVENT_HANDLER(SLS_WINDOW_ORDERED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -12,12 +12,15 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -20,6 +20,12 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -329,6 +329,11 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "c9fb694f6",
+      "ids": [
+        "N04"
+      ],
+      "sha": "c9fb694f681eb4105ec09ba02b3bc55e00a14b85",
+      "subject": "feat(tabs): pair a new window with the focused tab at create",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -579,18 +579,34 @@ static EVENT_HANDLER(WINDOW_CREATED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "0f38221b9",
+      "ids": [
+        "N04"
+      ],
+      "sha": "0f38221b988a5775fcc1b234538722d78c121774",
+      "subject": "fix(tabs): hand the node to the successor when a tab closes",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -618,6 +618,13 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -629,6 +636,19 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -740,6 +760,9 @@ static EVENT_HANDLER(TABBED_WINDOW_FOCUSED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "4c638e85a",
+      "ids": [
+        "N04"
+      ],
+      "sha": "4c638e85a3252940675906787b2742350ba0012c",
+      "subject": "fix(tabs): tile a tab that has been moved out to its own window",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -671,6 +671,25 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -1043,6 +1062,15 @@ static EVENT_HANDLER(SLS_WINDOW_ORDERED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -19,6 +19,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -20,6 +20,9 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -330,7 +330,8 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "b562d5a4b",
+      "ids": [
+        "N04"
+      ],
+      "sha": "b562d5a4b3dc7eeae891b3c6e8a0a64d45151ca7",
+      "subject": "fix(tabs): give up the node when a window is merged into a tab group",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -690,6 +690,25 @@ static void tabbed_window_promote(struct window *window)",
+            "@@ -1103,17 +1122,19 @@ static EVENT_HANDLER(SLS_REMOVED_FROM_SPACE)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "9f208bae8",
+      "ids": [
+        "N04"
+      ],
+      "sha": "9f208bae8ecdaa0a8f0bf22da2df92c894f7028c",
+      "subject": "fix(tabs): drop a plain focus event that names a hidden tab",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -671,6 +671,8 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -734,6 +736,17 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -801,7 +814,7 @@ static EVENT_HANDLER(TABBED_WINDOW_FOCUSED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,657 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 0,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "3b00a802",
+      "ids": [
+        "Q01"
+      ],
+      "sha": "3b00a802662f9c137106c8c46863d325ad434199",
+      "subject": "fix(event-loop): never reuse the slot of an event still waiting in the queue",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -2730,13 +2730,15 @@ static void *event_loop_run(void *context)",
+            "@@ -2763,11 +2765,50 @@ static void *event_loop_run(void *context)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -73,6 +73,7 @@ struct event_loop"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_tests.c",
+          "hunks": [
+            "@@ -379,6 +379,32 @@ ANGRY_TEST(coalescesConsecutiveMouseDraggedEventsInQueue)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -706,6 +706,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "112cbdd55",
+      "ids": [
+        "Q02"
+      ],
+      "sha": "112cbdd558fff03f11fef5b0e9afc03a2b046f8d",
+      "subject": "fix(mission-control): stay off the window table on the event tap thread",
+      "files": [
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -18,7 +18,7 @@ volatile bool g_mission_control_cursor_moved = false;",
+            "@@ -30,7 +30,14 @@ void mission_control_record_state(void)",
+            "@@ -48,26 +55,36 @@ void mission_control_record_state(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -95,7 +95,7 @@ static MOUSE_HANDLER(mouse_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -888,6 +888,7 @@ enum space_op_error space_manager_move_space_to_space(uint64_t acting_sid, uint6"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -300,7 +300,7 @@ ANGRY_TEST(movesSpaceToSpaceDetectingErrors) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "67478f069",
+      "ids": [
+        "Q03",
+        "B10",
+        "O04"
+      ],
+      "sha": "67478f069259e85f26c32df7097d4bbdf31768b1",
+      "subject": "fix(events): Wake the event loop through a private semaphore, once per event.",
+      "files": [
+        {
+          "path": "src/events/event_loop.c",
+          "hunks": [
+            "@@ -107,7 +107,7 @@ static void *event_loop_run(void *context)",
+            "@@ -119,29 +119,39 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/events/event_loop.h",
+          "hunks": [
+            "@@ -2,6 +2,7 @@",
+            "@@ -99,10 +100,11 @@ struct event_loop"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/event_loop_wakeups.c",
+          "hunks": [
+            "@@ -0,0 +1,63 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -118,6 +118,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -132,6 +133,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "0659efee1",
+      "ids": [
+        "Q04"
+      ],
+      "sha": "0659efee1a0da3e4839d4143a76154ea5318f10b",
+      "subject": "fix(sls): register each notification code exactly once",
+      "files": [
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -347,7 +347,10 @@ int main(int argc, char **argv)",
+            "@@ -360,12 +363,6 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "d5b2e0262",
+      "ids": [
+        "Q04"
+      ],
+      "sha": "d5b2e026288843da889d69f9004349580c2f80a9",
+      "subject": "refactor(events): route SLS 805-816 through connection_handler",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1273,20 +1273,38 @@ static EVENT_HANDLER(SLS_WINDOW_INVISIBLE)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -20,8 +20,10 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -2,8 +2,6 @@ extern struct event_loop g_event_loop;",
+            "@@ -23,6 +21,17 @@ static CONNECTION_CALLBACK(connection_handler)",
+            "@@ -51,53 +60,6 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -339,21 +339,14 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "c10ccbefc",
+      "ids": [
+        "Q06"
+      ],
+      "sha": "c10ccbefc5317d71724c60faae5b1de8e68d5969",
+      "subject": "fix(ipc): Release JankyBorders rights and bound notifications.",
+      "files": [
+        {
+          "path": "src/events/mouse_handler.c",
+          "hunks": [
+            "@@ -275,12 +275,21 @@ bool mouse_handler_begin(struct mouse_state *mouse_state, uint32_t mask)",
+            "@@ -294,6 +303,7 @@ void mouse_handler_end(struct mouse_state *mouse_state)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -134,12 +134,64 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/window_manager/animation.c",
+          "hunks": [
+            "@@ -19,13 +19,19 @@ static inline void window_manager_notify_jankyborders(struct window_animation *a"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/resource_lifetime.c",
+          "hunks": [
+            "@@ -0,0 +1,214 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -7,6 +7,7 @@",
+            "@@ -111,6 +112,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -137,7 +139,9 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "b9aeabf7f",
+      "ids": [
+        "Q06"
+      ],
+      "sha": "b9aeabf7fa4c54a0796cfd9ee673920f86365ff3",
+      "subject": "fix(mouse): drop the drag feedback node on every mouse up and when it is freed",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -2034,6 +2034,12 @@ static EVENT_HANDLER(MOUSE_UP)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -2,6 +2,7 @@ extern int g_connection;",
+            "@@ -342,6 +343,7 @@ static void window_node_destroy(struct window_node *node)",
+            "@@ -760,6 +762,15 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "a26707adb",
+      "ids": [
+        "B01"
+      ],
+      "sha": "a26707adb304bae0b415d91e70e0285af2163c68",
+      "subject": "fix(view): keep a stack from overflowing past 32 windows",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -7,6 +7,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/src/bench.m",
+          "hunks": [
+            "@@ -293,11 +293,11 @@ static void run_view_serialize(void *ctx, uint64_t n)",
+            "@@ -691,7 +691,7 @@ static void run_sys_cursor_space(void *ctx, uint64_t n)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -242,7 +242,7 @@ void mouse_drop_action_warp(struct window_manager *wm, struct view *src_view, st"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -448,7 +448,10 @@ struct view *space_manager_tile_window_on_space_with_insertion_point(struct spac"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -815,7 +815,12 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,",
+            "@@ -849,6 +854,13 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2097,7 +2097,7 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct",
+            "@@ -2146,7 +2146,7 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_view_tests.c",
+          "hunks": [
+            "@@ -103,3 +103,66 @@ ANGRY_TEST(displaysAndDestroysInsertFeedbackWindow) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -972,6 +972,9 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "91a2e48a4",
+      "ids": [
+        "B01"
+      ],
+      "sha": "91a2e48a4a0fd7bed6805ad1730a1b285787816a",
+      "subject": "fix(view): leave a window past a full stack unmanaged",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -113,7 +113,7 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -302,6 +302,18 @@ void window_manager_remove_managed_window(struct window_manager *wm, uint32_t wi"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "d2ac8b11b",
+      "ids": [
+        "B01"
+      ],
+      "sha": "d2ac8b11b09e68499f601c617ac0787f71cbc9e3",
+      "subject": "fix(stack): check for room before taking a window out of its node",
+      "files": [
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -166,11 +166,27 @@ enum mouse_drop_action mouse_determine_drop_action(struct mouse_state *ms, struc"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2050,6 +2050,16 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc",
+            "@@ -2061,8 +2071,7 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "096b3f3b9",
+      "ids": [
+        "B01",
+        "B02",
+        "B10",
+        "O05"
+      ],
+      "sha": "096b3f3b9f5ea028930f1c7c0e0facf3223152e2",
+      "subject": "fix(security): Bound native window collections.",
+      "files": [
+        {
+          "path": "src/events/event_loop.c",
+          "hunks": [
+            "@@ -1,30 +1,58 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/events/handlers/applications.c",
+          "hunks": [
+            "@@ -55,6 +55,16 @@ static void application_ax_retry_succeeded(struct process *process)",
+            "@@ -195,14 +205,10 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)",
+            "@@ -421,14 +427,10 @@ static EVENT_HANDLER(APPLICATION_VISIBLE)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/events/mouse_handler.c",
+          "hunks": [
+            "@@ -128,12 +128,13 @@ enum mouse_drop_action mouse_determine_drop_action(struct mouse_state *ms, struc",
+            "@@ -176,6 +177,8 @@ void mouse_drop_action_swap(struct window_manager *wm, struct view *src_view, st"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -622,88 +622,141 @@ static inline float clampf_range(float value, float min, float max)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/spaces/space_manager/layout.c",
+          "hunks": [
+            "@@ -248,9 +248,10 @@ struct view *space_manager_tile_window_on_space_with_insertion_point(struct spac"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/spaces/view.h",
+          "hunks": [
+            "@@ -260,7 +260,7 @@ void window_node_capture_windows(struct window_node *node, struct window_capture"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/spaces/view/nodes.c",
+          "hunks": [
+            "@@ -330,15 +330,25 @@ struct window_node *window_node_fence(struct window_node *node, int dir)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/spaces/view/operations.c",
+          "hunks": [
+            "@@ -119,8 +119,10 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi",
+            "@@ -138,6 +140,7 @@ void view_stack_window_node(struct window_node *node, struct window *window)",
+            "@@ -167,8 +170,7 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,",
+            "@@ -196,8 +198,7 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,",
+            "@@ -216,9 +217,13 @@ uint32_t *view_find_window_list(struct view *view, int *window_count)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/window_manager/operations.c",
+          "hunks": [
+            "@@ -62,6 +62,10 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc",
+            "@@ -73,10 +77,7 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/window_manager/spaces.c",
+          "hunks": [
+            "@@ -78,10 +78,11 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/window_manager/tables.c",
+          "hunks": [
+            "@@ -42,6 +42,7 @@ void window_manager_remove_managed_window(struct window_manager *wm, uint32_t wi"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/security_bounds.c",
+          "hunks": [
+            "@@ -0,0 +1,168 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -103,6 +103,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -152,6 +153,11 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "1c6a852a8",
+      "ids": [
+        "B02"
+      ],
+      "sha": "1c6a852a88e1f35a04d0a0e044ff7a0e81a3092c",
+      "subject": "fix(view): size the window list and the leaf search to the tree",
+      "files": [
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -575,18 +575,27 @@ struct window_node *window_node_fence(struct window_node *node, int dir)",
+            "@@ -921,7 +930,7 @@ uint32_t *view_find_window_list(struct view *view, int *window_count)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_view_tests.c",
+          "hunks": [
+            "@@ -202,3 +202,21 @@ ANGRY_TEST(leavesWindowOutOfLayoutWhenTilingOnFullStackSpace)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -975,6 +975,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "e4ef28822",
+      "ids": [
+        "B02"
+      ],
+      "sha": "e4ef28822c5b25a6f495637d49513b0842ad3d2d",
+      "subject": "fix(view): keep the insert feedback table pointing at live nodes",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -120,6 +120,7 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -41,7 +41,8 @@ void insert_feedback_show(struct window_node *node)",
+            "@@ -106,7 +107,7 @@ void insert_feedback_show(struct window_node *node)",
+            "@@ -119,6 +120,32 @@ void insert_feedback_destroy(struct window_node *node)",
+            "@@ -437,6 +464,9 @@ void window_node_swap_window_list(struct window_node *a_node, struct window_node",
+            "@@ -644,23 +674,15 @@ bool view_swap_node_window(struct view *view, uint32_t old_wid, uint32_t new_wid",
+            "@@ -690,6 +712,8 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi",
+            "@@ -731,6 +755,9 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi",
+            "@@ -802,6 +829,8 @@ void view_stack_window_node(struct window_node *node, struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -145,6 +145,7 @@ static const char *auto_balance_str[] = {",
+            "@@ -221,6 +222,7 @@ struct view"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2245,6 +2245,7 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_view_tests.c",
+          "hunks": [
+            "@@ -104,6 +104,42 @@ ANGRY_TEST(displaysAndDestroysInsertFeedbackWindow) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -973,6 +973,8 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "asmvik/yabai",
+      "short": "500978395",
+      "ids": [
+        "B03"
+      ],
+      "sha": "500978395782c58483341d569befe315a7952315",
+      "subject": "Fix minor memory leak from scratchpad window rules",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -190,6 +190,7 @@ void window_manager_apply_manage_rules_to_window(struct space_manager *sm, struc",
+            "@@ -214,6 +215,7 @@ void window_manager_apply_rules_to_window(struct space_manager *sm, struct windo"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "asmvik/yabai",
+      "short": "801c92293",
+      "ids": [
+        "B03"
+      ],
+      "sha": "801c922930f7051021bff0923bbfb10b77e45679",
+      "subject": "Add missing calls to CFRelease causing minor leaks under specific conditions",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -411,7 +411,10 @@ static AXUIElementRef display_manager_find_element_at_point(CGPoint point)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1679,6 +1679,8 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s",
+            "@@ -1688,7 +1690,6 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s",
+            "@@ -1702,13 +1703,13 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

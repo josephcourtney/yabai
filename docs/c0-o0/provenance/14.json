@@ -1,0 +1,527 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 14,
+  "commits": [
+    {
+      "repo": "performave/yabai-plus",
+      "short": "005e9e4ba",
+      "ids": [
+        "A01"
+      ],
+      "sha": "005e9e4ba5698c49a31fe49672cfb0e20d9bebd4",
+      "subject": "fix(runtime): track floating windows under `config manage off`",
+      "files": [
+        {
+          "path": "crates/yabai-runtime/src/app_state/mod.rs",
+          "hunks": [
+            "@@ -981,6 +981,10 @@ impl AppState {",
+            "@@ -989,6 +993,23 @@ impl AppState {",
+            "@@ -1378,6 +1399,12 @@ impl AppState {",
+            "@@ -1980,6 +2007,14 @@ impl AppState {",
+            "@@ -2130,8 +2165,7 @@ impl AppState {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-runtime/src/app_state/tests.rs",
+          "hunks": [
+            "@@ -1842,6 +1842,49 @@ fn one_shot_rule_is_removed_after_new_window_match() {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -3025,7 +3025,11 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "60efb9dc4",
+      "ids": [
+        "A01"
+      ],
+      "sha": "60efb9dc41213c5ebfec4558ff1f9c2d1d5e23ea",
+      "subject": "fix: chained window actions + stale-socket restart",
+      "files": [
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -153,8 +153,12 @@ fn run_production_daemon(args: &[String]) -> ExitCode {",
+            "@@ -302,6 +306,24 @@ fn seed_live_displays(state: &mut AppState) {",
+            "@@ -1197,6 +1219,60 @@ fn is_window_focus(tokens: &[String]) -> bool {",
+            "@@ -3262,52 +3338,62 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {",
+            "@@ -3326,132 +3412,142 @@ fn run_rust_wm_daemon(args: &[String]) -> ExitCode {",
+            "@@ -3792,4 +3888,57 @@ mod tests {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "41c68a351",
+      "ids": [
+        "A01"
+      ],
+      "sha": "41c68a35113d8a2ea562f73621d828bab5e88259",
+      "subject": "refactor(rust-port)!: remove the C daemon — pure Rust + OSAX island (Phase 4a)",
+      "files": [
+        {
+          "path": ".gitignore",
+          "hunks": [
+            "@@ -1,8 +1,5 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Cargo.lock",
+          "hunks": [
+            "@@ -39,10 +39,6 @@ dependencies = ["
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "Cargo.toml",
+          "hunks": [
+            "@@ -6,7 +6,6 @@ members = ["
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-osax-legacy/Cargo.toml",
+          "hunks": [
+            "@@ -1,10 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai-osax-legacy/src/lib.rs",
+          "hunks": [
+            "@@ -1,26 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.c",
+          "hunks": [
+            "@@ -1,144 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.h",
+          "hunks": [
+            "@@ -1,92 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display.c",
+          "hunks": [
+            "@@ -1,252 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display.h",
+          "hunks": [
+            "@@ -1,46 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -1,506 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/display_manager.h",
+          "hunks": [
+            "@@ -1,93 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1,1733 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -1,76 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_signal.c",
+          "hunks": [
+            "@@ -1,454 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_signal.h",
+          "hunks": [
+            "@@ -1,129 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -1,97 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "src/message.h",
+          "hunks": [
+            "@@ -1,7 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/autorelease.h",
+          "hunks": [
+            "@@ -1,98 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/extern.h",
+          "hunks": [
+            "@@ -1,97 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/hashtable.h",
+          "hunks": [
+            "@@ -1,156 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -1,677 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/log.h",
+          "hunks": [
+            "@@ -1,63 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/macho_dlsym.h",
+          "hunks": [
+            "@@ -1,80 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/macros.h",
+          "hunks": [
+            "@@ -1,47 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/memory_pool.h",
+          "hunks": [
+            "@@ -1,47 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/notify.h",
+          "hunks": [
+            "@@ -1,50 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/sbuffer.h",
+          "hunks": [
+            "@@ -1,71 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/service.h",
+          "hunks": [
+            "@@ -1,314 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/timer.h",
+          "hunks": [
+            "@@ -1,165 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/ts.h",
+          "hunks": [
+            "@@ -1,105 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -1,111 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -1,303 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -1,114 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/loader_bin.c",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "src/osax/payload_bin.c",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "src/process_manager.c",
+          "hunks": [
+            "@@ -1,265 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/process_manager.h",
+          "hunks": [
+            "@@ -1,35 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.c",
+          "hunks": [
+            "@@ -1,221 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.h",
+          "hunks": [
+            "@@ -1,78 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.h",
+          "hunks": [
+            "@@ -1,34 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -1,985 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space.c",
+          "hunks": [
+            "@@ -1,106 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space.h",
+          "hunks": [
+            "@@ -1,12 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1,1252 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.h",
+          "hunks": [
+            "@@ -1,111 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -1,1042 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -1,253 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -1,1144 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -1,176 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -1,221 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/workspace.h",
+          "hunks": [
+            "@@ -1,39 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/workspace.m",
+          "hunks": [
+            "@@ -1,303 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -1,378 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/makefile",
+          "hunks": [
+            "@@ -1,13 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/area.c",
+          "hunks": [
+            "@@ -1,154 +0,0 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1,57 +0,0 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "d4c8794c1",
+      "ids": [
+        "A01"
+      ],
+      "sha": "d4c8794c1e00959ec982a189a6bb89c4ef676822",
+      "subject": "feat(rust-port): production daemon + service + version CLI (Phase 3 complete)",
+      "files": [
+        {
+          "path": "crates/yabai/src/main.rs",
+          "hunks": [
+            "@@ -38,22 +38,36 @@ use yabai_sa::{ScriptingAddition, ScriptingAdditionStatus};",
+            "@@ -97,13 +111,120 @@ fn main() -> ExitCode {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "crates/yabai/src/service.rs",
+          "hunks": [
+            "@@ -0,0 +1,181 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "024d94ac4",
+      "ids": [
+        "A02"
+      ],
+      "sha": "024d94ac4fd14bcb263692698177239509bdcf53",
+      "subject": "chore(release): Merge version 8.0.3 preparation.",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,12 +5,14 @@ All notable changes to this project will be documented in this file.",
+            "@@ -983,7 +985,8 @@ The *window_destroyed* signal is now triggered for windows that are implicitly d"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -24,7 +24,7 @@ int64_t (* SLSPerformAsynchronousBridgedWindowManagementOperation)(void *);"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,596 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 7,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "47d4e780e",
+      "ids": [
+        "M02"
+      ],
+      "sha": "47d4e780e5b066d5cf090c6a688174b68c7a0240",
+      "subject": "test(mission-control): register user space-focus tests in TEST_LIST",
+      "files": [
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1254,7 +1254,14 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "pomortl/yabai",
+      "short": "ca57b75e6",
+      "ids": [
+        "M02"
+      ],
+      "sha": "ca57b75e6ff05cfeecb439e90a77edc3efe9d719",
+      "subject": "fix(mission-control): keep a space switch made right after leaving Mission Control",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -521,7 +521,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -1227,7 +1227,7 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1767,7 +1767,7 @@ static EVENT_HANDLER(SPACE_CHANGED)",
+            "@@ -2544,6 +2544,8 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -1839,7 +1839,9 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -18,6 +18,21 @@ volatile bool g_mission_control_cursor_moved = false;"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mission_control_tests.c",
+          "hunks": [
+            "@@ -112,3 +112,36 @@ ANGRY_TEST(mapsMissionControlModesToExpectedStringRepresentations) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "ca2c582cc",
+      "ids": [
+        "M03"
+      ],
+      "sha": "ca2c582cce5e4477f092c52a6ebff9906fb1593e",
+      "subject": "fix(space): restore correct focus on mission control exit and deduplicate gesture switching",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -12,6 +12,8 @@ volatile bool __pending_window_focus;",
+            "@@ -684,17 +686,23 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1552,41 +1560,68 @@ static EVENT_HANDLER(MOUSE_MOVED)",
+            "@@ -1643,6 +1678,41 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/log.h",
+          "hunks": [
+            "@@ -12,6 +12,7 @@ debug(const char *format, ...)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -934,6 +934,18 @@ enum space_op_error space_manager_move_space_to_display(struct space_manager *sm",
+            "@@ -1269,7 +1281,7 @@ void space_manager_begin(struct space_manager *sm)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "cc2658ca3",
+      "ids": [
+        "M03"
+      ],
+      "sha": "cc2658ca3b1d6b7e79fe0cbd364c2af9ac23a947",
+      "subject": "fix(space): resolve application space reliably and reduce gesture deduplication threshold",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -367,32 +367,59 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/process_manager.c",
+          "hunks": [
+            "@@ -107,7 +107,7 @@ uint64_t process_manager_active_space_for_psn(int connection)",
+            "@@ -128,9 +128,17 @@ uint64_t process_manager_active_space_for_psn(int connection)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -939,7 +939,7 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -0,0 +1,164 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -12,11 +12,16 @@",
+            "@@ -27,6 +32,12 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_rapid_switch.py",
+          "hunks": [
+            "@@ -0,0 +1,210 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "3be07760e",
+      "ids": [
+        "M03"
+      ],
+      "sha": "3be07760e34a1792cb46ac21926517ed333d9bd4",
+      "subject": "fix(space): route focus through space_manager_focus_space and remove pending_focus block",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -417,11 +417,10 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -720,9 +719,10 @@ static EVENT_HANDLER(WINDOW_FOCUSED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -938,9 +938,9 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "4b0948d47",
+      "ids": [
+        "M03"
+      ],
+      "sha": "4b0948d473b7393f664103c94f30039e4c24def5",
+      "subject": "fix(space): prevent runaway space switching loop and rate-limit gestures",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -12,6 +12,7 @@ volatile bool __pending_window_focus;",
+            "@@ -365,62 +366,93 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -434,16 +466,26 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -457,17 +499,6 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -718,11 +749,17 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1099,6 +1136,7 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)",
+            "@@ -1142,6 +1180,7 @@ static EVENT_HANDLER(DISPLAY_CHANGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -935,16 +935,41 @@ enum space_op_error space_manager_move_space_to_display(struct space_manager *sm",
+            "@@ -1059,9 +1084,20 @@ enum space_op_error space_manager_focus_space(uint64_t sid)",
+            "@@ -1085,6 +1121,8 @@ enum space_op_error space_manager_switch_space(uint64_t sid)",
+            "@@ -1097,6 +1135,8 @@ enum space_op_error space_manager_switch_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.h",
+          "hunks": [
+            "@@ -29,6 +29,8 @@ struct space_manager"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -162,3 +162,32 @@ TEST_FUNC(app_active_space_resolution, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -21,7 +21,8 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "ab64075b0",
+      "ids": [
+        "M03"
+      ],
+      "sha": "ab64075b04cd90d9abacb504fcbd604c712eea99",
+      "subject": "fix(space): fix Mission Control dismiss jump, enable reliable 1st-press rapid switching, and add online display fallback",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -390,8 +390,11 @@ bool display_manager_display_is_animating(uint32_t did)",
+            "@@ -400,6 +403,9 @@ uint32_t *display_manager_active_display_list(int *count)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -400,8 +400,8 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -422,10 +422,6 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -438,19 +434,39 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -746,23 +762,7 @@ static EVENT_HANDLER(WINDOW_FOCUSED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -70,7 +70,7 @@ static MOUSE_HANDLER(mouse_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/process_manager.c",
+          "hunks": [
+            "@@ -82,6 +82,7 @@ static bool process_is_being_debugged(pid_t pid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -657,7 +657,7 @@ uint64_t space_manager_active_space(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -332,10 +332,9 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "57c3c6439",
+      "ids": [
+        "M03"
+      ],
+      "sha": "57c3c643938271a114b2d2a81317bbff13b7849f",
+      "subject": "fix(focus): eliminate menubar desynchronization and focus theft across spaces",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -13,8 +13,6 @@ volatile bool __pending_gesture;",
+            "@@ -481,24 +479,15 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -759,14 +748,6 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1626,42 +1607,30 @@ static EVENT_HANDLER(MOUSE_MOVED)",
+            "@@ -1744,41 +1713,6 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -70,7 +70,7 @@ static MOUSE_HANDLER(mouse_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -944,6 +944,7 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)",
+            "@@ -1074,24 +1075,12 @@ enum space_op_error space_manager_focus_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "d83501077",
+      "ids": [
+        "M03"
+      ],
+      "sha": "d83501077123d43fb34fc423c0719f18a52926ff",
+      "subject": "fix(focus): fix window focus and menubar sync on Mission Control exit (#4)",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,17 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/install.sh",
+          "hunks": [
+            "@@ -57,8 +57,8 @@ fi"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -364,6 +364,51 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -440,16 +485,17 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -487,10 +533,35 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -746,8 +817,35 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1117,7 +1215,28 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)",
+            "@@ -1610,27 +1729,31 @@ static EVENT_HANDLER(MOUSE_MOVED)",
+            "@@ -1702,6 +1825,9 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)",
+            "@@ -1713,6 +1839,78 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -1,6 +1,34 @@",
+            "@@ -84,7 +112,7 @@ void mission_control_observe(void)",
+            "@@ -107,5 +135,93 @@ void mission_control_unobserve(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -28,7 +28,20 @@ static MOUSE_HANDLER(mouse_handler)",
+            "@@ -70,10 +83,13 @@ static MOUSE_HANDLER(mouse_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1310,7 +1310,7 @@ void space_manager_begin(struct space_manager *sm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -22,7 +22,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -219,3 +219,60 @@ TEST_FUNC(osax_expected_attributes_validation, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -23,7 +23,10 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "168bb5c5f",
+      "ids": [
+        "M03"
+      ],
+      "sha": "168bb5c5f87b66daebfe33aeec03a572a5690911",
+      "subject": "fix(mission-control): detect exit promptly and respect clicks",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1865,16 +1865,9 @@ static EVENT_HANDLER(MISSION_CONTROL_ENTER)",
+            "@@ -1886,6 +1879,19 @@ static EVENT_HANDLER(MISSION_CONTROL_CHECK_FOR_EXIT)",
+            "@@ -1961,9 +1967,14 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)",
+            "@@ -2014,6 +2025,15 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -20,6 +20,14 @@ void mission_control_record_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "2ea5c7505",
+      "ids": [
+        "M03"
+      ],
+      "sha": "2ea5c75055039cfce0adfe4741f1892cf4ff63fc",
+      "subject": "fix(mission-control): undo macOS activating an app on another space",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -403,6 +403,38 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -15,6 +15,7 @@ volatile uint64_t g_mission_control_exit_time = 0;",
+            "@@ -38,6 +39,7 @@ void mission_control_record_state(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "a5b6e8ecd",
+      "ids": [
+        "M03"
+      ],
+      "sha": "a5b6e8ecdc6f6ef6f30eaaf14d7069f3d9e3280b",
+      "subject": "fix(mission-control): give the keyboard back when leaving",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -12,6 +12,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -2400,9 +2400,22 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1281,7 +1281,7 @@ struct window *window_manager_find_second_cousin_for_managed_window(struct windo",
+            "@@ -1291,18 +1291,52 @@ static void window_manager_make_key_window(ProcessSerialNumber *window_psn, uint"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -147,6 +147,8 @@ struct window *window_manager_find_second_nephew_for_managed_window(struct windo"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "bd7433bc5",
+      "ids": [
+        "M03"
+      ],
+      "sha": "bd7433bc5e63a5a0c4a042273ae16e7a13568d6d",
+      "subject": "fix(space): hand focus to the new space after switching via scripting addition",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1308,6 +1308,43 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "d3a9bf9a2",
+      "ids": [
+        "M03"
+      ],
+      "sha": "d3a9bf9a24d89cd34ca75ca2bee98491c604978d",
+      "subject": "fix(space): stay on an empty space instead of following system activation",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -13,6 +13,7 @@ volatile bool __pending_gesture;",
+            "@@ -524,7 +525,18 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -1340,6 +1352,7 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -1089,6 +1089,9 @@ enum space_op_error space_manager_focus_space(uint64_t sid)",
+            "@@ -1128,6 +1131,9 @@ enum space_op_error space_manager_switch_space(uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.h",
+          "hunks": [
+            "@@ -45,6 +45,7 @@ struct space_manager"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "asmvik/yabai",
+      "short": "933237bfa",
+      "ids": [
+        "M05"
+      ],
+      "sha": "933237bfaed5197dc94f1f3fe698cb4daee537e7",
+      "subject": "#2816 #1355 adjust synthesized window focus event",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -6,6 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1281,7 +1281,10 @@ static void window_manager_make_key_window(ProcessSerialNumber *window_psn, uint"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

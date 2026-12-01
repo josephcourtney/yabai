@@ -137,3 +137,22 @@ mc-test source destination trials="1":
 # Alternate source/destination direction on every second trial.
 mc-test-reverse source destination trials="2":
     python3 ./scripts/qualify_mission_control.py --source {{quote(source)}} --destination {{quote(destination)}} --trials {{quote(trials)}} --reverse --allow-layout-mutation
+
+# C0/O0: compile a public, read-only AX/CG capability probe (no permission prompts).
+c0-observer:
+    mkdir -p bin
+    xcrun clang -O2 -Wall -Wextra -framework AppKit -framework ApplicationServices -framework CoreGraphics scripts/c0_observer.m -o bin/c0-observer
+
+# Collect the signed unmodified reference workload in an already verified foreground daemon.
+# Keep the artifact outside bin, which just build replaces.
+c0-baseline output: qualify-running c0-observer
+    python3 scripts/measure_c0_baseline.py --observer ./bin/c0-observer --output {{quote(output)}}
+
+# Compare a later signed candidate against the same reference workload.
+c0-compare reference output profile="standard": qualify-running c0-observer
+    python3 scripts/measure_c0_baseline.py --observer ./bin/c0-observer --reference {{quote(reference)}} --output {{quote(output)}} --profile {{quote(profile)}}
+
+# Isolate existing native fixtures in fresh processes; no running daemon required.
+c0-native-cases output:
+    make -C tests
+    python3 scripts/c0_native_cases.py --output {{quote(output)}}

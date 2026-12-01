@@ -1,0 +1,672 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 4,
+  "commits": [
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "c6d94d2d5",
+      "ids": [
+        "O02"
+      ],
+      "sha": "c6d94d2d5e98d5354fa81862afbbb301e4cbd29a",
+      "subject": "feat(window): expose is-pip via a derived server-side oracle",
+      "files": [
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -401,6 +401,13 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)",
+            "@@ -705,6 +712,13 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)",
+            "@@ -856,6 +870,25 @@ bool window_is_sticky(uint32_t wid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -61,7 +61,8 @@ static CFStringRef ax_window_notification[] =",
+            "@@ -149,6 +150,7 @@ int window_level(uint32_t wid);"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "913dba123",
+      "ids": [
+        "O03"
+      ],
+      "sha": "913dba123bdbc498f93bb7a3601dfc97fdcfe041",
+      "subject": "feat(wm): opt-in verify-retry self-heal for single-shot frame commits",
+      "files": [
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -82,6 +82,7 @@ extern bool g_verbose;",
+            "@@ -1500,6 +1501,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1323,6 +1323,106 @@ static void wm_proxy_cover_run(struct window *window, CGRect dst)",
+            "@@ -1374,27 +1474,16 @@ void window_manager_set_window_frame(struct window *window, float x, float y, fl",
+            "@@ -3848,6 +3937,7 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -204,6 +204,7 @@ struct window_manager"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "a3f60ddff",
+      "ids": [
+        "O03"
+      ],
+      "sha": "a3f60ddffb780107428e5ec4f5633c1e7e01cc89",
+      "subject": "fix(anim): route seam-adjacent resizes around AppKit's edge-resize refusal",
+      "files": [
+        {
+          "path": "src/osax/payload_inc/anim.inc.m",
+          "hunks": [
+            "@@ -57,6 +57,7 @@",
+            "@@ -84,6 +85,11 @@",
+            "@@ -112,6 +118,13 @@",
+            "@@ -609,6 +622,10 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -620,6 +637,19 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -656,20 +686,56 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -679,17 +745,38 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -891,6 +978,21 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -1233,6 +1335,8 @@ static bool anim_step(void *ctx_did, CFTypeRef pump_tx, uint32_t pump_did)",
+            "@@ -1268,10 +1372,15 @@ static bool anim_step(void *ctx_did, CFTypeRef pump_tx, uint32_t pump_did)",
+            "@@ -1475,6 +1584,16 @@ static void do_anim_ax_begin(char *message)",
+            "@@ -1508,6 +1627,23 @@ static void do_anim_ax_begin(char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "6b248a1c2",
+      "ids": [
+        "O03"
+      ],
+      "sha": "6b248a1c27c21c2fbd685600b0c81fbc15dd93dc",
+      "subject": "fix(anim): harden the seam recipe — skip-path pop, stomp gate, straddling-start park",
+      "files": [
+        {
+          "path": "src/osax/payload_inc/anim.inc.m",
+          "hunks": [
+            "@@ -88,6 +88,8 @@",
+            "@@ -410,7 +412,7 @@ static int anim_skip_all_to_end(void)",
+            "@@ -449,6 +451,7 @@ static int anim_skip_all_to_end(void)",
+            "@@ -463,6 +466,13 @@ static int anim_skip_all_to_end(void)",
+            "@@ -670,7 +680,7 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -710,6 +720,35 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -724,6 +763,15 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -799,6 +847,7 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -988,10 +1037,21 @@ static bool anim_ctx_step_one(struct anim_ctx *c, CFTypeRef tx)",
+            "@@ -1366,8 +1426,16 @@ static bool anim_step(void *ctx_did, CFTypeRef pump_tx, uint32_t pump_did)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "b631d3147",
+      "ids": [
+        "O03"
+      ],
+      "sha": "b631d314732fa81c7ffcda41b1633442dab5b5dd",
+      "subject": "docs(anim): attribute the seam clamp to __NSWindowComputeMaxAllowedMovement",
+      "files": [
+        {
+          "path": "src/osax/payload_inc/payload_ax.inc.m",
+          "hunks": [
+            "@@ -108,8 +108,9 @@ static bool payload_ax_set_size(int32_t pid, uint32_t wid, float w, float h)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "34c73e2ff",
+      "ids": [
+        "O04"
+      ],
+      "sha": "34c73e2ff5e912fbbe98136cac450a25bbf50123",
+      "subject": "bench: measure speed and resource use of the daemon and its subsystems",
+      "files": [
+        {
+          "path": "bench/.gitignore",
+          "hunks": [
+            "@@ -0,0 +1,2 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/__pycache__/live.cpython-315.pyc",
+          "hunks": [],
+          "patch_available": false
+        },
+        {
+          "path": "bench/compare.py",
+          "hunks": [
+            "@@ -0,0 +1,103 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/live.py",
+          "hunks": [
+            "@@ -0,0 +1,522 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/makefile",
+          "hunks": [
+            "@@ -0,0 +1,33 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/src/Info.plist",
+          "hunks": [
+            "@@ -0,0 +1,16 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/src/bench.m",
+          "hunks": [
+            "@@ -0,0 +1,928 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/src/windows.m",
+          "hunks": [
+            "@@ -0,0 +1,80 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1331,7 +1331,11 @@ static void tests_shuffle(struct test *list, int count, uint32_t seed)",
+            "@@ -1365,6 +1369,12 @@ int main(int argc, char **argv)",
+            "@@ -1416,3 +1426,4 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "b4828a645",
+      "ids": [
+        "O04"
+      ],
+      "sha": "b4828a64576fa9cc1f8f608660c026f66fca5035",
+      "subject": "bench: ignore python bytecode",
+      "files": [
+        {
+          "path": "bench/.gitignore",
+          "hunks": [
+            "@@ -1,2 +1,3 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "bench/__pycache__/live.cpython-315.pyc",
+          "hunks": [],
+          "patch_available": false
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "2d56a293f",
+      "ids": [
+        "O05"
+      ],
+      "sha": "2d56a293fcfa8e2285359d885439583808d6b9e5",
+      "subject": "feat(wm): adopt selected native tabs into AX tracking",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -19,19 +19,26 @@ volatile bool __pending_gesture;",
+            "@@ -42,7 +49,7 @@ static void update_window_notifications(void)",
+            "@@ -1260,6 +1267,13 @@ static EVENT_HANDLER(SLS_WINDOW_VISIBLE)",
+            "@@ -1357,7 +1371,12 @@ static EVENT_HANDLER(SLS_WINDOW_CREATED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2340,6 +2340,46 @@ bool window_manager_remove_tab_window(struct window_manager *wm, uint32_t wid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -343,6 +343,7 @@ void window_manager_stamp_focused_window(struct window_manager *wm, uint32_t wid"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "e053301e9",
+      "ids": [
+        "O05"
+      ],
+      "sha": "e053301e9e2a1073231da72d4143088d67f35702",
+      "subject": "fix(event): bound the window notification list",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -23,12 +23,12 @@ static void update_window_notifications(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "3ce3272a7",
+      "ids": [
+        "O05"
+      ],
+      "sha": "3ce3272a770102fc5ba57d372f2d4e5274e93070",
+      "subject": "fix(event): cap the window notification list below the failing count",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -13,22 +13,29 @@ volatile bool __pending_gesture;"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "6388c8621",
+      "ids": [
+        "O05",
+        "N03"
+      ],
+      "sha": "6388c86211f9f0f0a204fd79e480b7f2eab17c16",
+      "subject": "fix(window): untile and re-tile ordered-out windows on SLS 815/816",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -22,21 +22,12 @@ void update_window_notifications(void)",
+            "@@ -307,9 +298,7 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)",
+            "@@ -402,9 +391,7 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)",
+            "@@ -1050,9 +1037,7 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -1113,9 +1098,7 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -1645,15 +1628,87 @@ static EVENT_HANDLER(SLS_WINDOW_ORDERED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -21,6 +21,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -108,7 +108,10 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2169,9 +2169,7 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -340,7 +340,9 @@ int main(int argc, char **argv)",
+            "@@ -353,9 +355,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -374,3 +374,107 @@ ANGRY_TEST(ignoresDuplicateMissionControlExitAfterUserSpaceSwitch)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1285,7 +1285,11 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "04764aa03",
+      "ids": [
+        "N01"
+      ],
+      "sha": "04764aa03f5078cd9b651b15f3931fb0f559ff26",
+      "subject": "feat(tabs): keep native macOS tabs in a single tile",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -243,6 +243,13 @@ Specify where new managed windows will be inserted."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -175,6 +175,10 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.c",
+          "hunks": [
+            "@@ -10,6 +10,8 @@ static OBSERVER_CALLBACK(application_notification_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.h",
+          "hunks": [
+            "@@ -11,6 +11,9 @@ typedef OBSERVER_CALLBACK(observer_callback);",
+            "@@ -51,7 +54,8 @@ static const char *ax_application_notification_str[] =",
+            "@@ -62,7 +66,8 @@ static CFStringRef ax_application_notification[] ="
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -238,7 +238,9 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)",
+            "@@ -681,7 +683,9 @@ static EVENT_HANDLER(APPLICATION_VISIBLE)",
+            "@@ -788,6 +792,55 @@ static EVENT_HANDLER(APPLICATION_HIDDEN)",
+            "@@ -816,19 +869,45 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -840,6 +919,13 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -851,6 +937,19 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -873,6 +972,49 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -917,6 +1059,17 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -932,6 +1085,68 @@ static EVENT_HANDLER(WINDOW_FOCUSED)",
+            "@@ -1206,7 +1421,9 @@ static EVENT_HANDLER(WINDOW_DEMINIMIZED)",
+            "@@ -1252,6 +1469,69 @@ static EVENT_HANDLER(SLS_WINDOW_ORDERED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -12,12 +12,16 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -28,6 +28,7 @@ extern bool g_verbose;",
+            "@@ -1275,6 +1276,20 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -66,6 +66,15 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -637,6 +637,31 @@ struct window_node *view_find_window_node(struct view *view, uint32_t window_id)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -236,6 +236,7 @@ void window_node_capture_windows(struct window_node *node, struct window_capture"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -784,6 +784,28 @@ bool window_can_move(struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -99,7 +99,7 @@ struct window",
+            "@@ -114,7 +114,10 @@ enum window_flag",
+            "@@ -162,6 +165,7 @@ char *window_subrole_ts(struct window *window);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1626,6 +1626,159 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat",
+            "@@ -2647,6 +2800,9 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2737,6 +2893,7 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -96,6 +96,7 @@ struct window_manager",
+            "@@ -187,6 +188,8 @@ bool window_manager_close_window(struct window *window);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -338,6 +338,12 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1,3 +1,30 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -784,6 +784,9 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "039fae3c8",
+      "ids": [
+        "N01"
+      ],
+      "sha": "039fae3c8d395589d90df496b1e04ed10f19db5e",
+      "subject": "fix(tabs): address review findings and seed only real tabs",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -883,10 +883,10 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -897,8 +897,8 @@ static EVENT_HANDLER(WINDOW_CREATED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -1282,6 +1282,7 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mission_control.c",
+          "hunks": [
+            "@@ -68,13 +68,14 @@ static CONNECTION_CALLBACK(connection_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -644,6 +644,7 @@ bool view_swap_node_window(struct view *view, uint32_t old_wid, uint32_t new_wid"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -784,22 +784,33 @@ bool window_can_move(struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -165,7 +165,7 @@ char *window_subrole_ts(struct window *window);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1664,6 +1664,7 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat",
+            "@@ -1673,8 +1674,9 @@ static bool window_manager_application_has_tab_group(struct window_manager *wm,",
+            "@@ -1773,8 +1775,8 @@ void window_manager_add_existing_application_tabs(struct space_manager *sm, stru",
+            "@@ -1785,10 +1787,20 @@ void window_manager_add_existing_application_tabs(struct space_manager *sm, stru",
+            "@@ -1797,13 +1809,21 @@ void window_manager_add_existing_application_tabs(struct space_manager *sm, stru",
+            "@@ -2927,7 +2947,6 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm",
+            "@@ -2994,6 +3013,7 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -192,6 +192,7 @@ struct window *window_manager_create_and_add_window(struct space_manager *sm, st"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -1,7 +1,34 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -784,7 +784,9 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "3cbb2a5be",
+      "ids": [
+        "N01"
+      ],
+      "sha": "3cbb2a5be4a7740aa3b79872fdbfb3a855205ed2",
+      "subject": "fix(tabs): keep a floating group floating",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -10,6 +10,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -841,6 +841,18 @@ static bool tabbed_window_adopt_hidden(struct window *window)",
+            "@@ -889,7 +901,12 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -919,6 +936,11 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -953,6 +975,9 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -976,6 +1001,32 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -988,6 +1039,7 @@ static void tabbed_window_promote(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "f20dd3bc3",
+      "ids": [
+        "N02"
+      ],
+      "sha": "f20dd3bc391156fe1fe8af90912a6f873d67c194",
+      "subject": "fix(tabs): give a new tab the active window opacity",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -841,6 +841,18 @@ static bool tabbed_window_adopt_hidden(struct window *window)",
+            "@@ -850,7 +862,7 @@ static void tabbed_window_hand_over_float(struct window *from, struct window *to",
+            "@@ -1168,7 +1180,7 @@ static bool tabbed_window_swap(struct view *view, struct window *a, struct windo"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

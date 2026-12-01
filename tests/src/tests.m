@@ -72,13 +72,31 @@ int main(int argc, char **argv)
 {
     int succeeded = 0;
     int failed = 0;
+    int first = 0;
     int total = array_count(tests);
+    if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+        for (int i = 0; i < total; ++i) puts(tests[i].name);
+        return EXIT_SUCCESS;
+    }
+    if (argc == 3 && strcmp(argv[1], "--case") == 0) {
+        for (first = 0; first < total; ++first) {
+            if (strcmp(argv[2], tests[first].name) == 0) break;
+        }
+        if (first == total) {
+            fprintf(stderr, "unknown fixture: %s\n", argv[2]);
+            return EXIT_FAILURE;
+        }
+        total = 1;
+    } else if (argc != 1) {
+        fprintf(stderr, "usage: tests [--list | --case NAME]\n");
+        return EXIT_FAILURE;
+    }
     printf("\e[1;34m -- Running %d tests\e[m\n\n", total);
 
     uint64_t cpu_freq  = read_cpu_freq();
     uint64_t begin_tsc = read_cpu_timer();
 
-    for (int i = 0; i < total; ++i) {
+    for (int i = first; i < first + total; ++i) {
         uint64_t tsc = read_cpu_timer();
         bool result = tests[i].func();
         double ms_elapsed = 1000.0 * (double)(read_cpu_timer() - tsc) / (double)cpu_freq;

@@ -1,0 +1,745 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 3,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "c92747bb7",
+      "ids": [
+        "I02"
+      ],
+      "sha": "c92747bb775c8e2a3f61c57f0d66420d43388d9d",
+      "subject": "fix: keep long window lists inside fixed-size payload buffers",
+      "files": [
+        {
+          "path": "src/event_signal.c",
+          "hunks": [
+            "@@ -104,7 +104,18 @@ void event_signal_push(enum signal_type type, void *context)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -435,6 +435,16 @@ int scripting_addition_load(void)",
+            "@@ -578,33 +588,51 @@ bool scripting_addition_scale_window(uint32_t wid, float x, float y, float w, fl",
+            "@@ -621,29 +649,46 @@ bool scripting_addition_order_window_in(uint32_t *window_list, int window_count)",
+            "@@ -657,3 +702,7 @@ bool scripting_addition_move_window_to_space(uint64_t sid, uint32_t wid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -473,7 +473,7 @@ static inline void window_manager_notify_jankyborders(struct window_animation *a"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "ec2ac843d",
+      "ids": [
+        "I02"
+      ],
+      "sha": "ec2ac843d8de6366aa39ac544281eb4911eacae3",
+      "subject": "fix(sa): read list messages in the Dock only as far as the bytes received",
+      "files": [
+        {
+          "path": "src/osax/common.h",
+          "hunks": [
+            "@@ -4,7 +4,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -39,6 +39,12 @@",
+            "@@ -943,19 +949,22 @@ static void do_window_shadow(char *message)",
+            "@@ -965,19 +974,22 @@ static void do_window_swap_proxy_in(char *message)",
+            "@@ -1002,15 +1014,17 @@ static void do_window_order(char *message)",
+            "@@ -1037,13 +1051,15 @@ static inline CFArrayRef cfarray_of_cfnumbers(void *values, size_t size, int cou",
+            "@@ -1088,8 +1104,9 @@ static void do_handshake(int sockfd)",
+            "@@ -1132,27 +1149,27 @@ static void handle_message(int sockfd, char *message)",
+            "@@ -1168,10 +1185,10 @@ static inline bool read_message(int sockfd, char *message)",
+            "@@ -1181,8 +1198,9 @@ static inline bool read_message(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "09c68eb13",
+      "ids": [
+        "I02"
+      ],
+      "sha": "09c68eb13d094da7c5df0ac091654d1d2116ea36",
+      "subject": "fix(sa): check the length of fixed-size messages in the Dock",
+      "files": [
+        {
+          "path": "src/osax/common.h",
+          "hunks": [
+            "@@ -4,7 +4,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -41,8 +41,9 @@",
+            "@@ -565,10 +566,11 @@ static bool sls_move_space_after_space(uint64_t source_space_id, uint64_t dest_s",
+            "@@ -633,9 +635,10 @@ static void do_space_move(char *message)",
+            "@@ -666,9 +669,10 @@ static void do_space_destroy(char *message)",
+            "@@ -690,9 +694,10 @@ static void do_space_create(char *message)",
+            "@@ -732,8 +737,10 @@ static void do_space_focus(char *message)",
+            "@@ -769,8 +776,10 @@ static void do_window_scale(char *message)",
+            "@@ -787,8 +796,10 @@ static void do_window_move(char *message)",
+            "@@ -851,8 +862,10 @@ static void do_window_opacity(char *message)",
+            "@@ -886,8 +899,10 @@ static void do_window_opacity_fade(char *message)",
+            "@@ -898,8 +913,10 @@ static void do_window_layer(char *message)",
+            "@@ -916,9 +933,10 @@ static void do_window_sticky(char *message)",
+            "@@ -932,8 +950,10 @@ static void do_window_focus(char *message)",
+            "@@ -999,8 +1019,10 @@ static void do_window_swap_proxy_out(char *message, char *end)",
+            "@@ -1066,8 +1088,10 @@ static void do_window_list_move_to_space(char *message, char *end)",
+            "@@ -1113,40 +1137,40 @@ static void handle_message(int sockfd, char *message, int length)",
+            "@@ -1155,7 +1179,7 @@ static void handle_message(int sockfd, char *message, int length)",
+            "@@ -1164,7 +1188,7 @@ static void handle_message(int sockfd, char *message, int length)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "9adeb2e89",
+      "ids": [
+        "I02",
+        "I04"
+      ],
+      "sha": "9adeb2e89de4047ffc73743c2769e8b1e8f1a756",
+      "subject": "fix(osax): Harden payload loading and request handling.",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "CMakeLists.txt",
+          "hunks": [
+            "@@ -205,6 +205,26 @@ target_link_libraries(fade_tests PRIVATE \"-framework CoreFoundation\" \"-framework"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "hunks": [
+            "@@ -40,7 +40,11 @@ The two sockets:",
+            "@@ -316,6 +320,7 @@ Diagnostics: signposts in subsystem `com.lcs.yabai`, categories"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/OSAX.md",
+          "hunks": [
+            "@@ -20,9 +20,10 @@ so most macOS releases break part of it.",
+            "@@ -37,6 +38,17 @@ without padding. The length covers the opcode and arguments and must be below",
+            "@@ -50,7 +62,10 @@ bits, one per lookup that succeeded:",
+            "@@ -84,9 +99,11 @@ request when that space is not on the display."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/PERFORMANCE.md",
+          "hunks": [
+            "@@ -487,6 +487,19 @@ in 6.1 ms (median) and `yabai-msg` in 2.1 ms, against 1.5 ms for"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/TESTING.md",
+          "hunks": [
+            "@@ -25,7 +25,9 @@ editor's root `compile_commands.json` symlink.",
+            "@@ -89,6 +91,15 @@ editor's root `compile_commands.json` symlink.",
+            "@@ -102,7 +113,8 @@ ctest --preset sanitize",
+            "@@ -161,7 +173,10 @@ An unsigned local daemon/payload pair can be compiled explicitly with",
+            "@@ -379,7 +394,8 @@ libFuzzer, ASan and UBSan:"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/common.h",
+          "hunks": [
+            "@@ -3,7 +3,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/loader.m",
+          "hunks": [
+            "@@ -118,21 +118,17 @@ static pid_t get_dock_pid(void)",
+            "@@ -141,22 +137,22 @@ int main(int argc, char **argv)",
+            "@@ -177,12 +173,12 @@ int main(int argc, char **argv)",
+            "@@ -196,8 +192,9 @@ int main(int argc, char **argv)",
+            "@@ -207,7 +204,7 @@ int main(int argc, char **argv)",
+            "@@ -220,36 +217,44 @@ int main(int argc, char **argv)",
+            "@@ -259,8 +264,7 @@ int main(int argc, char **argv)",
+            "@@ -269,17 +273,43 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/pattern.h",
+          "hunks": [
+            "@@ -11,17 +11,21 @@",
+            "@@ -46,7 +50,7 @@ static uint64_t hex_find_seq(uint64_t baddr, const char *c_pattern)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -21,13 +21,16 @@",
+            "@@ -44,6 +47,15 @@",
+            "@@ -227,9 +239,24 @@ static void init_instances()",
+            "@@ -245,7 +272,7 @@ static void init_instances()",
+            "@@ -281,7 +308,7 @@ static void init_instances()",
+            "@@ -294,7 +321,7 @@ static void init_instances()",
+            "@@ -307,7 +334,7 @@ static void init_instances()",
+            "@@ -329,7 +356,7 @@ static void init_instances()",
+            "@@ -342,7 +369,7 @@ static void init_instances()",
+            "@@ -716,11 +743,15 @@ static void do_window_scale(char *message)",
+            "@@ -734,20 +765,28 @@ static void do_window_scale(char *message)",
+            "@@ -862,11 +901,29 @@ static void do_window_shadow(char *message)",
+            "@@ -888,7 +945,8 @@ static void do_window_swap_proxy_out(char *message)",
+            "@@ -1008,7 +1066,7 @@ static void do_handshake(int sockfd)",
+            "@@ -1082,45 +1140,46 @@ static void handle_message(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/socket_deadline.h",
+          "hunks": [
+            "@@ -0,0 +1,59 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/window_opacity_handlers.c",
+          "hunks": [
+            "@@ -40,5 +40,5 @@ static void do_window_opacity_batch(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa/sa.m",
+          "hunks": [
+            "@@ -1,6 +1,14 @@",
+            "@@ -111,26 +119,33 @@ static bool scripting_addition_write_file(char *buffer, unsigned int size, char",
+            "@@ -139,15 +154,26 @@ static void scripting_addition_restart_dock(void)",
+            "@@ -164,12 +190,61 @@ static bool scripting_addition_is_installed(void)",
+            "@@ -186,16 +261,17 @@ static int scripting_addition_check(void)",
+            "@@ -225,7 +301,10 @@ static int scripting_addition_install(void)",
+            "@@ -234,31 +313,86 @@ static int scripting_addition_install(void)",
+            "@@ -285,7 +419,7 @@ static int scripting_addition_perform_validation(void)",
+            "@@ -303,12 +437,14 @@ static int scripting_addition_perform_validation(void)",
+            "@@ -374,14 +510,17 @@ int scripting_addition_uninstall(void)",
+            "@@ -398,8 +537,27 @@ int scripting_addition_load(void)",
+            "@@ -419,11 +577,10 @@ int scripting_addition_load(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/fuzz/payload_message.m",
+          "hunks": [
+            "@@ -3,8 +3,9 @@",
+            "@@ -32,41 +33,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/loader/loader.m",
+          "hunks": [
+            "@@ -0,0 +1,149 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/requests.m",
+          "hunks": [
+            "@@ -0,0 +1,296 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/skylight.h",
+          "hunks": [
+            "@@ -0,0 +1,59 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/sa_handshake.c",
+          "hunks": [
+            "@@ -0,0 +1,90 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/sa_install.c",
+          "hunks": [
+            "@@ -0,0 +1,38 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -120,6 +120,8 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -137,6 +139,8 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tools/osax/pattern_check.m",
+          "hunks": [
+            "@@ -119,15 +119,16 @@ static bool check_lookup(struct slice *slice, struct lookup *lookup, NSOperating",
+            "@@ -156,15 +157,16 @@ static bool check_lookup(struct slice *slice, struct lookup *lookup, NSOperating"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "a426d8883",
+      "ids": [
+        "I02"
+      ],
+      "sha": "a426d888342eb665e4b27e3d8d3c4cd4566a7339",
+      "subject": "fix(osax): Give a payload request one second in all to arrive.",
+      "files": [
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -1091,17 +1091,43 @@ static void handle_message(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/requests.m",
+          "hunks": [
+            "@@ -1,7 +1,7 @@",
+            "@@ -46,6 +46,13 @@ static void request_send(int sockfd)",
+            "@@ -100,10 +107,88 @@ static void test_reply_to_closed_daemon(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "56e6cf896",
+      "ids": [
+        "I02"
+      ],
+      "sha": "56e6cf896741c8cb6abf0423082826ed355ea044",
+      "subject": "fix(sa): Read the handshake reply within what arrived and a deadline.",
+      "files": [
+        {
+          "path": "src/sa/sa.m",
+          "hunks": [
+            "@@ -234,31 +234,71 @@ static int scripting_addition_install(void)",
+            "@@ -285,7 +325,7 @@ static int scripting_addition_perform_validation(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/sa_handshake.c",
+          "hunks": [
+            "@@ -0,0 +1,115 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -120,6 +120,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -137,6 +138,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "2f6b53d5f",
+      "ids": [
+        "I02"
+      ],
+      "sha": "2f6b53d5f02d0baa3e69759ec40e3db8aff2f571",
+      "subject": "fix(osax): Send the payload's replies without raising SIGPIPE in Dock.",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "hunks": [
+            "@@ -205,6 +205,17 @@ target_link_libraries(fade_tests PRIVATE \"-framework CoreFoundation\" \"-framework"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -44,6 +44,15 @@",
+            "@@ -1008,7 +1017,7 @@ static void do_handshake(int sockfd)",
+            "@@ -1117,10 +1126,6 @@ static inline bool read_message(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/window_opacity_handlers.c",
+          "hunks": [
+            "@@ -40,5 +40,5 @@ static void do_window_opacity_batch(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/fuzz/payload_message.m",
+          "hunks": [
+            "@@ -3,8 +3,9 @@",
+            "@@ -32,41 +33,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/requests.m",
+          "hunks": [
+            "@@ -0,0 +1,109 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/skylight.h",
+          "hunks": [
+            "@@ -0,0 +1,56 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "72b5181c1",
+      "ids": [
+        "I02"
+      ],
+      "sha": "72b5181c1a7aec315896b93c87dae943a4d58eba",
+      "subject": "fix(osax): Set no window scale from unreadable or extreme bounds.",
+      "files": [
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -740,11 +740,12 @@ static void do_window_scale(char *message)",
+            "@@ -760,9 +761,14 @@ static void do_window_scale(char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/requests.m",
+          "hunks": [
+            "@@ -1,8 +1,8 @@",
+            "@@ -39,6 +39,15 @@",
+            "@@ -208,13 +217,56 @@ static void test_pattern_search_bounds(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "e3d3f57e7",
+      "ids": [
+        "I03"
+      ],
+      "sha": "e3d3f57e70166c6da7adf665bd968960142dd347",
+      "subject": "fix(osax): Search Dock's patterns only inside its code.",
+      "files": [
+        {
+          "path": "src/osax/pattern.h",
+          "hunks": [
+            "@@ -11,17 +11,21 @@",
+            "@@ -46,7 +50,7 @@ static uint64_t hex_find_seq(uint64_t baddr, const char *c_pattern)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -236,9 +236,24 @@ static void init_instances()",
+            "@@ -254,7 +269,7 @@ static void init_instances()",
+            "@@ -290,7 +305,7 @@ static void init_instances()",
+            "@@ -303,7 +318,7 @@ static void init_instances()",
+            "@@ -316,7 +331,7 @@ static void init_instances()",
+            "@@ -338,7 +353,7 @@ static void init_instances()",
+            "@@ -351,7 +366,7 @@ static void init_instances()"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/payload/requests.m",
+          "hunks": [
+            "@@ -1,7 +1,8 @@",
+            "@@ -183,12 +184,37 @@ static void test_trickled_request(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tools/osax/pattern_check.m",
+          "hunks": [
+            "@@ -119,15 +119,16 @@ static bool check_lookup(struct slice *slice, struct lookup *lookup, NSOperating",
+            "@@ -156,15 +157,16 @@ static bool check_lookup(struct slice *slice, struct lookup *lookup, NSOperating"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "915b53d",
+      "ids": [
+        "I03"
+      ],
+      "sha": "915b53d9d70295f26bec707e87f763b7000715cb",
+      "subject": "Harden SA loader PAC-ABI patch against partial writes",
+      "files": [
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -161,6 +161,9 @@ static bool macho_find_arm64e_caps(FILE *handle, uint8_t *caps, long *fat_caps_o",
+            "@@ -229,19 +232,47 @@ static bool scripting_addition_patch_loader_pac_abi(bool *patched)",
+            "@@ -262,7 +293,11 @@ static void scripting_addition_prepare_binaries(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -685,6 +685,12 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "586f835a3",
+      "ids": [
+        "I04"
+      ],
+      "sha": "586f835a31a3e97c3dfa931ff47925c6c709fb77",
+      "subject": "perf(osax): Trust a daemon whose code already passed the signature check.",
+      "files": [
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -1116,12 +1116,27 @@ static inline bool read_message(int sockfd, char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "f837a65e8",
+      "ids": [
+        "I04"
+      ],
+      "sha": "f837a65e8a0d1f3a50224d4ea6fc6b08989bd993",
+      "subject": "perf(ipc): Trust a client whose code already passed the signature check.",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "hunks": [
+            "@@ -191,6 +191,13 @@ add_test(NAME event_queue_tests COMMAND event_queue_tests)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message_loop.c",
+          "hunks": [
+            "@@ -18,6 +18,7 @@ static struct {",
+            "@@ -57,7 +58,7 @@ static void message_loop_refuse(int sockfd, const char *reason)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/socket_identity.h",
+          "hunks": [
+            "@@ -9,6 +9,8 @@",
+            "@@ -156,4 +158,82 @@ static inline bool yabai_socket_peer_is_trusted(int fd, uid_t owner, SecRequirem"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/identity/peer.c",
+          "hunks": [
+            "@@ -0,0 +1,147 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "9e58589cc",
+      "ids": [
+        "I07"
+      ],
+      "sha": "9e58589cc0e3a316dc148c29af786e4900d452bd",
+      "subject": "fix(shadow): report a scripting addition error instead of failing silently",
+      "files": [
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -1373,11 +1373,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -2400,7 +2406,9 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -790,14 +790,18 @@ void window_manager_set_window_frame(struct window *window, float x, float y, fl",
+            "@@ -903,7 +907,7 @@ bool window_manager_set_window_layer(struct window *window, int layer)",
+            "@@ -915,13 +919,15 @@ void window_manager_purify_window(struct window_manager *wm, struct window *wind",
+            "@@ -2677,18 +2683,20 @@ void window_manager_make_window_sticky(struct space_manager *sm, struct window_m"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -172,7 +172,7 @@ struct window **window_manager_find_application_windows(struct window_manager *w",
+            "@@ -197,12 +197,12 @@ int window_manager_report_untracked_windows(struct window_manager *wm, struct ap"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -669,6 +669,20 @@ ANGRY_TEST(keepsShadowFlagWhenScriptingAdditionCannotChangeIt)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "0a5f811f9",
+      "ids": [
+        "O01"
+      ],
+      "sha": "0a5f811f9e0d7ccd163d577c6e73b2791cfe0741",
+      "subject": "feat(debug): report windows an application lists but yabai does not track",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -561,6 +561,8 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",
+            "@@ -1086,6 +1088,8 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -1094,6 +1098,8 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -1773,6 +1779,8 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1847,6 +1847,82 @@ void window_manager_add_existing_tabs(struct space_manager *sm, struct window_ma"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -193,6 +193,7 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -351,6 +351,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -557,6 +557,29 @@ ANGRY_TEST(addsExistingApplicationWindowsSafely)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1218,6 +1218,8 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "64d2575d1",
+      "ids": [
+        "O02"
+      ],
+      "sha": "64d2575d1aa6a4210fad0f3dee54bfef5c462087",
+      "subject": "feat(debug): report windows drawn while none of their spaces is visible",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1798,6 +1798,7 @@ static EVENT_HANDLER(SPACE_CHANGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1927,6 +1927,101 @@ int window_manager_report_untracked_windows(struct window_manager *wm, struct ap"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -194,6 +194,7 @@ void window_manager_add_existing_application_tabs(struct space_manager *sm, stru"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_window_manager_tests.c",
+          "hunks": [
+            "@@ -566,6 +566,15 @@ ANGRY_TEST(reportsNoUntrackedWindowsWhenVerboseIsDisabled)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1219,6 +1219,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

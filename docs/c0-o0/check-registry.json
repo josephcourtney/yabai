@@ -1,0 +1,409 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "status": "specified_not_implemented",
+  "timing": "provisional engineering defaults; monotonic; operation-specific bounded transitions do not reset on unrelated events",
+  "outcomes": [
+    "pass",
+    "pending",
+    "transient",
+    "persistent_violation",
+    "structural_violation",
+    "unobservable",
+    "exempt"
+  ],
+  "common_evidence": [
+    "session_id",
+    "sequence",
+    "monotonic_ns",
+    "check_id",
+    "scope",
+    "entity_generation",
+    "state_revision",
+    "topology_epoch",
+    "source_capability",
+    "observation_interval",
+    "expected",
+    "observed",
+    "internal",
+    "deadline",
+    "reason",
+    "causal_sequence"
+  ],
+  "checks": [
+    {
+      "id": "WIN-001",
+      "scope": "window",
+      "severity": "error",
+      "cost": "medium",
+      "deadline_ms": 2000,
+      "required_sources": [
+        "independent_ax_inventory",
+        "internal_window_snapshot",
+        "effective_eligibility"
+      ],
+      "triggers": [
+        "creation",
+        "activation",
+        "periodic"
+      ],
+      "comparison": "Eligible observed generation is registered; require two comparable post-deadline observations separated by at least 250 ms.",
+      "exemptions": [
+        "ineligible role",
+        "ignored rule",
+        "hidden native member",
+        "inaccessible AX"
+      ],
+      "fixtures": "Missed Zen detach; delayed legitimate registration; reused ID.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "WIN-002",
+      "scope": "window",
+      "severity": "error",
+      "cost": "low",
+      "deadline_ms": 1000,
+      "required_sources": [
+        "positive_os_destroy_or_process_exit",
+        "internal_window_snapshot"
+      ],
+      "triggers": [
+        "destroy",
+        "terminate",
+        "periodic"
+      ],
+      "comparison": "Destroyed generation is absent; absence from partial AX/CG list is not positive destruction.",
+      "exemptions": [
+        "unobservable exit",
+        "generation changed"
+      ],
+      "fixtures": "Duplicate destroy; reused PID/window ID; delayed teardown.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "WIN-003",
+      "scope": "window",
+      "severity": "warning",
+      "cost": "medium",
+      "deadline_ms": 1000,
+      "required_sources": [
+        "internal_window_snapshot",
+        "effective_rules",
+        "independent_ax_role_visibility"
+      ],
+      "triggers": [
+        "rule",
+        "manage_toggle",
+        "activation",
+        "periodic"
+      ],
+      "comparison": "Management/exemption has a reason consistent with policy and independently witnessed eligibility.",
+      "exemptions": [
+        "floating by rule",
+        "unmanaged",
+        "native hidden member",
+        "unsupported AX"
+      ],
+      "fixtures": "Explicit management, rule precedence, unknown role.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "MEM-001",
+      "scope": "window_space",
+      "severity": "error",
+      "cost": "medium",
+      "deadline_ms": 5000,
+      "required_sources": [
+        "independent_sls_membership",
+        "internal_window_snapshot",
+        "topology_epoch",
+        "transition_state"
+      ],
+      "triggers": [
+        "transfer",
+        "space_change",
+        "mc_exit",
+        "periodic"
+      ],
+      "comparison": "Comparable settled membership agrees; require two post-deadline samples; no inference from active display alone.",
+      "exemptions": [
+        "sticky",
+        "native hidden member",
+        "MC active",
+        "fullscreen transition",
+        "unsupported SLS"
+      ],
+      "fixtures": "Long MC transfer, duplicate exit, hidden Space, stale generation.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "MEM-002",
+      "scope": "logical_item",
+      "severity": "error",
+      "cost": "low",
+      "deadline_ms": 0,
+      "required_sources": [
+        "immutable_internal_layout_snapshot"
+      ],
+      "triggers": [
+        "layout_mutation",
+        "snapshot"
+      ],
+      "comparison": "Every managed logical item has exactly one valid placement; selected native member represents group; no double ownership.",
+      "exemptions": [
+        "intentionally floating",
+        "pending creation"
+      ],
+      "fixtures": "Duplicate tile, stale group, full stack, cross-view transfer.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "BSP-001",
+      "scope": "view",
+      "severity": "error",
+      "cost": "low",
+      "deadline_ms": 0,
+      "required_sources": [
+        "immutable_internal_layout_snapshot"
+      ],
+      "triggers": [
+        "layout_mutation",
+        "snapshot"
+      ],
+      "comparison": "Acyclic reciprocal tree; valid node/leaf/stack capacity, unique placements and finite ratios.",
+      "exemptions": [],
+      "fixtures": "Cycle, malformed parent, NaN, 31/32/33 capacity, dangling feedback identity.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "BSP-002",
+      "scope": "view",
+      "severity": "error",
+      "cost": "medium",
+      "deadline_ms": 5000,
+      "required_sources": [
+        "immutable_internal_layout_snapshot",
+        "independent_sls_membership",
+        "independent_geometry",
+        "transition_state"
+      ],
+      "triggers": [
+        "mc_exit",
+        "transfer",
+        "topology_change",
+        "periodic"
+      ],
+      "comparison": "Settled affected layout follows membership and feasible geometry; source and destination invalidation tracked.",
+      "exemptions": [
+        "hidden Space not yet visible",
+        "MC active",
+        "intentional zoom"
+      ],
+      "fixtures": "Source stale geometry, repeated probe, display reconnect.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "GEO-001",
+      "scope": "view",
+      "severity": "warning",
+      "cost": "medium",
+      "deadline_ms": 1000,
+      "required_sources": [
+        "immutable_internal_layout_snapshot",
+        "display_work_area",
+        "feasible_constraints"
+      ],
+      "triggers": [
+        "layout_mutation",
+        "display_change",
+        "periodic"
+      ],
+      "comparison": "Computed geometry respects orientation, gap, padding, work area and feasible constraints; finite coordinates; proposed 2 logical-point tolerance for measured edges.",
+      "exemptions": [
+        "permitted overflow",
+        "floating",
+        "zoom",
+        "stack",
+        "app constraint"
+      ],
+      "fixtures": "Nested split, tiny region, minimum constraint, seam coordinates.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "GEO-002",
+      "scope": "gesture",
+      "severity": "error",
+      "cost": "low",
+      "deadline_ms": 0,
+      "required_sources": [
+        "gesture_generation",
+        "precommit_snapshot",
+        "causal_mutation_records"
+      ],
+      "triggers": [
+        "preview_update",
+        "preview_cancel",
+        "preview_commit"
+      ],
+      "comparison": "Preview-only gesture causes no real-window mutations before acceptance; unrelated OS actions not attributed to gesture.",
+      "exemptions": [
+        "live/classic resize mode",
+        "external mutation invalidates preview"
+      ],
+      "fixtures": "Cancel, external topology change, wrong-axis drift, mouse-up.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "GEO-003",
+      "scope": "window",
+      "severity": "warning",
+      "cost": "high",
+      "deadline_ms": 2000,
+      "required_sources": [
+        "raw_target",
+        "feasible_target",
+        "independent_ax_or_cg_frame",
+        "operation_generation"
+      ],
+      "triggers": [
+        "resize",
+        "layout_commit",
+        "periodic"
+      ],
+      "comparison": "Observed frame converges to feasible target and anchor; two comparable observations; proposed 2 logical-point tolerance; no raw-target false alarm.",
+      "exemptions": [
+        "app constraint",
+        "animation",
+        "native hidden member",
+        "unsupported geometry"
+      ],
+      "fixtures": "Minimum width, anchored edge, stale AX readback, cross-display seam.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "FOC-001",
+      "scope": "window",
+      "severity": "warning",
+      "cost": "medium",
+      "deadline_ms": 1500,
+      "required_sources": [
+        "independent_ax_focus",
+        "internal_focus_snapshot",
+        "process_generation"
+      ],
+      "triggers": [
+        "focus",
+        "activation",
+        "space_change",
+        "mc_exit"
+      ],
+      "comparison": "Comparable settled OS and internal focus agree; distinguish focus, key window, active app and visibility.",
+      "exemptions": [
+        "menu",
+        "MC",
+        "PiP",
+        "system window",
+        "inaccessible AX"
+      ],
+      "fixtures": "New explicit focus supersedes restoration; delayed focus; empty Space.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "EVT-001",
+      "scope": "operation",
+      "severity": "error",
+      "cost": "medium",
+      "deadline_ms": 5000,
+      "required_sources": [
+        "operation_record",
+        "causal_event_records",
+        "independent_outcome_if_required"
+      ],
+      "triggers": [
+        "request",
+        "completion",
+        "timeout"
+      ],
+      "comparison": "Operation has terminal confirmed/rejected/failed/partial result or explicitly bounded pending state; default ceiling 5 s except separately specified fullscreen ceiling 15 s; no false success.",
+      "exemptions": [
+        "explicit unsupported capability"
+      ],
+      "fixtures": "Missing callback, duplicate event, stale completion, ambiguous backend, timeout.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "RES-001",
+      "scope": "daemon",
+      "severity": "error",
+      "cost": "low",
+      "deadline_ms": 0,
+      "required_sources": [
+        "queue_counters",
+        "allocation_counters",
+        "observer_timing",
+        "recorder_counters",
+        "watchdog"
+      ],
+      "triggers": [
+        "periodic",
+        "overload",
+        "incident"
+      ],
+      "comparison": "Respect numeric caps and report every lost/rejected/coalesced event; compare only measured workloads; counters missing means unobservable.",
+      "exemptions": [],
+      "fixtures": "Wrap, saturation, stale subscriber, disk failure, slow observer.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "VIS-001",
+      "scope": "window",
+      "severity": "warning",
+      "cost": "medium",
+      "deadline_ms": 2000,
+      "required_sources": [
+        "independent_cg_onscreen",
+        "independent_sls_membership",
+        "topology_epoch",
+        "visibility_policy"
+      ],
+      "triggers": [
+        "space_change",
+        "visibility_change",
+        "periodic"
+      ],
+      "comparison": "On-screen normal window has applicable visible membership, not merely a tracked Space; require comparable settled evidence.",
+      "exemptions": [
+        "sticky",
+        "PiP",
+        "system overlay",
+        "native hidden member",
+        "transition"
+      ],
+      "fixtures": "Visible window on hidden Space; legitimate sticky/PiP; unavailable SLS.",
+      "status": "specified_not_implemented"
+    },
+    {
+      "id": "EVT-002",
+      "scope": "subscription",
+      "severity": "warning",
+      "cost": "medium",
+      "deadline_ms": 5000,
+      "required_sources": [
+        "subscription_requested",
+        "subscription_result",
+        "delivery_witness",
+        "window_inventory"
+      ],
+      "triggers": [
+        "subscription_change",
+        "periodic"
+      ],
+      "comparison": "Requested/accepted coverage and observed delivery are recorded; loss/unknown distinct; no assumed 1023 limit or silent truncation.",
+      "exemptions": [
+        "no reliable delivery witness"
+      ],
+      "fixtures": "1023/1024+, failed subscribe, duplicate registration, incomplete coverage.",
+      "status": "specified_not_implemented"
+    }
+  ]
+}

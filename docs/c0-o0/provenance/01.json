@@ -1,0 +1,716 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 1,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "d99f95949",
+      "ids": [
+        "B03"
+      ],
+      "sha": "d99f95949a14107b3fe95b1a06d048d58c9fee5b",
+      "subject": "fix: release leaked AX elements, CG events and scratchpad labels",
+      "files": [
+        {
+          "path": "src/display_manager.c",
+          "hunks": [
+            "@@ -200,6 +200,7 @@ CFStringRef display_manager_arrangement_display_uuid(int arrangement)",
+            "@@ -417,7 +418,10 @@ static AXUIElementRef display_manager_find_element_at_point(CGPoint point)",
+            "@@ -462,6 +466,8 @@ void display_manager_set_active_display_id(uint32_t did)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -37,6 +37,7 @@ static MOUSE_HANDLER(mouse_handler)",
+            "@@ -47,6 +48,7 @@ static MOUSE_HANDLER(mouse_handler)",
+            "@@ -56,7 +58,12 @@ static MOUSE_HANDLER(mouse_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -198,6 +198,7 @@ void window_manager_apply_manage_rules_to_window(struct space_manager *sm, struc",
+            "@@ -222,6 +223,7 @@ void window_manager_apply_rules_to_window(struct space_manager *sm, struct windo",
+            "@@ -1919,7 +1921,9 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s",
+            "@@ -1940,13 +1944,14 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "214db2017",
+      "ids": [
+        "B04"
+      ],
+      "sha": "214db20171ee3eae8a10c3686c256e430f9c2934",
+      "subject": "fix(rule): keep registration order when a rule is removed",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -972,7 +972,7 @@ static EVENT_HANDLER(WINDOW_CREATED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/sbuffer.h",
+          "hunks": [
+            "@@ -17,6 +17,11 @@ struct buf_hdr"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.c",
+          "hunks": [
+            "@@ -186,7 +186,7 @@ bool rule_remove_by_index(int index)",
+            "@@ -199,7 +199,7 @@ bool rule_remove_by_label(char *label)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -1634,7 +1634,7 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_rule_tests.c",
+          "hunks": [
+            "@@ -167,6 +167,22 @@ ANGRY_TEST(removesRuleByIndexFromWindowManagerBuffer) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -820,6 +820,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "e06c9f5e2",
+      "ids": [
+        "B04"
+      ],
+      "sha": "e06c9f5e2a584254e963377ed70bc513e9a257c2",
+      "subject": "fix(layout): read session and layout files without trusting value types",
+      "files": [
+        {
+          "path": "src/layout_store.m",
+          "hunks": [
+            "@@ -1,5 +1,21 @@",
+            "@@ -98,12 +114,12 @@ static bool layout_store_ensure_dir(NSString *path)",
+            "@@ -231,12 +247,13 @@ bool layout_store_dump(uint64_t sid, FILE *rsp, char *err_msg, size_t err_size)",
+            "@@ -276,8 +293,8 @@ bool layout_store_dump(uint64_t sid, FILE *rsp, char *err_msg, size_t err_size)",
+            "@@ -380,11 +397,11 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path",
+            "@@ -575,7 +592,7 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size",
+            "@@ -591,7 +608,9 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size",
+            "@@ -628,35 +647,43 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_layout_store_tests.m",
+          "hunks": [
+            "@@ -53,6 +53,21 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -1089,6 +1089,7 @@ static void tests_isolate_scripting_addition(void)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "531e40bbd",
+      "ids": [
+        "B05",
+        "B10"
+      ],
+      "sha": "531e40bbd8bd583d68cb3b1e0a776758ca33f784",
+      "subject": "fix(ipc): Refuse non-finite and negative numbers and accept whole decimals.",
+      "files": [
+        {
+          "path": "src/ipc/commands/config.c",
+          "hunks": [
+            "@@ -150,24 +150,28 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -229,28 +233,31 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -428,10 +435,11 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/commands/rule.c",
+          "hunks": [
+            "@@ -113,10 +113,7 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/commands/window.c",
+          "hunks": [
+            "@@ -172,10 +172,10 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)",
+            "@@ -186,7 +186,7 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)",
+            "@@ -198,7 +198,7 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)",
+            "@@ -211,10 +211,11 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)",
+            "@@ -320,9 +321,10 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message.c",
+          "hunks": [
+            "@@ -140,6 +140,46 @@ struct token_value token_to_value(struct token token)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message.h",
+          "hunks": [
+            "@@ -221,7 +221,6 @@",
+            "@@ -322,6 +321,8 @@ struct token get_token(char **message);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/command_values.c",
+          "hunks": [
+            "@@ -0,0 +1,140 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -106,6 +106,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -147,6 +148,9 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "6fdd2e1c8",
+      "ids": [
+        "B05"
+      ],
+      "sha": "6fdd2e1c8b0a084a43c11b4b444ca253ad11e75d",
+      "subject": "fix(query): Escape labels and scratchpad names in JSON.",
+      "files": [
+        {
+          "path": "src/displays/display.c",
+          "hunks": [
+            "@@ -53,7 +53,7 @@ void display_serialize(FILE *rsp, uint32_t did, uint64_t flags)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/events/event_signal.c",
+          "hunks": [
+            "@@ -411,7 +411,7 @@ static void event_signal_serialize(FILE *rsp, struct signal *signal, enum signal"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -313,6 +313,16 @@ static inline char *ts_string_escape(char *s)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/spaces/view/lifecycle.c",
+          "hunks": [
+            "@@ -54,7 +54,7 @@ void view_serialize(FILE *rsp, struct view *view, uint64_t flags)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/rule.c",
+          "hunks": [
+            "@@ -35,7 +35,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)",
+            "@@ -52,7 +52,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/windows/window/serialize.c",
+          "hunks": [
+            "@@ -88,7 +88,7 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/query_labels.c",
+          "hunks": [
+            "@@ -0,0 +1,94 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -107,6 +107,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -151,6 +152,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "afed968e1",
+      "ids": [
+        "B05"
+      ],
+      "sha": "afed968e1f9b6f0456fe9d291ddfb168ff9412bd",
+      "subject": "fix(ipc): Release the values a repeated rule or signal key replaces.",
+      "files": [
+        {
+          "path": "src/ipc/commands/rule.c",
+          "hunks": [
+            "@@ -1,6 +1,34 @@",
+            "@@ -23,7 +51,7 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke",
+            "@@ -36,49 +64,33 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/commands/signal.c",
+          "hunks": [
+            "@@ -1,6 +1,24 @@",
+            "@@ -28,20 +46,16 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)",
+            "@@ -60,7 +74,7 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/duplicate_keys.c",
+          "hunks": [
+            "@@ -0,0 +1,113 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -108,6 +108,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -153,6 +154,7 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "LCS-Dev-Ergos/Yabai",
+      "short": "956dc81d0",
+      "ids": [
+        "B05",
+        "B10"
+      ],
+      "sha": "956dc81d09ab9c4cc9bbcdebec3da708eb1842ab",
+      "subject": "fix(ipc): Refuse rule and signal patterns whose compilation would far outgrow them.",
+      "files": [
+        {
+          "path": "src/ipc/commands/rule.c",
+          "hunks": [
+            "@@ -10,8 +10,8 @@ static void parse_rule_text(char **text, char *value)",
+            "@@ -23,7 +23,7 @@ static bool parse_rule_pattern(struct rule *rule, char **text, regex_t *regex, e",
+            "@@ -72,26 +72,26 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/commands/signal.c",
+          "hunks": [
+            "@@ -9,13 +9,14 @@ static void parse_signal_text(char **text, char *value)",
+            "@@ -48,15 +49,13 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/ipc.m",
+          "hunks": [
+            "@@ -2,6 +2,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/message.h",
+          "hunks": [
+            "@@ -3,8 +3,9 @@",
+            "@@ -323,6 +324,7 @@ static inline bool token_is_valid(struct token token);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/ipc/pattern.c",
+          "hunks": [
+            "@@ -0,0 +1,264 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -22,6 +22,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/pattern_cost.c",
+          "hunks": [
+            "@@ -0,0 +1,156 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -109,6 +109,7 @@ static bool test_view_space_is_visible(uint64_t sid)",
+            "@@ -156,6 +157,8 @@ static bool test_view_space_is_visible(uint64_t sid)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "62d54be8c",
+      "ids": [
+        "B06",
+        "S02"
+      ],
+      "sha": "62d54be8c5b1fe3cd421acf69105c0b5af8891c2",
+      "subject": "fix(sa): ship the macOS 27.2 payload and report unsupported space moves",
+      "files": [
+        {
+          "path": "src/osax/common.h",
+          "hunks": [
+            "@@ -4,7 +4,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -476,8 +476,25 @@ bool scripting_addition_destroy_space(uint64_t sid)",
+            "@@ -488,6 +505,8 @@ bool scripting_addition_move_space_to_display(uint64_t src_sid, uint64_t dst_sid"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2334,7 +2334,9 @@ void window_manager_toggle_window_native_fullscreen(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "82a3bd199",
+      "ids": [
+        "B07",
+        "B08",
+        "R01",
+        "R04"
+      ],
+      "sha": "82a3bd199b54861765dc37f8e7e7b74ae02728c8",
+      "subject": "fix: backport community fixes for cross-display drag, menu locks, background windows, drop feedback and osax makefile",
+      "files": [
+        {
+          "path": "makefile",
+          "hunks": [
+            "@@ -27,7 +27,7 @@ tsan: clean-build $(BINS)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.c",
+          "hunks": [
+            "@@ -17,9 +17,9 @@ static OBSERVER_CALLBACK(application_notification_handler)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/application.h",
+          "hunks": [
+            "@@ -77,6 +77,7 @@ struct application"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -41,6 +41,35 @@ void update_window_notifications(void)",
+            "@@ -182,6 +211,13 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)",
+            "@@ -267,6 +303,7 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)",
+            "@@ -1600,6 +1637,16 @@ static EVENT_HANDLER(MOUSE_DRAGGED)",
+            "@@ -1933,30 +1980,22 @@ static EVENT_HANDLER(DOCK_DID_RESTART)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -73,6 +73,7 @@ struct event_loop"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -226,6 +226,7 @@ void window_manager_apply_rules_to_window(struct space_manager *sm, struct windo",
+            "@@ -2636,6 +2637,13 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2650,7 +2658,18 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -350,3 +350,27 @@ TEST_FUNC(mouse_drag_coalescing_and_bsp_direct_flush, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -27,7 +27,8 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "jpatrolla/yabai",
+      "short": "6699e52e4",
+      "ids": [
+        "B08"
+      ],
+      "sha": "6699e52e4a8f70e544334b752146d1c878344f87",
+      "subject": "build: payload rebuild deps, opt-in log plumbing, shared helper headers",
+      "files": [
+        {
+          "path": "makefile",
+          "hunks": [
+            "@@ -1,5 +1,5 @@",
+            "@@ -11,7 +11,7 @@ ARCH_PATH      = ./archive",
+            "@@ -27,8 +27,34 @@ tsan: clean-build $(BINS)",
+            "@@ -65,4 +91,5 @@ clean: clean-build"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/displaylink.h",
+          "hunks": [
+            "@@ -0,0 +1,150 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/easing.h",
+          "hunks": [
+            "@@ -0,0 +1,211 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -1,148 +1,7 @@",
+            "@@ -529,6 +388,39 @@ static inline bool ax_enhanced_userinterface(AXUIElementRef ref)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/log.h",
+          "hunks": [
+            "@@ -1,9 +1,210 @@",
+            "@@ -12,6 +213,15 @@ debug(const char *format, ...)",
+            "@@ -61,3 +271,4 @@ debug_message(const char *prefix, char *message)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "02904807a",
+      "ids": [
+        "B09"
+      ],
+      "sha": "02904807a1454ff336ae183a5038d225127f1ac5",
+      "subject": "test: implement angry tests harness and initial atomic test suite",
+      "files": [
+        {
+          "path": "tests/legacy/makefile",
+          "hunks": [
+            "@@ -0,0 +1,13 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/area.c",
+          "hunks": [
+            "@@ -0,0 +1,89 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/structures.c",
+          "hunks": [
+            "@@ -0,0 +1,404 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/legacy/src/tests.m",
+          "hunks": [
+            "@@ -0,0 +1,74 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_tests.c",
+          "hunks": [
+            "@@ -0,0 +1,126 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -5,16 +5,36 @@",
+            "@@ -29,7 +49,19 @@",
+            "@@ -49,8 +81,9 @@ int main(int argc, char **argv)",
+            "@@ -60,14 +93,24 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "a9d2fbbc4",
+      "ids": [
+        "B09"
+      ],
+      "sha": "a9d2fbbc4beca0fcf7c8bed9c4c8213f4d7ddcaa",
+      "subject": "test: decompose legacy test suites into atomic angry tests with deep bsp coverage",
+      "files": [
+        {
+          "path": "tests/src/angry_tests.c",
+          "hunks": [
+            "@@ -58,6 +58,43 @@ ANGRY_TEST(rehashesTableWithoutDataLossUnderHighLoad)",
+            "@@ -74,6 +111,46 @@ ANGRY_TEST(rejectsEastDisplayWhenTargetIsPositionedWest)",
+            "@@ -92,6 +169,34 @@ ANGRY_TEST(splitsParentAreaAsymmetricallyOnHorizontalAxis)",
+            "@@ -124,3 +229,199 @@ ANGRY_TEST(guardsAgainstPrematureUntileDuringFullscreenSpaceDestruction)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -35,33 +35,50 @@",
+            "@@ -83,7 +100,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "43f8132a8",
+      "ids": [
+        "B09"
+      ],
+      "sha": "43f8132a8fdd7436ee4beca66b42e93ae018107a",
+      "subject": "test: expand angry test suite to 65 tests covering bsp trees, rules, and geometry",
+      "files": [
+        {
+          "path": "tests/src/angry_tests.c",
+          "hunks": [
+            "@@ -425,3 +425,185 @@ ANGRY_TEST(resolvesActiveSpaceForRunningApplications)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -78,7 +78,29 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "70d1afc5e",
+      "ids": [
+        "B09"
+      ],
+      "sha": "70d1afc5eba35640b13bf96582233771e507af7b",
+      "subject": "tests: isolate test execution environment to prevent host OS side effects",
+      "files": [
+        {
+          "path": "tests/src/angry_display_space_tests.c",
+          "hunks": [
+            "@@ -98,5 +98,5 @@ ANGRY_TEST(evaluatesSpaceFullscreenStateForActiveSpace) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_space_manager_tests.c",
+          "hunks": [
+            "@@ -269,7 +269,7 @@ ANGRY_TEST(destroysSpaceDetectingMissingAndInvalidSrc) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -63,11 +63,84 @@ int csr_get_active_config(uint32_t *config)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "127595295",
+      "ids": [
+        "B09"
+      ],
+      "sha": "12759529539de547393d37deda5d025209af5a84",
+      "subject": "tests: read AX windows the way application.c does",
+      "files": [
+        {
+          "path": "tests/src/angry_window_tests.c",
+          "hunks": [
+            "@@ -192,7 +192,7 @@ static bool test_observe_first_window(void) {"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}

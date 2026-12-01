@@ -31,12 +31,16 @@ Urgent narrow safety fixes are not blocked by diagnostics; avoid bundling observ
 
 ## 2. C0 + O0 — baseline and observability contract
 
-- [ ] Pin main and each source head; resolve every approved ledger reference to exact SHA/hunk; distinguish equivalent local changes from outstanding work (especially R01–R05). Keep old qualification artifacts.
-- [ ] Map event-loop ownership, AX/SLS callbacks, tap and message threads, queue and resource ownership, current repairs and MC probe generations, service identity, SA capability/version and native qualification scripts.
-- [ ] Establish independent capability/coverage matrix and check registry; define numeric budgets based on baseline repeated matched workload (event p50/p95/p99, queue high-water/drops, IPC, CPU/RSS, snapshots, AX/SLS latency, convergence and sample denominators).
-- [ ] Adapt Christian micro/live benchmarks and LCS isolated tests, simulated clocks, fake OS adapters, sanitizers/fuzz and shuffled fixtures (B09/B10/O04). No arbitrary desktop changes in tests. Retain existing local harness and build.
+**Status (2026-12-01): source audit and tooling prepared; native qualification pending.** See [C0/O0 baseline report](docs/c0-o0-baseline.md), [provenance index](docs/c0-o0/provenance/) and [check registry](docs/c0-o0/check-registry.json).
 
-Exit: reproducible source map, baseline artifact, resource budgets, tests and documented supported OS/SIP modes.
+- [x] Pin local and reviewed source heads; resolve 215 scheduled ledger references to full SHAs and available upstream hunk headers; map current overlap including R01–R05. Missing patch text explicitly marked; implementation batches must verify exact applicable hunks before porting. Keep historical artifacts.
+- [x] Document event-loop ownership, AX/SLS callbacks, tap/message/animation threads, queue and resource ownership, current repairs and MC probe generations, service identity, SA capability/version and native qualification scripts.
+- [x] Define independent capability/coverage matrix, initial invariant registry, predeclared comparison formulas and provisional internal resource caps; identify baseline-unmeasurable metrics.
+- [x] Adapt live benchmark and isolated native fixture harness (B09/B10/O04); add portable tests (13 pass in Linux). Implementation-dependent fake OS/clock, sanitizer and fuzz fixtures are staged in C1/C2/O1–O4.
+- [ ] Native: clean local `just test-local`, isolated case run, signed build, preflight and exact daemon identity; capture reference CPU/RSS and read-only IPC distributions and public AX/CG coverage, review artifacts, calculate measured numeric thresholds and explicitly record unsupported capabilities.
+- [ ] Record actual native reference results and close C0/O0 gate. Event queue depth/drops, receipt-to-dispatch, snapshot costs, observer and convergence evidence require later instrumentation and must remain unobservable until measured.
+
+Exit: reproducible source map, baseline artifact, resource budgets, tests and documented supported OS/SIP modes. Do not label source preparation as native acceptance.
 
 ## 3. C1 — core safety (Q01–Q04, Q06, B01–B10)
 

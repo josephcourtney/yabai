@@ -1,0 +1,952 @@
+{
+  "schema": 1,
+  "baseline": "037a9a419a449fba7b656adda3085850ac158290",
+  "batch": 11,
+  "commits": [
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "bff4a208b",
+      "ids": [
+        "R01"
+      ],
+      "sha": "bff4a208b15cfb245e648b3ee9beb88670010c8b",
+      "subject": "feat: 30 FPS throttle for live BSP resize and configurable mouse_bsp_live_resize option (#5)",
+      "files": [
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -338,6 +338,11 @@ Action performed when pressing \\fImouse_modifier\\fP + \\fIbutton2\\fP."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -229,6 +229,10 @@ Global Settings"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1511,16 +1511,19 @@ static EVENT_HANDLER(MOUSE_DRAGGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -50,6 +50,8 @@ extern bool g_verbose;",
+            "@@ -1672,6 +1674,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -281,10 +281,11 @@ void mouse_drop_try_adjust_bsp_grid(struct window_manager *wm, struct view *view"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -81,6 +81,7 @@ struct mouse_state"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -385,7 +385,14 @@ void window_node_flush_direct(struct window_node *node)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -370,6 +370,7 @@ void window_manager_resize_window_relative_internal(struct window *window, CGRec"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -342,4 +342,11 @@ TEST_FUNC(mouse_drag_coalescing_and_bsp_direct_flush, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -40,6 +40,7 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "6f68eebec",
+      "ids": [
+        "R01"
+      ],
+      "sha": "6f68eebec630bd5bff6324be501a9e70d5e63d86",
+      "subject": "fix(mouse): keep tiled windows in the layout after a mouse resize (#8)",
+      "files": [
+        {
+          "path": "CHANGELOG.md",
+          "hunks": [
+            "@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1496,6 +1496,8 @@ static EVENT_HANDLER(MOUSE_DOWN)",
+            "@@ -1544,9 +1546,7 @@ static EVENT_HANDLER(MOUSE_UP)",
+            "@@ -1665,7 +1665,8 @@ static EVENT_HANDLER(MOUSE_DRAGGED)",
+            "@@ -1675,6 +1676,7 @@ static EVENT_HANDLER(MOUSE_DRAGGED)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -129,6 +129,16 @@ void mouse_window_info_populate(struct mouse_state *ms, struct mouse_window_info"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -75,12 +75,14 @@ struct mouse_state",
+            "@@ -105,6 +107,7 @@ static char *mouse_mode_str[] ="
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_event_loop_tests.c",
+          "hunks": [
+            "@@ -169,6 +169,71 @@ ANGRY_TEST(handlesMouseInteractionEventsSafely)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/angry_mouse_tests.c",
+          "hunks": [
+            "@@ -25,6 +25,21 @@ ANGRY_TEST(populatesMouseWindowInfoCalculatingDeltasAndFlags) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -500,6 +500,9 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct",
+            "@@ -769,6 +772,8 @@ - (NSApplicationActivationPolicy)mock_activationPolicy { return NSApplicationAct"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "Christian-SC26/yabai",
+      "short": "20f1a82ab",
+      "ids": [
+        "R01"
+      ],
+      "sha": "20f1a82ab4035615dc96869d7581514ede30d2f9",
+      "subject": "fix: prevent premature window untile on fullscreen exit and guard stationary clicks",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1247,6 +1247,10 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)",
+            "@@ -1458,7 +1462,11 @@ static EVENT_HANDLER(MOUSE_UP)",
+            "@@ -1503,7 +1511,7 @@ static EVENT_HANDLER(MOUSE_UP)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2291,7 +2291,8 @@ void window_manager_wait_for_native_fullscreen_transition(struct window *window)",
+            "@@ -2588,6 +2589,11 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm,",
+            "@@ -2623,6 +2629,10 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/structures.c",
+          "hunks": [
+            "@@ -374,3 +374,31 @@ TEST_FUNC(community_upstream_fixes, {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -28,7 +28,8 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "94212cb",
+      "ids": [
+        "R01"
+      ],
+      "sha": "94212cbcb5c6bb5b181365775ff7cdb32231ad4f",
+      "subject": "Merge BSP resize preview and fork integration into master (#8)",
+      "files": [
+        {
+          "path": ".gitignore",
+          "hunks": [
+            "@@ -3,3 +3,4 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "DESIGN.md",
+          "hunks": [
+            "@@ -0,0 +1,384 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "PLAN.md",
+          "hunks": [
+            "@@ -0,0 +1,309 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.1",
+          "hunks": [
+            "@@ -338,6 +338,20 @@ Action performed when pressing \\fImouse_modifier\\fP + \\fIbutton2\\fP."
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -23,7 +23,7 @@ yabai - window manager",
+            "@@ -43,6 +43,14 @@ Options",
+            "@@ -154,6 +162,16 @@ Global Settings",
+            "@@ -229,6 +247,19 @@ Global Settings",
+            "@@ -602,6 +633,39 @@ The properties that contain incorrect information for windows with `has-ax-refer",
+            "@@ -670,6 +734,11 @@ ARGUMENT",
+            "@@ -714,6 +783,7 @@ DATAFORMAT"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/fork-integration.md",
+          "hunks": [
+            "@@ -0,0 +1,156 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/fork-inventory-2026-11-04.md",
+          "hunks": [
+            "@@ -0,0 +1,85 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/live-bsp-resize-qualification.md",
+          "hunks": [
+            "@@ -0,0 +1,308 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/pr2-5-qualification.md",
+          "hunks": [
+            "@@ -0,0 +1,144 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/space-layer-qualification.md",
+          "hunks": [
+            "@@ -0,0 +1,88 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/windowserver-constraints-investigation.md",
+          "hunks": [
+            "@@ -0,0 +1,1002 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "docs/zen-reconciliation.md",
+          "hunks": [
+            "@@ -0,0 +1,207 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "justfile",
+          "hunks": [
+            "@@ -0,0 +1,130 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "makefile",
+          "hunks": [
+            "@@ -1,7 +1,7 @@",
+            "@@ -18,18 +18,18 @@ BINS           = $(BUILD_PATH)/yabai"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "pytest.ini",
+          "hunks": [
+            "@@ -0,0 +1,4 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "requirements-test.txt",
+          "hunks": [
+            "@@ -0,0 +1 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/diagnose_windowserver.py",
+          "hunks": [
+            "@@ -0,0 +1,312 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/qualification.yabairc",
+          "hunks": [
+            "@@ -0,0 +1,4 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/qualification_build_stamp.py",
+          "hunks": [
+            "@@ -0,0 +1,96 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/qualify_layout_layers.py",
+          "hunks": [
+            "@@ -0,0 +1,207 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/qualify_runtime.py",
+          "hunks": [
+            "@@ -0,0 +1,186 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "scripts/qualify_zen_reconciliation.py",
+          "hunks": [
+            "@@ -0,0 +1,222 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/bsp_resize_preview.c",
+          "hunks": [
+            "@@ -0,0 +1,577 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -4,33 +4,117 @@ extern struct display_manager g_display_manager;",
+            "@@ -43,7 +127,11 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta",
+            "@@ -242,7 +330,7 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)",
+            "@@ -302,7 +390,11 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)",
+            "@@ -336,7 +428,7 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)",
+            "@@ -595,7 +687,7 @@ static EVENT_HANDLER(WINDOW_CREATED)",
+            "@@ -616,7 +708,11 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -628,7 +724,7 @@ static EVENT_HANDLER(WINDOW_DESTROYED)",
+            "@@ -704,7 +800,7 @@ static EVENT_HANDLER(WINDOW_MOVED)",
+            "@@ -739,24 +835,24 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -774,12 +870,9 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -789,11 +882,57 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -803,7 +942,7 @@ static EVENT_HANDLER(WINDOW_RESIZED)",
+            "@@ -979,6 +1118,7 @@ static EVENT_HANDLER(SLS_SPACE_CREATED)",
+            "@@ -993,6 +1133,8 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)",
+            "@@ -1030,6 +1172,7 @@ static EVENT_HANDLER(SPACE_CHANGED)",
+            "@@ -1082,6 +1225,7 @@ static EVENT_HANDLER(DISPLAY_CHANGED)",
+            "@@ -1091,6 +1235,7 @@ static EVENT_HANDLER(DISPLAY_ADDED)",
+            "@@ -1100,6 +1245,7 @@ static EVENT_HANDLER(DISPLAY_REMOVED)",
+            "@@ -1108,6 +1254,7 @@ static EVENT_HANDLER(DISPLAY_MOVED)",
+            "@@ -1128,6 +1275,9 @@ static EVENT_HANDLER(MOUSE_DOWN)",
+            "@@ -1140,6 +1290,22 @@ static EVENT_HANDLER(MOUSE_DOWN)",
+            "@@ -1172,10 +1338,37 @@ static EVENT_HANDLER(MOUSE_UP)",
+            "@@ -1220,27 +1413,46 @@ static EVENT_HANDLER(MOUSE_UP)",
+            "@@ -1262,17 +1474,59 @@ static EVENT_HANDLER(MOUSE_DRAGGED)",
+            "@@ -1324,6 +1578,9 @@ static EVENT_HANDLER(MOUSE_DRAGGED)",
+            "@@ -1354,11 +1611,16 @@ static EVENT_HANDLER(MOUSE_MOVED)",
+            "@@ -1550,7 +1812,7 @@ static EVENT_HANDLER(DOCK_DID_RESTART)",
+            "@@ -1611,6 +1873,11 @@ static EVENT_HANDLER(SYSTEM_WOKE)",
+            "@@ -1644,6 +1911,13 @@ static EVENT_HANDLER(DAEMON_MESSAGE)",
+            "@@ -1661,7 +1935,21 @@ static void *event_loop_run(void *context)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/event_loop.h",
+          "hunks": [
+            "@@ -43,6 +43,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_match.h",
+          "hunks": [
+            "@@ -0,0 +1,47 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.h",
+          "hunks": [
+            "@@ -0,0 +1,16 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/layout_store.m",
+          "hunks": [
+            "@@ -0,0 +1,784 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/manifest.m",
+          "hunks": [
+            "@@ -76,6 +76,7 @@",
+            "@@ -87,11 +88,13 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/message.c",
+          "hunks": [
+            "@@ -21,7 +21,11 @@ extern bool g_verbose;",
+            "@@ -50,6 +54,9 @@ extern bool g_verbose;",
+            "@@ -112,6 +119,12 @@ extern bool g_verbose;",
+            "@@ -129,6 +142,7 @@ extern bool g_verbose;",
+            "@@ -206,6 +220,7 @@ extern bool g_verbose;",
+            "@@ -1149,6 +1164,44 @@ static struct selector parse_insert_selector(FILE *rsp, char **message)",
+            "@@ -1167,7 +1220,32 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -1189,6 +1267,24 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -1500,26 +1596,21 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -1665,6 +1756,28 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)",
+            "@@ -2038,16 +2151,133 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)",
+            "@@ -2271,7 +2501,19 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)",
+            "@@ -2743,7 +2985,7 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke",
+            "@@ -2754,6 +2996,17 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke",
+            "@@ -3041,5 +3294,9 @@ bool message_loop_begin(char *socket_path)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/misc/helpers.h",
+          "hunks": [
+            "@@ -486,6 +486,45 @@ static void exec_config_file(char *config_file, int config_file_size)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.c",
+          "hunks": [
+            "@@ -105,6 +105,21 @@ void mouse_window_info_populate(struct mouse_state *ms, struct mouse_window_info",
+            "@@ -269,6 +284,25 @@ void mouse_state_init(struct mouse_state *state)",
+            "@@ -281,12 +315,44 @@ bool mouse_handler_begin(struct mouse_state *mouse_state, uint32_t mask)",
+            "@@ -296,8 +362,16 @@ void mouse_handler_end(struct mouse_state *mouse_state)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/mouse_handler.h",
+          "hunks": [
+            "@@ -63,6 +63,10 @@ struct mouse_state",
+            "@@ -72,11 +76,17 @@ struct mouse_state",
+            "@@ -100,6 +110,8 @@ static char *mouse_mode_str[] ="
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/arm64_payload.m",
+          "hunks": [
+            "@@ -5,7 +5,7 @@",
+            "@@ -21,7 +21,9 @@ uint64_t get_dock_spaces_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -37,7 +39,9 @@ uint64_t get_dppm_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -53,7 +57,9 @@ uint64_t get_fix_animation_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -69,7 +75,9 @@ uint64_t get_add_space_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -85,7 +93,9 @@ uint64_t get_remove_space_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -101,7 +111,7 @@ uint64_t get_move_space_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -117,7 +127,7 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -137,7 +147,7 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -157,7 +167,7 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -173,7 +183,9 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -192,7 +204,7 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -208,7 +220,7 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {",
+            "@@ -228,7 +240,9 @@ uint64_t get_set_front_window_offset(NSOperatingSystemVersion os_version) {"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/common.h",
+          "hunks": [
+            "@@ -4,7 +4,7 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/osax/payload.m",
+          "hunks": [
+            "@@ -238,6 +238,11 @@ static bool verify_os_version(NSOperatingSystemVersion os_version)",
+            "@@ -256,6 +261,11 @@ static bool verify_os_version(NSOperatingSystemVersion os_version)",
+            "@@ -780,14 +790,17 @@ static void do_window_focus(char *message)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.c",
+          "hunks": [
+            "@@ -30,6 +30,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)",
+            "@@ -50,6 +51,7 @@ void rule_serialize(FILE *rsp, struct rule *rule, int index)",
+            "@@ -98,6 +100,7 @@ void rule_combine_effects(struct rule_effects *effects, struct rule_effects *res"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/rule.h",
+          "hunks": [
+            "@@ -34,6 +34,7 @@ struct rule_effects"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.h",
+          "hunks": [
+            "@@ -8,6 +8,7 @@ extern unsigned int __src_osax_loader_len;"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -415,6 +415,45 @@ int scripting_addition_load(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/space_manager.c",
+          "hunks": [
+            "@@ -136,7 +136,8 @@ void space_manager_untile_window(struct view *view, struct window *window)",
+            "@@ -199,9 +200,30 @@ void space_manager_set_label_for_space(struct space_manager *sm, uint64_t sid, c",
+            "@@ -262,12 +284,7 @@ void space_manager_set_layout_for_all_spaces(struct space_manager *sm, enum view"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.c",
+          "hunks": [
+            "@@ -41,7 +41,7 @@ void insert_feedback_show(struct window_node *node)",
+            "@@ -107,7 +107,7 @@ void insert_feedback_destroy(struct window_node *node)",
+            "@@ -164,22 +164,24 @@ static void area_make_pair(enum window_node_split split, int gap, float ratio, s",
+            "@@ -210,6 +212,66 @@ static inline bool window_node_is_leaf(struct window_node *node)",
+            "@@ -360,7 +422,9 @@ void window_node_capture_windows(struct window_node *node, struct window_capture",
+            "@@ -378,6 +442,139 @@ void window_node_flush(struct window_node *node)",
+            "@@ -857,6 +1054,17 @@ void view_flush(struct view *view)",
+            "@@ -1016,6 +1224,7 @@ struct view *view_create(uint64_t sid)",
+            "@@ -1032,6 +1241,7 @@ void view_clear(struct view *view)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/view.h",
+          "hunks": [
+            "@@ -223,6 +223,7 @@ void insert_feedback_show(struct window_node *node);",
+            "@@ -245,6 +246,14 @@ void view_serialize(FILE *rsp, struct view *view, uint64_t flags);"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.c",
+          "hunks": [
+            "@@ -900,7 +900,7 @@ int window_level(uint32_t wid)",
+            "@@ -945,7 +945,7 @@ static int SLSGetWindowSubLevel__Internal(int cid, uint32_t wid)",
+            "@@ -1139,6 +1139,7 @@ void window_destroy(struct window *window)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window.h",
+          "hunks": [
+            "@@ -95,6 +95,23 @@ struct window",
+            "@@ -122,7 +139,9 @@ enum window_rule_flag"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -142,6 +142,14 @@ void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struc",
+            "@@ -229,6 +237,28 @@ void window_manager_set_focus_follows_mouse(struct window_manager *wm, enum ffm_",
+            "@@ -277,6 +307,18 @@ bool window_manager_should_manage_window(struct window *window)",
+            "@@ -387,16 +429,32 @@ enum window_op_error window_manager_resize_window_relative(struct window_manager",
+            "@@ -761,6 +819,61 @@ void window_manager_set_window_frame(struct window *window, float x, float y, fl",
+            "@@ -821,6 +934,9 @@ void window_manager_adjust_layer(struct window *window, int layer)",
+            "@@ -830,7 +946,9 @@ bool window_manager_set_window_layer(struct window *window, int layer)",
+            "@@ -1502,7 +1620,8 @@ struct window *window_manager_create_and_add_window(struct space_manager *sm, st",
+            "@@ -2264,8 +2383,9 @@ void window_manager_wait_for_native_fullscreen_transition(struct window *window)",
+            "@@ -2338,7 +2458,8 @@ void window_manager_toggle_window_zoom_parent(struct window_manager *wm, struct",
+            "@@ -2367,7 +2488,7 @@ void window_manager_toggle_window_zoom_fullscreen(struct window_manager *wm, str",
+            "@@ -2394,7 +2515,8 @@ void window_manager_toggle_window_windowed_fullscreen(struct window *window)",
+            "@@ -2556,6 +2678,11 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm,",
+            "@@ -2580,10 +2707,34 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2599,7 +2750,16 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2641,6 +2801,10 @@ void window_manager_validate_and_check_for_windows_on_space(struct space_manager",
+            "@@ -2666,6 +2830,9 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm",
+            "@@ -2715,6 +2882,8 @@ void window_manager_init(struct window_manager *wm)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -88,6 +88,8 @@ struct window_manager",
+            "@@ -121,6 +123,7 @@ enum window_op_error window_manager_adjust_window_ratio(struct window_manager *w",
+            "@@ -177,6 +180,8 @@ void window_manager_set_window_opacity_enabled(struct window_manager *wm, bool e"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/workspace.h",
+          "hunks": [
+            "@@ -2,12 +2,13 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -4,6 +4,7 @@",
+            "@@ -186,6 +187,7 @@ static void parse_arguments(int argc, char **argv)",
+            "@@ -220,6 +222,10 @@ static void parse_arguments(int argc, char **argv)",
+            "@@ -312,13 +318,13 @@ int main(int argc, char **argv)",
+            "@@ -329,15 +335,19 @@ int main(int argc, char **argv)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/layout_match_test.c",
+          "hunks": [
+            "@@ -0,0 +1,64 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/mouse.c",
+          "hunks": [
+            "@@ -0,0 +1,478 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/src/tests.m",
+          "hunks": [
+            "@@ -8,15 +8,50 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_diagnose_windowserver.py",
+          "hunks": [
+            "@@ -0,0 +1,218 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_layout_match.py",
+          "hunks": [
+            "@@ -0,0 +1,19 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_qualification_build_stamp.py",
+          "hunks": [
+            "@@ -0,0 +1,56 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_qualify_layout_layers.py",
+          "hunks": [
+            "@@ -0,0 +1,225 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_qualify_runtime.py",
+          "hunks": [
+            "@@ -0,0 +1,34 @@"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "tests/test_qualify_zen_reconciliation.py",
+          "hunks": [
+            "@@ -0,0 +1,218 @@"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "9c18ac6d9",
+      "ids": [
+        "R02"
+      ],
+      "sha": "9c18ac6d996e4bb54f2d48f92941d09eafad6d07",
+      "subject": "Correct stale BSP ownership on Mission Control Space transfers",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2674,8 +2674,17 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm,",
+            "@@ -2841,6 +2850,11 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "6198a415d",
+      "ids": [
+        "R02"
+      ],
+      "sha": "6198a415d3bc1da267f89799da7ef8935e77cfc3",
+      "subject": "Add delayed coalesced Space membership reconciliation after window-order events",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1117,12 +1117,102 @@ static EVENT_HANDLER(WINDOW_TITLE_CHANGED)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "102b38cf4",
+      "ids": [
+        "R02"
+      ],
+      "sha": "102b38cf476fdaa3474cb57f2485d4d005c3c64f",
+      "subject": "Keep bounded membership checks alive throughout long Mission Control drags",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1168,7 +1168,7 @@ static bool space_membership_probe_dock_overlay(void)",
+            "@@ -1187,6 +1187,16 @@ static EVENT_HANDLER(SPACE_MEMBERSHIP_PROBE)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "c62d28ed0",
+      "ids": [
+        "R02"
+      ],
+      "sha": "c62d28ed02e42d398c33e0c413e822c50e363249",
+      "subject": "Detect and flush undersized BSP tiles after Space transfers",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2900,6 +2900,64 @@ void window_manager_reconcile_visible_spaces_after_mission_control(struct space_"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "0e9c67b2b",
+      "ids": [
+        "R02"
+      ],
+      "sha": "0e9c67b2b9543eb60487ae7e22a34253ee9df9cc",
+      "subject": "Expose BSP geometry reconciliation helper",
+      "files": [
+        {
+          "path": "src/window_manager.h",
+          "hunks": [
+            "@@ -215,6 +215,7 @@ void window_manager_wait_for_native_fullscreen_transition(struct window *window)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "d6cef8732",
+      "ids": [
+        "R02"
+      ],
+      "sha": "d6cef87325a4e0471bf64ddf34cf021022ef125f",
+      "subject": "Check stale BSP geometry when membership already matches",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -1200,7 +1200,15 @@ static EVENT_HANDLER(SPACE_MEMBERSHIP_PROBE)"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "f7e7eeb07",
+      "ids": [
+        "R02"
+      ],
+      "sha": "f7e7eeb078d79da7810dd5a77a83cbedc625f677",
+      "subject": "Avoid unnecessary BSP geometry flushes for small client-frame deviations",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2937,8 +2937,14 @@ void window_manager_reconcile_stale_bsp_geometry(struct space_manager *sm, struc"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "josephcourtney/yabai",
+      "short": "3b226df6c",
+      "ids": [
+        "R02"
+      ],
+      "sha": "3b226df6cd1667e8d8a6f740e3a7f0eb767c63ad",
+      "subject": "Reconcile hidden BSP spaces after Mission Control transfers",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2843,10 +2843,10 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm",
+            "@@ -2857,9 +2857,29 @@ void window_manager_reconcile_visible_spaces_after_mission_control(struct space_"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "b7e7682",
+      "ids": [
+        "R03"
+      ],
+      "sha": "b7e768216b6fcbd0edc482e1891d2b32e5c859c2",
+      "subject": "Don't warp mouse_follows_focus to/from ineligible windows",
+      "files": [
+        {
+          "path": "src/event_loop.c",
+          "hunks": [
+            "@@ -43,7 +43,19 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "732373e",
+      "ids": [
+        "R03"
+      ],
+      "sha": "732373ee5da058188161529052848a3be4d71df1",
+      "subject": "Fix Mission Control cross-display space-drag teleport",
+      "files": [
+        {
+          "path": "src/window_manager.c",
+          "hunks": [
+            "@@ -2582,6 +2582,15 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,",
+            "@@ -2641,6 +2650,17 @@ void window_manager_validate_and_check_for_windows_on_space(struct space_manager",
+            "@@ -2666,6 +2686,13 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm"
+          ],
+          "patch_available": true
+        }
+      ]
+    },
+    {
+      "repo": "performave/yabai-plus",
+      "short": "a6fa2bf",
+      "ids": [
+        "R03"
+      ],
+      "sha": "a6fa2bf4363deb720442c2875881c1330ed90b22",
+      "subject": "Add `yabai --check-sa` to report scripting-addition health",
+      "files": [
+        {
+          "path": "doc/yabai.asciidoc",
+          "hunks": [
+            "@@ -23,7 +23,7 @@ yabai - window manager",
+            "@@ -43,6 +43,14 @@ Options"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.h",
+          "hunks": [
+            "@@ -8,6 +8,7 @@ extern unsigned int __src_osax_loader_len;"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/sa.m",
+          "hunks": [
+            "@@ -415,6 +415,45 @@ int scripting_addition_load(void)"
+          ],
+          "patch_available": true
+        },
+        {
+          "path": "src/yabai.c",
+          "hunks": [
+            "@@ -4,6 +4,7 @@",
+            "@@ -190,6 +191,7 @@ static void parse_arguments(int argc, char **argv)",
+            "@@ -224,6 +226,10 @@ static void parse_arguments(int argc, char **argv)"
+          ],
+          "patch_available": true
+        }
+      ]
+    }
+  ]
+}
