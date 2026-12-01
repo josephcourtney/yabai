@@ -55,25 +55,28 @@ enum event_type
 #undef EVENT_TYPE_ENTRY
 };
 
-struct event
-{
-    enum event_type type;
-    int param1;
-    void *context;
-    struct event *next;
-};
+#include "misc/event_queue.h"
+
+#define EVENT_QUEUE_CAPACITY 16384u
+#define EVENT_QUEUE_CRITICAL_RESERVE 1024u
+#define EVENT_QUEUE_OVERLOAD_EXIT 75
 
 struct event_loop
 {
-    bool is_running;
     pthread_t thread;
-    sem_t *semaphore;
-    struct memory_pool pool;
-    struct event *head;
-    struct event *tail;
+    dispatch_semaphore_t semaphore;
+    dispatch_semaphore_t ready;
+    struct event_queue queue;
+    struct event_queue_slot slots[EVENT_QUEUE_CAPACITY];
+    bool wake_pending;
+    uint64_t rejected_motion;
+    uint64_t rejected_ipc;
+    uint64_t coalesced_motion;
+    uint64_t critical_overflow;
 };
 
 bool event_loop_begin(struct event_loop *event_loop);
+void event_loop_activate(struct event_loop *event_loop);
 void event_loop_post(struct event_loop *event_loop, enum event_type type, void *context, int param1);
 
 #endif

@@ -2102,90 +2102,97 @@ static inline bool event_loop_can_coalesce(enum event_type current, enum event_t
 
 static void *event_loop_run(void *context)
 {
-    struct event *head, *next;
     struct event_loop *event_loop = context;
+    dispatch_semaphore_wait(event_loop->ready, DISPATCH_TIME_FOREVER);
 
-    while (event_loop->is_running) {
+    for (;;) {
+        dispatch_semaphore_wait(event_loop->semaphore, DISPATCH_TIME_FOREVER);
+        // A concurrent publication after this clear schedules another wake.
+        // If it occurs before the clear, this drain observes its publication.
+        __atomic_exchange_n(&event_loop->wake_pending, false, __ATOMIC_ACQ_REL);
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-
-        for (;;) {
+        struct event_queue_item current, next;
+        bool available = event_queue_pop(&event_loop->queue, &current);
+        while (available) {
             profile_begin();
-
-            do {
-                head = __atomic_load_n(&event_loop->head, __ATOMIC_RELAXED);
-                next = __atomic_load_n(&head->next, __ATOMIC_RELAXED);
-                if (!next) goto empty;
-            } while (!__sync_bool_compare_and_swap(&event_loop->head, head, next));
-
-            // Coalesce only consecutive motion events of the same type; never
-            // cross mouse-up/down or any other event-ordering boundary.
-            enum event_type type = __atomic_load_n(&next->type, __ATOMIC_RELAXED);
-            if (type == MOUSE_DRAGGED || type == MOUSE_MOVED) {
-                struct event *peek;
-                while ((peek = __atomic_load_n(&next->next, __ATOMIC_RELAXED)) != NULL) {
-                    if (!event_loop_can_coalesce(type, __atomic_load_n(&peek->type, __ATOMIC_RELAXED))) break;
-                    if (!__sync_bool_compare_and_swap(&event_loop->head, next, peek)) break;
-                    void *old_context = __atomic_load_n(&next->context, __ATOMIC_RELAXED);
-                    if (old_context) CFRelease(old_context);
-                    next = peek;
-                }
+            available = event_queue_pop(&event_loop->queue, &next);
+            while (available && event_loop_can_coalesce(current.type, next.type)) {
+                if (current.context) CFRelease(current.context);
+                __atomic_add_fetch(&event_loop->coalesced_motion, 1, __ATOMIC_RELAXED);
+                current = next;
+                available = event_queue_pop(&event_loop->queue, &next);
             }
 
-            switch (type) {
-#define EVENT_TYPE_ENTRY(value) case value: EVENT_HANDLER_##value(__atomic_load_n(&next->context, __ATOMIC_RELAXED), __atomic_load_n(&next->param1, __ATOMIC_RELAXED)); break;
+            switch (current.type) {
+#define EVENT_TYPE_ENTRY(value) case value: EVENT_HANDLER_##value(current.context, current.param1); break;
                 EVENT_TYPE_LIST
 #undef EVENT_TYPE_ENTRY
             }
 
             event_signal_flush();
             ts_reset();
-
             profile_end_and_print();
+            if (available) current = next;
+            else available = event_queue_pop(&event_loop->queue, &current);
         }
-
-empty:
         [pool drain];
-        sem_wait(event_loop->semaphore);
     }
-
     return NULL;
 }
 
 void event_loop_post(struct event_loop *event_loop, enum event_type type, void *context, int param1)
 {
-    bool success;
-    struct event *tail, *new_tail;
+    // Only hover/move samples and incoming client connections may be refused
+    // at the reserve threshold. Drag, up/down, completion and lifecycle
+    // events carry state/ownership and cannot safely be silently dropped.
+    bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE;
+    uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
+                                : EVENT_QUEUE_CAPACITY;
+    struct event_queue_item item = { type, param1, context };
+    if (!event_queue_push(&event_loop->queue, limit, item)) {
+        if (type == MOUSE_MOVED) {
+            if (context) CFRelease(context);
+            __atomic_add_fetch(&event_loop->rejected_motion, 1, __ATOMIC_RELAXED);
+            return;
+        }
+        if (type == DAEMON_MESSAGE) {
+            static const char refusal[] = FAILURE_MESSAGE "event queue overloaded\n";
+            // Best effort, never wait on a client from the accept thread.
+            send(param1, refusal, sizeof(refusal) - 1, MSG_DONTWAIT);
+            socket_close(param1);
+            __atomic_add_fetch(&event_loop->rejected_ipc, 1, __ATOMIC_RELAXED);
+            return;
+        }
 
-    new_tail = memory_pool_push(&event_loop->pool, sizeof(struct event));
-    __atomic_store_n(&new_tail->type, type, __ATOMIC_RELEASE);
-    __atomic_store_n(&new_tail->param1, param1, __ATOMIC_RELEASE);
-    __atomic_store_n(&new_tail->context, context, __ATOMIC_RELEASE);
-    __atomic_store_n(&new_tail->next, NULL, __ATOMIC_RELEASE);
-    __asm__ __volatile__ ("" ::: "memory");
+        // Fail closed rather than corrupting ownership or losing a terminal
+        // gesture/lifecycle event. This is an explicit emergency exit, not a
+        // production reconciliation mechanism; recovery is a later gate.
+        __atomic_add_fetch(&event_loop->critical_overflow, 1, __ATOMIC_RELAXED);
+        _exit(EVENT_QUEUE_OVERLOAD_EXIT);
+    }
 
-    do {
-        tail = __atomic_load_n(&event_loop->tail, __ATOMIC_RELAXED);
-        success = __sync_bool_compare_and_swap(&tail->next, NULL, new_tail);
-    } while (!success);
-    __sync_bool_compare_and_swap(&event_loop->tail, tail, new_tail);
-
-    sem_post(event_loop->semaphore);
+    if (!__atomic_exchange_n(&event_loop->wake_pending, true, __ATOMIC_ACQ_REL)) {
+        dispatch_semaphore_signal(event_loop->semaphore);
+    }
 }
 
 bool event_loop_begin(struct event_loop *event_loop)
 {
-    if (!memory_pool_init(&event_loop->pool, KILOBYTES(512))) return false;
-
-    event_loop->semaphore = sem_open("yabai_event_loop_semaphore", O_CREAT, 0600, 0);
-    sem_unlink("yabai_event_loop_semaphore");
-    if (event_loop->semaphore == SEM_FAILED) return false;
-
-    event_loop->head = memory_pool_push(&event_loop->pool, sizeof(struct event));
-    event_loop->head->next = NULL;
-    event_loop->tail = event_loop->head;
-
-    event_loop->is_running = true;
-    pthread_create(&event_loop->thread, NULL, &event_loop_run, event_loop);
-
+    if (!event_queue_init(&event_loop->queue, event_loop->slots, EVENT_QUEUE_CAPACITY)) return false;
+    event_loop->semaphore = dispatch_semaphore_create(0);
+    event_loop->ready = dispatch_semaphore_create(0);
+    if (!event_loop->semaphore || !event_loop->ready ||
+        pthread_create(&event_loop->thread, NULL, &event_loop_run, event_loop) != 0) {
+        if (event_loop->semaphore) dispatch_release(event_loop->semaphore);
+        if (event_loop->ready) dispatch_release(event_loop->ready);
+        return false;
+    }
     return true;
+}
+
+void event_loop_activate(struct event_loop *event_loop)
+{
+    // Startup callbacks may enqueue before model construction, but the
+    // authoritative event thread must not dispatch into half-built managers.
+    dispatch_semaphore_signal(event_loop->ready);
 }

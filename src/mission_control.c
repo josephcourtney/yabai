@@ -15,16 +15,24 @@ static CONNECTION_CALLBACK(connection_handler)
             event_loop_post(&g_event_loop, MISSION_CONTROL_ENTER, NULL, 0);
         }
     } else if (type == 1327) {
+        if (!data || data_length < sizeof(uint64_t)) return;
         uint64_t sid; memcpy(&sid, data, sizeof(uint64_t));
+        if (!sid) return;
         event_loop_post(&g_event_loop, SLS_SPACE_CREATED, (void *) (intptr_t) sid , 0);
     } else if (type == 1328) {
+        if (!data || data_length < sizeof(uint64_t)) return;
         uint64_t sid; memcpy(&sid, data, sizeof(uint64_t));
+        if (!sid) return;
         event_loop_post(&g_event_loop, SLS_SPACE_DESTROYED, (void *) (intptr_t) sid, 0);
     } else if (type == 808) {
+        if (!data || data_length < sizeof(uint32_t)) return;
         uint32_t wid; memcpy(&wid, data, sizeof(uint32_t));
+        if (!wid) return;
         event_loop_post(&g_event_loop, SLS_WINDOW_ORDERED, (void *) (intptr_t) wid, 0);
     } else if (type == 804) {
+        if (!data || data_length < sizeof(uint32_t)) return;
         uint32_t wid; memcpy(&wid, data, sizeof(uint32_t));
+        if (!wid) return;
         event_loop_post(&g_event_loop, SLS_WINDOW_DESTROYED, (void *) (intptr_t) wid, 0);
     } else if (type == 1202) {
         __atomic_store_n(&__last_cmd_tab_time, read_os_timer(), __ATOMIC_RELEASE);
