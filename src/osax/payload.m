@@ -75,9 +75,9 @@ struct window_fade_context
 {
     pthread_t thread;
     uint32_t wid;
-    volatile float alpha;
-    volatile float duration;
-    volatile bool skip;
+    float alpha;
+    float duration;
+    bool skip; // protected by window_fade_lock
 };
 
 pthread_mutex_t window_fade_lock;
@@ -701,7 +701,6 @@ static bool do_window_opacity(char *message)
     if (context) {
         context->alpha = alpha;
         context->duration = 0.0f;
-        __asm__ __volatile__ ("" ::: "memory");
 
         context->skip = true;
         pthread_mutex_unlock(&window_fade_lock);
@@ -715,41 +714,36 @@ static bool do_window_opacity(char *message)
 
 static void *window_fade_thread_proc(void *data)
 {
-entry:;
-    struct window_fade_context *context = (struct window_fade_context *) data;
-    context->skip  = false;
-
-    float start_alpha = 1.0f;
-    float end_alpha = context->alpha;
-    if (SLSGetWindowAlpha(SLSMainConnectionID(), context->wid, &start_alpha) != kCGErrorSuccess) start_alpha = end_alpha;
-
-    int frame_duration = 8;
-    int total_duration = (int)(context->duration * 1000.0f);
-    int frame_count = (int)(((float) total_duration / (float) frame_duration) + 1.0f);
-
-    for (int frame_index = 1; frame_index <= frame_count; ++frame_index) {
-        if (context->skip) goto entry;
-
-        float t = (float) frame_index / (float) frame_count;
-        if (t < 0.0f) t = 0.0f;
-        if (t > 1.0f) t = 1.0f;
-
-        float alpha = lerp(start_alpha, t, end_alpha);
-        SLSSetWindowAlpha(SLSMainConnectionID(), context->wid, alpha);
-
-        usleep(frame_duration*1000);
-    }
-
-    pthread_mutex_lock(&window_fade_lock);
-    if (!context->skip) {
-        table_remove(&window_fade_table, &context->wid);
+    struct window_fade_context *context=data;
+    for (;;) {
+        pthread_mutex_lock(&window_fade_lock);
+        context->skip=false;
+        float end_alpha=context->alpha;
+        float duration=context->duration;
         pthread_mutex_unlock(&window_fade_lock);
-        free(context);
-        return NULL;
-    }
-    pthread_mutex_unlock(&window_fade_lock);
 
-    goto entry;
+        float start_alpha=end_alpha;
+        if(SLSGetWindowAlpha(SLSMainConnectionID(),context->wid,&start_alpha)!=kCGErrorSuccess)
+            start_alpha=end_alpha;
+        int frame_count=(int)(duration*1000.0f/8.0f)+1;
+        for(int frame=1;frame<=frame_count;++frame) {
+            pthread_mutex_lock(&window_fade_lock);
+            bool changed=context->skip;
+            pthread_mutex_unlock(&window_fade_lock);
+            if(changed) break;
+            float t=(float)frame/frame_count;
+            SLSSetWindowAlpha(SLSMainConnectionID(),context->wid,lerp(start_alpha,t,end_alpha));
+            if(frame<frame_count) usleep(8000);
+        }
+        pthread_mutex_lock(&window_fade_lock);
+        if(!context->skip) {
+            table_remove(&window_fade_table,&context->wid);
+            pthread_mutex_unlock(&window_fade_lock);
+            free(context);
+            return NULL;
+        }
+        pthread_mutex_unlock(&window_fade_lock);
+    }
 }
 
 static bool do_window_opacity_fade(char *message)
@@ -768,7 +762,6 @@ static bool do_window_opacity_fade(char *message)
     if (context) {
         context->alpha = alpha;
         context->duration = duration;
-        __asm__ __volatile__ ("" ::: "memory");
 
         context->skip = true;
         pthread_mutex_unlock(&window_fade_lock);
@@ -780,7 +773,6 @@ static bool do_window_opacity_fade(char *message)
         context->alpha = alpha;
         context->duration = duration;
         context->skip = false;
-        __asm__ __volatile__ ("" ::: "memory");
 
         table_add(&window_fade_table, &wid, context);
         pthread_t thread;
@@ -955,6 +947,7 @@ static inline CFArrayRef cfarray_of_cfnumbers(void *values, size_t size, int cou
 
     for (int i = 0; i < count; ++i) {
         temp[i] = CFNumberCreate(NULL, type, ((char *)values) + (size * i));
+        if(!temp[i]) { for(int j=0;j<i;++j) CFRelease(temp[j]); return NULL; }
     }
 
     CFArrayRef result = CFArrayCreate(NULL, (const void **)temp, count, &kCFTypeArrayCallBacks);
@@ -966,30 +959,45 @@ static inline CFArrayRef cfarray_of_cfnumbers(void *values, size_t size, int cou
     return result;
 }
 
-static void do_window_list_move_to_space(char *message)
+static bool payload_space_exists(uint64_t sid)
 {
-    uint64_t sid;
-    unpack(sid);
-
-    int count = 0;
-    unpack(count);
-
-    CFArrayRef window_list_ref = cfarray_of_cfnumbers((uint32_t*)message, sizeof(uint32_t), count, kCFNumberSInt32Type);
-    SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), window_list_ref, sid);
-    CFRelease(window_list_ref);
+    CFStringRef uuid=SLSCopyManagedDisplayForSpace(SLSMainConnectionID(),sid);
+    if(!uuid) return false;
+    CFRelease(uuid);
+    return true;
 }
 
-static void do_window_move_to_space(char *message)
+static bool payload_window_exists(uint32_t wid)
 {
-    uint64_t sid;
-    unpack(sid);
+    int owner=0;
+    return wid && SLSGetWindowOwner(SLSMainConnectionID(),wid,&owner)==kCGErrorSuccess && owner>0;
+}
 
-    uint32_t wid;
-    unpack(wid);
+static bool do_window_list_move_to_space(char *message)
+{
+    uint64_t sid; unpack(sid);
+    int count; unpack(count);
+    if(count<=0 || count>SA_SOCKET_BUFF_LEN/4 || !payload_space_exists(sid)) return false;
+    uint32_t ids[SA_SOCKET_BUFF_LEN/4];
+    memcpy(ids,message,(size_t)count*sizeof(uint32_t));
+    for(int i=0;i<count;++i) if(!payload_window_exists(ids[i])) return false;
+    CFArrayRef list=cfarray_of_cfnumbers(ids,sizeof(uint32_t),count,kCFNumberSInt32Type);
+    if(!list) return false;
+    SLSMoveWindowsToManagedSpace(SLSMainConnectionID(),list,sid);
+    CFRelease(list);
+    return true; // dispatched; membership is checked separately in C3
+}
 
-    CFArrayRef window_list_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
-    SLSMoveWindowsToManagedSpace(SLSMainConnectionID(), window_list_ref, sid);
-    CFRelease(window_list_ref);
+static bool do_window_move_to_space(char *message)
+{
+    uint64_t sid; unpack(sid);
+    uint32_t wid; unpack(wid);
+    if(!payload_space_exists(sid) || !payload_window_exists(wid)) return false;
+    CFArrayRef list=cfarray_of_cfnumbers(&wid,sizeof(uint32_t),1,kCFNumberSInt32Type);
+    if(!list) return false;
+    SLSMoveWindowsToManagedSpace(SLSMainConnectionID(),list,sid);
+    CFRelease(list);
+    return true;
 }
 
 static uint32_t payload_attributes(void)
@@ -1076,11 +1084,11 @@ static unsigned char handle_message(char *message)
         return do_window_order_in(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
     }
     case SA_OPCODE_WINDOW_LIST_TO_SPACE: {
-        do_window_list_move_to_space(message);
-    } break;
+        return do_window_list_move_to_space(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+    }
     case SA_OPCODE_WINDOW_TO_SPACE: {
-        do_window_move_to_space(message);
-    } break;
+        return do_window_move_to_space(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+    }
     default: return SA_ACK_REFUSED;
     }
     // Accepted means the validated handler returned, not verified convergence.

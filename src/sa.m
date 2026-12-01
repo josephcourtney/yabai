@@ -338,18 +338,31 @@ static bool scripting_addition_is_arm64e_enabled(void)
 
 static bool mach_loader_inject_payload(void)
 {
-    FILE *handle = popen("/Library/ScriptingAdditions/yabai.osax/Contents/MacOS/loader", "r");
-    if (!handle) return false;
-
-    int result = pclose(handle);
-    if (WIFEXITED(result)) {
-        return WEXITSTATUS(result) == 0;
-    } else if (WIFSIGNALED(result)) {
-        return false;
-    } else if (WIFSTOPPED(result)) {
-        return false;
+    struct stat st;
+    if(lstat(osax_bin_loader,&st)!=0 || !S_ISREG(st.st_mode) ||
+       st.st_uid!=0 || (st.st_mode&022) || !(st.st_mode&S_IXUSR)) return false;
+    if(lstat(osax_bin_payload,&st)!=0 || !S_ISREG(st.st_mode) ||
+       st.st_uid!=0 || (st.st_mode&022)) return false;
+    extern char **environ;
+    char *args[]={osax_bin_loader,NULL};
+    pid_t child=0;
+    if(posix_spawn(&child,osax_bin_loader,NULL,NULL,args,environ)!=0) return false;
+    uint64_t deadline=ipc_now_ms()+5000;
+    int status;
+    while(ipc_now_ms()<deadline) {
+        pid_t done=waitpid(child,&status,WNOHANG);
+        if(done==child) return WIFEXITED(status) && WEXITSTATUS(status)==0;
+        if(done<0 && errno!=EINTR) return false;
+        usleep(10000);
     }
-
+    kill(child,SIGKILL);
+    deadline=ipc_now_ms()+200;
+    while(ipc_now_ms()<deadline) {
+        pid_t done=waitpid(child,&status,WNOHANG);
+        if(done==child || (done<0 && errno!=EINTR)) break;
+        usleep(10000);
+    }
+    // Killing the loader is not proof that a remote operation did not run.
     return false;
 }
 
@@ -447,7 +460,7 @@ int scripting_addition_status(void)
     char version[SA_SOCKET_BUFF_LEN] = {0};
 
     if (!scripting_addition_request_handshake(version, &attrib)) {
-        fprintf(stdout, "scripting-addition: NOT loaded (no response on %s)\n", g_sa_socket_file);
+        fprintf(stdout, "scripting-addition: unavailable or invalid handshake (%s)\n", g_sa_socket_file);
         return 1;
     }
 

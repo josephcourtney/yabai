@@ -55,6 +55,8 @@ Exit: reproducible source map, baseline artifact, resource budgets, tests and do
 
 ## 4. C2 — IPC, SA and capability-safe execution (I01–I04, I07, S02, R05)
 
+**Status (2026-12-01): bounded IPC/SA implementation candidate and portable qualification prepared; Linux portable/sanitizer checks passed. Q1 native offline and read-only runtime gate pending.** See [C2 implementation and qualification](docs/c2-implementation-2026-12-01.md). Remaining scope: immutable-snapshot serialization, private runtime directory/code identity, safe remote completion and native SA behavior; do not promote to main. C1 critical-overload recovery remains open.
+
 - [ ] Bound legacy daemon request sizes, deadlines, parsing, pending connections and reply sizes; move client I/O/serialization off owner with typed/bounded commands and explicit refusal; preserve legacy message framing and CLI.
 - [ ] Consolidate Christian/LCS SA fixed/list message validation, handshake length and termination, absolute deadlines, disconnect/SIGPIPE, payload/loader input validation, cleanup and explicit errors (including shadow-operation failure). Secure runtime paths/peer identity; distinguish SA authentication from same-user diagnostic client access.
 - [ ] Bound pattern search to executable section, validate unique match and architecture, safe partial writes where applicable. Resolve Ahsan/LCS/Christian compatibility dependencies; retain local 27.0 behavior, exact build/architecture-specific capability selection and version-matched payload. One coherent local protocol version bump if changed. Never infer support from a version string alone.

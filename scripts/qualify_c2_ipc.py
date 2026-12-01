@@ -91,6 +91,7 @@ def main():
 
     try:
         check("framed_read_only_query", query)
+        check("candidate_cli_query", lambda: json.loads(subprocess.check_output([str(ROOT / "bin/yabai"), "-m", "query", "--windows", "id"], timeout=15)))
         check("legacy_read_only_query", legacy)
         check("negative_length", lambda: malformed(b"", -1))
         check("oversize_length", lambda: malformed(b"", 1024*1024+1))
@@ -101,6 +102,9 @@ def main():
         check("slow_peer_and_independent_query", slow_peer)
         check("concurrent_queries", concurrent_queries)
         check("recovery_query", query)
+        sa = subprocess.run([str(ROOT / "bin/yabai"), "--check-sa"], capture_output=True, text=True, timeout=5)
+        report["sa_status"] = {"exit": sa.returncode, "message": sa.stdout.strip()}
+        report["sa_mutations_exercised"] = False
         report["status"] = "passed"
     finally:
         # User-chosen path, private mode, atomic replace.
