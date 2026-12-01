@@ -182,3 +182,7 @@ c0-compare reference output profile="standard": qualify-running c0-observer
 c0-native-cases output:
     make -C tests
     python3 scripts/c0_native_cases.py --output {{quote(output)}}
+
+# Four exact signed revisions, forward/reverse quiet read-only attribution.
+c2-attribution workspace output:
+    python3 scripts/measure_c2_attribution.py --workspace {{quote(workspace)}} --output {{quote(output)}}
