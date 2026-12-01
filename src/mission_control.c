@@ -1,3 +1,4 @@
+extern int g_connection;
 extern struct event_loop g_event_loop;
 extern enum mission_control_mode g_mission_control_mode;
 extern volatile uint64_t __last_cmd_tab_time;
@@ -39,6 +40,19 @@ static CONNECTION_CALLBACK(connection_handler)
     }
 }
 #pragma clang diagnostic pop
+
+// Startup owns registration. Only mark a successful registration, so
+// another attempted registration after failure may retry.
+static CGError connection_register_notification(uint32_t type)
+{
+    static bool registered[2048];
+    if (type >= sizeof(registered)/sizeof(registered[0])) return kCGErrorIllegalArgument;
+    if (registered[type]) return kCGErrorSuccess;
+    CGError err = SLSRegisterConnectionNotifyProc(g_connection, connection_handler, type, NULL);
+    if (err == kCGErrorSuccess) registered[type] = true;
+    else fprintf(stderr, "yabai: SLS notification %u registration failed (%d)\n", type, err);
+    return err;
+}
 
 enum mission_control_mode
 {

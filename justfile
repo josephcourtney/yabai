@@ -18,7 +18,18 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c
+test-local: test-python test-c test-c1-portable
+
+# Portable queue stress and ASan/UBSan gate; requires clang, no macOS APIs.
+test-c1-portable:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/portable/event_queue.c -o "$tmp/queue"
+    for i in {1..10}; do "$tmp/queue"; done
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -pthread -fsanitize=address,undefined tests/portable/event_queue.c -o "$tmp/queue-sanitized"
+    "$tmp/queue-sanitized"
 
 # Validate a patch without modifying files.
 check-patch file:

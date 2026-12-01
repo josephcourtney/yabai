@@ -61,6 +61,7 @@ static struct process *process_create(ProcessSerialNumber psn, pid_t pid)
     struct process *process = malloc(sizeof(struct process));
     process->psn = psn;
     process->references = 1;
+    process->policy = NSApplicationActivationPolicyProhibited;
     process->pid = pid;
     process->name = process_name;
     __atomic_store_n(&process->terminated, false, __ATOMIC_RELEASE);

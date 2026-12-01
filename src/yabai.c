@@ -338,11 +338,11 @@ int main(int argc, char **argv)
             workspace_is_macos_sonoma() ||
             workspace_is_macos_sequoia() ||
             (workspace_is_macos_tahoe() || workspace_is_macos_goldengate())) {
-            SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 1327, NULL);
-            SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 1328, NULL);
+            connection_register_notification(1327);
+            connection_register_notification(1328);
         }
     } else {
-        SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 1204, NULL);
+        connection_register_notification(1204);
     }
 
     // Modern macOS normally uses Dock AX for Mission Control. Probe the
@@ -353,16 +353,15 @@ int main(int argc, char **argv)
     if (workspace_is_macos_monterey() || workspace_is_macos_ventura() ||
         workspace_is_macos_sonoma() || workspace_is_macos_sequoia() ||
         workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
-        CGError mc_registration = SLSRegisterConnectionNotifyProc(
-            g_connection, connection_handler, 1204, NULL);
+        CGError mc_registration = connection_register_notification(1204);
         debug("MC_TRACE SLS register legacy_enter_1204 status=%d\n", mc_registration);
     }
 
-    SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 808, NULL);
-    SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 1202, NULL);
+    connection_register_notification(808);
+    connection_register_notification(1202);
 
     if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
-        SLSRegisterConnectionNotifyProc(g_connection, connection_handler, 804, NULL);
+        connection_register_notification(804);
     }
 
     window_manager_init(&g_window_manager);

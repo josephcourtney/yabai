@@ -14,9 +14,16 @@ typedef TEST_SIG(function);
 #include "area.c"
 #include "mouse.c"
 #include "service.c"
+#include "core_safety.c"
 
 #define TEST_ENTRY(name) { #name, test_##name },
 #define TEST_LIST                                              \
+    TEST_ENTRY(c1_stack_capacity_and_duplicate_admission) \
+    TEST_ENTRY(c1_large_tree_traversal) \
+    TEST_ENTRY(c1_numeric_and_grid_admission) \
+    TEST_ENTRY(c1_pattern_cost_admission) \
+    TEST_ENTRY(c1_layout_json_types) \
+    TEST_ENTRY(c1_ordered_rule_removal) \
     TEST_ENTRY(display_area_is_in_direction)                   \
     TEST_ENTRY(closest_display_in_direction)                  \
     TEST_ENTRY(mouse_resize_defaults_to_live)                \

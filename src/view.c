@@ -682,17 +682,9 @@ struct window_node *window_node_find_prev_leaf(struct window_node *node)
 
 struct window_node *window_node_find_next_leaf(struct window_node *node)
 {
+    while (node->parent && window_node_is_right_child(node)) node = node->parent;
     if (!node->parent) return NULL;
-
-    if (window_node_is_right_child(node)) {
-        return window_node_find_next_leaf(node->parent);
-    }
-
-    if (window_node_is_leaf(node->parent->right)) {
-        return node->parent->right;
-    }
-
-    return window_node_find_first_leaf(node->parent->right->left);
+    return window_node_find_first_leaf(node->parent->right);
 }
 
 void window_node_rotate(struct window_node *node, int degrees)
