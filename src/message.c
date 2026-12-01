@@ -3320,6 +3320,7 @@ struct message_request {
     dispatch_semaphore_t completed;
     const char *failure;
     bool overflow;
+    bool framed;
 };
 
 static int message_reply_write(void *context, const char *buf, int n)
@@ -3359,7 +3360,7 @@ void message_request_execute(void *context)
         FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
         if (!rsp) r->failure = FAILURE_MESSAGE "reply allocation failed\n";
         else {
-            handle_message(rsp, r->body);
+            handle_message(rsp, r->body + (r->framed ? sizeof(IPC_V2_TOKEN) : 0));
             if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
             if (fclose(rsp) != 0) r->overflow = true;
             if (r->overflow)
@@ -3369,9 +3370,10 @@ void message_request_execute(void *context)
     dispatch_semaphore_signal(r->completed);
 }
 
-static void message_send_failure(int fd, const char *failure)
+static void message_send_failure(int fd, const char *failure, bool framed)
 {
-    ipc_write_exact(fd, failure, strlen(failure), ipc_now_ms() + 100);
+    if (framed) ipc_reply_frame_write(fd, failure, strlen(failure), ipc_now_ms() + 100);
+    else ipc_write_exact(fd, failure, strlen(failure), ipc_now_ms() + 100);
 }
 
 static void message_serve(int fd)
@@ -3381,29 +3383,41 @@ static void message_serve(int fd)
     int32_t n;
     if (!ipc_read_exact(fd, &n, sizeof(n), deadline) || n < 3 ||
         (uint32_t)n > IPC_REQUEST_LIMIT) {
-        message_send_failure(fd, FAILURE_MESSAGE "invalid request length or read timeout\n");
+        message_send_failure(fd, FAILURE_MESSAGE "invalid request length or read timeout\n", false);
         return;
     }
     struct message_request r = {0};
     r.body = calloc((size_t)n + 2, 1); // parser lookahead, including terminal token
-    if (!r.body) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n"); return; }
+    if (!r.body) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", false); return; }
     if (!ipc_read_exact(fd, r.body, (size_t)n, deadline) ||
         !ipc_legacy_frame_valid(r.body, (size_t)n)) {
-        message_send_failure(fd, FAILURE_MESSAGE "malformed or incomplete request\n");
+        message_send_failure(fd, FAILURE_MESSAGE "malformed or incomplete request\n", false);
         free(r.body); return;
     }
+    r.framed = (size_t)n >= sizeof(IPC_V2_TOKEN) &&
+               memcmp(r.body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)) == 0;
+    if (r.framed) {
+        char extra;
+        if (!ipc_legacy_frame_valid(r.body + sizeof(IPC_V2_TOKEN), (size_t)n - sizeof(IPC_V2_TOKEN)) ||
+            ipc_recv(fd, &extra, 1, deadline) != 0) {
+            message_send_failure(fd, FAILURE_MESSAGE "malformed framed request\n", true);
+            free(r.body); return;
+        }
+    }
     r.completed = dispatch_semaphore_create(0);
-    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n"); return; }
+    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", false); return; }
     r.deadline = ipc_now_ms() + IPC_OPERATION_MS;
     event_loop_post(&g_event_loop, DAEMON_MESSAGE, &r, 0);
     if (dispatch_semaphore_wait(r.completed, dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC))) {
-        message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n");
+        message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r.framed);
         shutdown(fd, SHUT_RDWR);
         // Retain the slot and stack context until the owner relinquishes it.
         // This limits queued requests even when the owner is blocked.
         dispatch_semaphore_wait(r.completed, DISPATCH_TIME_FOREVER);
     } else if (r.failure) {
-        message_send_failure(fd, r.failure);
+        message_send_failure(fd, r.failure, r.framed);
+    } else if (r.framed) {
+        ipc_reply_frame_write(fd, r.reply, r.size, r.deadline);
     } else {
         ipc_write_exact(fd, r.reply, r.size, r.deadline);
     }

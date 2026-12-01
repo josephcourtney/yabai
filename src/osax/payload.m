@@ -89,6 +89,7 @@ static uint64_t move_space_fp;
 static uint64_t set_front_window_fp;
 static uint64_t animation_time_addr;
 static bool macOSSequoia;
+static bool platform_admitted;
 
 static pthread_t daemon_thread;
 static int daemon_sockfd;
@@ -947,7 +948,7 @@ static void do_window_move_to_space(char *message)
 
 static uint32_t payload_attributes(void)
 {
-    uint32_t attrib = 0;
+    uint32_t attrib = platform_admitted ? OSAX_ATTRIB_PLATFORM : 0;
 
     if (dock_spaces != nil)                attrib |= OSAX_ATTRIB_DOCK_SPACES;
     if (dp_desktop_picture_manager != nil) attrib |= OSAX_ATTRIB_DPPM;
@@ -1054,7 +1055,9 @@ static void payload_serve(int fd)
     unsigned char result=SA_ACK_REFUSED;
     if(uid==geteuid() && size>=3 && body[0]==SA_OPCODE_ENVELOPE &&
        body[1]==SA_WIRE_REVISION && sa_command_valid(body+2,size-2)) {
-        uint32_t required=sa_required_attributes(body[2]);
+        char extra;
+        if (ipc_recv(fd,&extra,1,deadline)!=0) return;
+        uint32_t required=sa_required_attributes(body[2]) | OSAX_ATTRIB_PLATFORM;
         if((payload_attributes()&required)==required && ipc_now_ms()<deadline)
             result=handle_message((char *)body+2);
     }

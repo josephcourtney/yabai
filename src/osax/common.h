@@ -20,6 +20,7 @@
 #define OSAX_ATTRIB_MOV_SPACE       0x10
 #define OSAX_ATTRIB_SET_WINDOW      0x20
 #define OSAX_ATTRIB_ANIM_TIME       0x40
+#define OSAX_ATTRIB_PLATFORM        0x80
 
 #define OSAX_ATTRIB_ALL             (OSAX_ATTRIB_DOCK_SPACES | \
                                      OSAX_ATTRIB_DPPM | \
@@ -27,7 +28,7 @@
                                      OSAX_ATTRIB_REM_SPACE | \
                                      OSAX_ATTRIB_MOV_SPACE | \
                                      OSAX_ATTRIB_SET_WINDOW | \
-                                     OSAX_ATTRIB_ANIM_TIME)
+                                     OSAX_ATTRIB_ANIM_TIME | OSAX_ATTRIB_PLATFORM)
 
 enum sa_opcode
 {

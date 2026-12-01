@@ -59,7 +59,7 @@ static int client_send_message(int argc, char **argv)
     if (argc <= 1) { fprintf(stderr, "yabai-msg: no arguments\n"); return EXIT_FAILURE; }
     struct passwd *pw = getpwuid(geteuid());
     if (!pw) return EXIT_FAILURE;
-    size_t n = 1;
+    size_t n = 1 + sizeof(IPC_V2_TOKEN);
     for (int i = 1; i < argc; ++i) {
         size_t len = strlen(argv[i]);
         if (len >= IPC_REQUEST_LIMIT - n) return EXIT_FAILURE;
@@ -67,13 +67,14 @@ static int client_send_message(int argc, char **argv)
     }
     char *body = calloc(n, 1);
     if (!body) return EXIT_FAILURE;
-    size_t off = 0;
+    memcpy(body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN));
+    size_t off = sizeof(IPC_V2_TOKEN);
     for (int i = 1; i < argc; ++i) {
         size_t len = strlen(argv[i]);
         memcpy(body + off, argv[i], len);
         off += len + 1;
     }
-    if (!ipc_legacy_frame_valid(body, n)) { free(body); return EXIT_FAILURE; }
+    if (!ipc_legacy_frame_valid(body + sizeof(IPC_V2_TOKEN), n - sizeof(IPC_V2_TOKEN))) { free(body); return EXIT_FAILURE; }
     char socket_file[MAXLEN];
     snprintf(socket_file, sizeof(socket_file), SOCKET_PATH_FMT, pw->pw_name);
     uint64_t deadline = ipc_now_ms() + IPC_CLIENT_MS;
@@ -92,15 +93,11 @@ static int client_send_message(int argc, char **argv)
     char *reply = malloc(IPC_REPLY_LIMIT + 1);
     if (!reply) { socket_close(fd); return EXIT_FAILURE; }
     size_t size = 0;
-    ssize_t got;
-    while ((got = ipc_recv(fd, reply + size, IPC_REPLY_LIMIT + 1 - size, deadline)) > 0) {
-        size += (size_t)got;
-        if (size > IPC_REPLY_LIMIT) break;
-    }
+    bool received = ipc_reply_frame_read(fd, reply, IPC_REPLY_LIMIT, &size, deadline);
     socket_close(fd);
-    if (got < 0 || size > IPC_REPLY_LIMIT) {
+    if (!received) {
         free(reply);
-        fprintf(stderr, "yabai-msg: reply timed out or exceeded limit; operation may have applied\n");
+        fprintf(stderr, "yabai-msg: incomplete, oversized, incompatible or timed-out reply; operation may have applied\n");
         return EXIT_FAILURE;
     }
     // Failure markers are independent of transport chunk boundaries.

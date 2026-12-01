@@ -257,11 +257,10 @@ static int scripting_addition_connect(uint64_t deadline)
     return fd;
 }
 
-static bool scripting_addition_request_handshake(char *version, uint32_t *attrib)
+static bool scripting_addition_request_handshake_until(char *version, uint32_t *attrib, uint64_t deadline)
 {
     unsigned char rsp[SA_SOCKET_BUFF_LEN];
     unsigned char bytes[3] = {1, 0, SA_OPCODE_HANDSHAKE};
-    uint64_t deadline = ipc_now_ms() + SA_HANDSHAKE_MS;
     int fd = scripting_addition_connect(deadline);
     if (fd < 0) return false;
     bool result = false;
@@ -280,6 +279,11 @@ static bool scripting_addition_request_handshake(char *version, uint32_t *attrib
     }
     socket_close(fd);
     return result;
+}
+
+static bool scripting_addition_request_handshake(char *version, uint32_t *attrib)
+{
+    return scripting_addition_request_handshake_until(version, attrib, ipc_now_ms() + SA_HANDSHAKE_MS);
 }
 
 static int scripting_addition_perform_validation(void)
@@ -484,6 +488,13 @@ static bool scripting_addition_send_bytes(unsigned char *bytes, size_t length)
     memcpy(bytes,&body_length,2);
     bytes[2]=SA_OPCODE_ENVELOPE; bytes[3]=SA_WIRE_REVISION;
     uint64_t deadline=ipc_now_ms()+SA_OPERATION_MS;
+    char version[SA_SOCKET_BUFF_LEN];
+    uint32_t attributes;
+    uint32_t required = sa_required_attributes(bytes[4]) | OSAX_ATTRIB_PLATFORM;
+    // Discover stale versions and unsupported capabilities before sending
+    // a mutation. The envelope independently prevents version races.
+    if (!scripting_addition_request_handshake_until(version, &attributes, deadline) ||
+        strcmp(version, OSAX_VERSION) || (attributes & required) != required) return false;
     int fd=scripting_addition_connect(deadline);
     if(fd<0) return false;
     sa_last_result=SA_RESULT_UNCONFIRMED;
@@ -657,7 +668,8 @@ bool scripting_addition_order_window_in(uint32_t *window_list, int window_count)
     sa_payload_init();
     pack(window_count);
     for (int i = 0; i < window_count; ++i) {
-        SLSWindowIsOrderedIn(g_connection, window_list[i], &ordered_in);
+        ordered_in = 0;
+        if (SLSWindowIsOrderedIn(g_connection, window_list[i], &ordered_in) != kCGErrorSuccess) return false;
         if (ordered_in) {
             pack(dummy_wid);
         } else {

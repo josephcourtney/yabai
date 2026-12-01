@@ -19,6 +19,8 @@
 #define IPC_READ_MS 1000
 #define IPC_OPERATION_MS 10000
 #define IPC_CLIENT_MS 12000
+#define IPC_V2_TOKEN "__yabai_ipc2"
+#define IPC_V2_MAGIC UINT32_C(0x32425959)
 
 static inline uint64_t ipc_now_ms(void)
 {
@@ -120,10 +122,13 @@ static inline int ipc_connect(const char *path, uint64_t deadline)
     if (!ipc_wait(fd, POLLOUT, deadline)) goto fail;
     int err = 0;
     socklen_t len = sizeof(err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) goto fail;
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) goto fail;
+    if (err) { errno = err; goto fail; }
     return fd;
-fail:
+fail:;
+    int saved = errno;
     close(fd);
+    errno = saved;
     return -1;
 }
 
@@ -163,6 +168,26 @@ static inline int ipc_listen(const char *path, int backlog)
         close(fd); unlink(path); return -1;
     }
     return fd;
+}
+
+static inline bool ipc_reply_frame_write(int fd, const char *body, size_t n, uint64_t deadline)
+{
+    if (n > IPC_REPLY_LIMIT) return false;
+    uint32_t header[2] = { IPC_V2_MAGIC, (uint32_t)n };
+    return ipc_write_exact(fd, header, sizeof header, deadline) &&
+           ipc_write_exact(fd, body, n, deadline);
+}
+
+static inline bool ipc_reply_frame_read(int fd, char *body, size_t cap, size_t *size, uint64_t deadline)
+{
+    uint32_t header[2];
+    if (!ipc_read_exact(fd, header, sizeof header, deadline) ||
+        header[0] != IPC_V2_MAGIC || header[1] > cap || header[1] > IPC_REPLY_LIMIT ||
+        !ipc_read_exact(fd, body, header[1], deadline)) return false;
+    char extra;
+    if (ipc_recv(fd, &extra, 1, deadline) != 0) return false;
+    *size = header[1];
+    return true;
 }
 
 static inline bool ipc_legacy_frame_valid(const char *body, size_t n)

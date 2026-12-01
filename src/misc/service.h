@@ -394,34 +394,38 @@ static char *populate_plist(int *length)
     return result;
 }
 
-static inline void ensure_directory_exists(char *yabai_plist_path)
+// Only create missing parents under the user's home. Existing components
+// must be directories, not symlinks; refuse ambiguous paths.
+static inline bool service_ensure_directory(char *path)
 {
-    //
-    // NOTE(asmvik): Temporarily remove filename.
-    // We know the filepath will contain a slash, as
-    // it is controlled by us, so don't bother checking
-    // the result..
-    //
+    struct stat st;
+    if (lstat(path,&st)==0) return S_ISDIR(st.st_mode);
+    if (errno!=ENOENT) return false;
+    char *slash=strrchr(path,'/');
+    if(!slash || slash==path) return false;
+    *slash=0;
+    bool parent=service_ensure_directory(path);
+    *slash='/';
+    if(!parent) return false;
+    if(mkdir(path,0755)!=0 && errno!=EEXIST) return false;
+    return lstat(path,&st)==0 && S_ISDIR(st.st_mode) && st.st_uid==geteuid();
+}
 
-    char *last_slash = strrchr(yabai_plist_path, '/');
-    *last_slash = '\0';
-
-    if (!directory_exists(yabai_plist_path)) {
-        mkdir(yabai_plist_path, 0755);
-    }
-
-    //
-    // NOTE(asmvik): Restore original filename.
-    //
-
-    *last_slash = '/';
+static inline bool ensure_directory_exists(char *plist_path)
+{
+    char *slash=strrchr(plist_path,'/');
+    if(!slash || slash==plist_path) return false;
+    *slash=0;
+    bool result=service_ensure_directory(plist_path);
+    *slash='/';
+    return result;
 }
 
 static int service_install_internal(char *yabai_plist_path)
 {
     int length = 0;
     char *contents = populate_plist(&length);
-    ensure_directory_exists(yabai_plist_path);
+    if (!ensure_directory_exists(yabai_plist_path)) { free(contents); return 1; }
 
     // Never truncate an existing plist in place. Write a complete private
     // temporary file on the same filesystem, then atomically rename it.
