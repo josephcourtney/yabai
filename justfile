@@ -18,7 +18,18 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable
+test-local: test-python test-c test-c1-portable test-c2-portable
+
+# Portable C2 transport/SA parser and sanitizer fixtures.
+test-c2-portable:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/portable/c2_transport.c -o "$tmp/c2"
+    python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=20, check=True)' "$tmp/c2"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -pthread -fsanitize=address,undefined tests/portable/c2_transport.c -o "$tmp/c2-sanitized"
+    python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/c2-sanitized"
 
 # Portable queue stress and ASan/UBSan gate; requires clang, no macOS APIs.
 test-c1-portable:
@@ -84,6 +95,10 @@ smoke: qualify-running
 # Additionally require a version-matching, healthy Dock scripting addition.
 smoke-sa: smoke
     ./bin/yabai --check-sa
+
+# Read-only live IPC checks; never install or inject a payload.
+c2-ipc-qual output: qualify-running
+    python3 scripts/qualify_c2_ipc.py --output {{quote(output)}}
 
 # Refresh missing accessibility windows manually.
 refresh:

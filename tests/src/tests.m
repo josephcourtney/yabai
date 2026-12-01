@@ -18,6 +18,7 @@ typedef TEST_SIG(function);
 
 #define TEST_ENTRY(name) { #name, test_##name },
 #define TEST_LIST                                              \
+    TEST_ENTRY(c2_service_missing_parent) \
     TEST_ENTRY(c1_feedback_table_rekey) \
     TEST_ENTRY(c1_stack_capacity_and_duplicate_admission) \
     TEST_ENTRY(c1_large_tree_traversal) \

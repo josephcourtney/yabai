@@ -124,3 +124,20 @@ TEST_FUNC(c1_feedback_table_rekey,
     table_free(&g_window_manager.insert_feedback);
     g_window_manager.insert_feedback = previous;
 )
+
+TEST_FUNC(c2_service_missing_parent,
+    char directory[] = "/tmp/yabai-service-c2.XXXXXX";
+    if (!mkdtemp(directory)) return false;
+    char path[4096], parent[4096], child[4096];
+    snprintf(parent,sizeof parent,"%s/Library",directory);
+    snprintf(child,sizeof child,"%s/Library/LaunchAgents",directory);
+    snprintf(path,sizeof path,"%s/Library/LaunchAgents/example.plist",directory);
+    char original[4096];
+    strcpy(original,path);
+    TEST_CHECK(ensure_directory_exists(path),true);
+    TEST_CHECK(strcmp(original,path),0);
+    TEST_CHECK(ensure_directory_exists(path),true);
+    TEST_CHECK(rmdir(child),0);
+    TEST_CHECK(rmdir(parent),0);
+    TEST_CHECK(rmdir(directory),0);
+)
