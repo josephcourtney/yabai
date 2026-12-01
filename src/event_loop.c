@@ -2135,6 +2135,7 @@ static void *event_loop_run(void *context)
             }
 
             diag_owner = true;
+            diag_own_request = false;
             unsigned diagnostic_level = diag_level();
             uint64_t started = diagnostic_level ? diag_now() : 0;
             uint64_t cpu_started = diagnostic_level ? diag_clock(CLOCK_THREAD_CPUTIME_ID) : 0;
@@ -2156,7 +2157,7 @@ static void *event_loop_run(void *context)
                 uint64_t wall=diag_elapsed(started,diag_now());
                 diag_record(DIAG_EVENT,current.type,wall,diag_elapsed(cpu_started,diag_clock(CLOCK_THREAD_CPUTIME_ID)),
                     diag_elapsed(current.receipt_ns,started),(unsigned)(reserved>=consumed?reserved-consumed:0),0);
-                if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_incident.id)
+                if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_own_request && current.type!=DIAGNOSTIC_TICK && !diag_incident.id)
                     diag_mark();
             }
             diag_owner = false;
@@ -2186,6 +2187,7 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
             return;
         }
         if (type == DIAGNOSTIC_TICK) {
+            __atomic_add_fetch(&diag_tick_skipped,1,__ATOMIC_RELAXED);
             __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);
             return;
         }

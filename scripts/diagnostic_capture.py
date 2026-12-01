@@ -1,0 +1,143 @@
+"""Read-only diagnostic capture and explicit local incident export.
+
+The external process is the bounded observer/writer. It never calls a
+management command or automatically clears an incident.
+"""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import time
+import uuid
+
+MAX_REPLY = 8 * 1024 * 1024
+MAX_FILES = 64
+MAX_TOTAL = 64 * 1024 * 1024
+MAX_CAPTURE = 4 * 1024 * 1024
+
+
+def invoke(argv, timeout=10):
+    # Trusted local binaries; stdout to a temporary file, capped on read.
+    # Daemon itself bounds responses; observer has explicit record caps.
+    with tempfile.TemporaryFile() as out:
+        subprocess.run(argv, stdout=out, stderr=subprocess.DEVNULL,
+                       timeout=timeout, check=True)
+        out.seek(0)
+        raw = out.read(MAX_REPLY + 1)
+    if len(raw) > MAX_REPLY:
+        raise ValueError("reply exceeds limit")
+    data = json.loads(raw, parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        raise ValueError("unexpected schema")
+    return data
+
+
+def compare(before, observed, after):
+    a, b = before["snapshot"], after["snapshot"]
+    # Dispatch revisions include the snapshot requests themselves. Require
+    # adjacent revisions: intervening notifications make the witness stale,
+    # even if the counts and cached geometry happen to be identical.
+    comparable = (before["session"] == after["session"]
+                  and a["epoch"] == b["epoch"]
+                  and b["revision"] == a["revision"] + 1
+                  and not a["truncated"] and not b["truncated"]
+                  and a["windows"] == b["windows"]
+                  and a["views"] == b["views"] and a["nodes"] == b["nodes"]
+                  and a["ns"] <= observed["start_ns"] <= observed["end_ns"] <= b["ns"])
+    result = {"comparable": comparable, "outcome": "unobservable",
+              "membership": "unobservable", "eligibility": "unobservable",
+              "geometry_convergence": "unobservable", "candidates": []}
+    if not comparable or not observed["cg_available"] or observed["cg_incomplete"]:
+        return result
+    internal = {(w["pid"], w["id"]): w for w in a["windows"]}
+    for cg in observed["cg_windows"]:
+        if cg["layer"] != 0:
+            continue
+        key = cg["pid"], cg["id"]
+        model = internal.get(key)
+        if model is None:
+            result["candidates"].append({"kind": "visible_cg_not_registered",
+                                         "pid": key[0], "id": key[1]})
+        elif model["cached_frame"] is not None:
+            delta = max(abs(x-y) for x, y in zip(model["cached_frame"], cg["frame"]))
+            if math.isfinite(delta) and delta > 1.5:
+                result["candidates"].append({"kind": "cg_cached_frame_difference",
+                                             "pid": key[0], "id": key[1],
+                                             "max_point_delta": delta})
+    # These are witnesses, not violations: CG does not establish AX
+    # eligibility or independent Space membership, nor feasible target.
+    result["outcome"] = "candidates" if result["candidates"] else "no_candidates_in_scope"
+    return result
+
+
+def private_write(directory, record):
+    directory = Path(directory).expanduser()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            raise PermissionError("incident directory must be owner-only mode 0700")
+        entries = []
+        for name in os.listdir(fd):
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if name.endswith(".json") and stat.S_ISREG(info.st_mode):
+                entries.append(info.st_size)
+        raw = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode()
+        if len(entries) >= MAX_FILES or sum(entries) + len(raw) > MAX_TOTAL or len(raw) > MAX_CAPTURE:
+            raise ValueError("capture retention cap reached; archive files explicitly")
+        name = f"capture-{uuid.uuid4().hex}.json"
+        tmp = "." + name + ".tmp"
+        handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=fd)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(raw)
+                file.flush()
+                os.fsync(file.fileno())
+            os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            os.fsync(fd)
+        finally:
+            os.unlink(tmp, dir_fd=fd)
+        return directory / name
+    finally:
+        os.close(fd)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path, required=True)
+    p.add_argument("--observer", type=Path)
+    p.add_argument("--directory", type=Path, required=True)
+    p.add_argument("--incident", action="store_true", help="export current retained incident only")
+    args = p.parse_args()
+    binary = str(args.binary.resolve())
+    def query(*tokens):
+        return invoke([binary, "-m", "diagnostics", *tokens])
+    if args.incident:
+        data = query("--incident")
+        record = {"schema": 1, "kind": "incident", "incident": data}
+    else:
+        before = query("--snapshot")
+        try:
+            observed = invoke([str(args.observer.resolve())], timeout=6) if args.observer else None
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            observed = None
+            reason = type(exc).__name__
+        else:
+            reason = "observer_not_supplied" if observed is None else None
+        after = query("--snapshot")
+        record = {"schema": 1, "kind": "observation", "before": before,
+                  "after": after, "observation": observed,
+                  "comparison": compare(before, observed, after) if observed is not None
+                  else {"outcome": "unobservable", "reason": reason}}
+    record["captured_at_unix"] = time.time()
+    print(private_write(args.directory, record))
+
+
+if __name__ == "__main__":
+    main()

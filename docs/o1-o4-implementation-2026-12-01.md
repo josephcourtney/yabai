@@ -13,3 +13,8 @@ Source implementation, not native qualification. C2 attribution completed across
 - Unqualified: native compile, on/off overhead, AX/SLS API timing coverage, observer correlation, independent eligibility, trigger-specific convergence, incident deduplication/retention, runtime profile resource limits, dashboard. Q2 remains open. O1–O4 checkboxes remain unchecked.
 
 Local offline: just test-local; just build; just qualify-preflight. Foreground: just run-diagnostic. No automatic service/Dock/SA changes.
+
+
+## Second increment
+
+External one-shot public CG visible-window ID/PID/frame and bounded AX application counts, with explicit unavailable SLS, inaccessible/partial scope and hard subprocess deadline. Bracket by adjacent same-session snapshot revisions and monotonic times; reject stale observations, no inferential eligibility or geometry convergence verdict. Candidate discrepancies only. Private atomic 0600 exports in 0700 directory, cap 64 files / 64 MiB / 4 MiB each; refuse full retention, no automatic deletion or upload. No independent observer worker scheduling or full SLS/membership adapter yet. CLI --ipc-profile -m ... emits timings to stderr for successful complete replies (not process launch or dyld; external wall remains required). CG display calls, selected AX/SLS spans. Owner structural recording remains finite but native overhead unmeasured. Off-owner JSON serialization, periodic independent observers, trigger-specific convergence, reliable identity generation, native AX/SLS coverage, async writer/dedup and O4 geometry remain outstanding. 

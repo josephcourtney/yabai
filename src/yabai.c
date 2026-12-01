@@ -54,8 +54,12 @@ int g_connection;
 bool g_verbose;
 pid_t g_pid;
 
+static bool cli_profile_enabled;
+static uint64_t cli_profile_entry;
 static int client_send_message(int argc, char **argv)
 {
+    uint64_t start=cli_profile_enabled?diag_now():0;
+    uint64_t cpu=cli_profile_enabled?diag_clock(CLOCK_THREAD_CPUTIME_ID):0;
     if (argc <= 1) { fprintf(stderr, "yabai-msg: no arguments\n"); return EXIT_FAILURE; }
     struct passwd *pw = getpwuid(geteuid());
     if (!pw) return EXIT_FAILURE;
@@ -78,7 +82,9 @@ static int client_send_message(int argc, char **argv)
     char socket_file[MAXLEN];
     snprintf(socket_file, sizeof(socket_file), SOCKET_PATH_FMT, pw->pw_name);
     uint64_t deadline = ipc_now_ms() + IPC_CLIENT_MS;
+    uint64_t prepared=cli_profile_enabled?diag_now():0;
     int fd = ipc_connect(socket_file, deadline);
+    uint64_t connected=cli_profile_enabled?diag_now():0;
     int32_t length = (int32_t)n;
     if (fd < 0 || !ipc_peer_is(fd, geteuid()) ||
         !ipc_write_exact(fd, &length, sizeof(length), deadline) ||
@@ -90,10 +96,12 @@ static int client_send_message(int argc, char **argv)
     }
     free(body);
     shutdown(fd, SHUT_WR);
+    uint64_t sent=cli_profile_enabled?diag_now():0;
     char *reply = malloc(IPC_REPLY_LIMIT + 1);
     if (!reply) { socket_close(fd); return EXIT_FAILURE; }
     size_t size = 0;
     bool received = ipc_reply_frame_read(fd, reply, IPC_REPLY_LIMIT, &size, deadline);
+    uint64_t received_at=cli_profile_enabled?diag_now():0;
     socket_close(fd);
     if (!received) {
         free(reply);
@@ -111,6 +119,15 @@ static int client_send_message(int argc, char **argv)
         }
     }
     free(reply);
+    if(cli_profile_enabled) {
+        fflush(stdout); fflush(stderr);
+        uint64_t end=diag_now();
+        fprintf(stderr,"YABAI_IPC_PROFILE {\"schema\":1,\"entry_to_client_ns\":%llu,\"prepare_ns\":%llu,\"connect_ns\":%llu,\"send_ns\":%llu,\"receive_ns\":%llu,\"output_ns\":%llu,\"client_wall_ns\":%llu,\"client_cpu_ns\":%llu}\n",
+            (unsigned long long)diag_elapsed(cli_profile_entry,start),(unsigned long long)diag_elapsed(start,prepared),
+            (unsigned long long)diag_elapsed(prepared,connected),(unsigned long long)diag_elapsed(connected,sent),
+            (unsigned long long)diag_elapsed(sent,received_at),(unsigned long long)diag_elapsed(received_at,end),
+            (unsigned long long)diag_elapsed(start,end),(unsigned long long)diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)));
+    }
     return result;
 }
 
@@ -192,6 +209,7 @@ static void parse_arguments(int argc, char **argv)
                         "    --message, -m <msg>    Send message to a running instance of yabai.\n"
                         "    --config, -c <config>  Use the specified configuration file.\n"
                         "    --diagnostic          Enable passive runtime diagnostics.\n"
+                        "    --ipc-profile -m ...  Report client phase timing to stderr.\n"
                         "    --verbose, -V          Output debug information to stdout.\n"
                         "    --version, -v          Print version to stdout and exit.\n"
                         "    --help, -h             Print options to stdout and exit.\n"
@@ -274,6 +292,10 @@ static void parse_arguments(int argc, char **argv)
 #ifndef TESTS
 int main(int argc, char **argv)
 {
+    if(argc>3 && string_equals(argv[1],"--ipc-profile") && string_equals(argv[2],"-m")) {
+        cli_profile_entry=diag_now(); cli_profile_enabled=true;
+        return client_send_message(argc-2,argv+2);
+    }
     if (argc > 1) {
         parse_arguments(argc, argv);
     }

@@ -52,14 +52,14 @@ static void diag_capture(struct diag_snapshot *s)
     table_for (struct window *w,g_window_manager.window,{
         if(s->windows>=DIAG_WINDOW_CAP) { s->truncated=true; break; }
         struct view *v=table_find(&g_window_manager.managed_window,&w->id);
-        s->w[s->windows++]=(struct diag_window_row){.id=w->id,.generation=w->event_token,
+        s->w[s->windows++]=((struct diag_window_row){.id=w->id,.generation=w->event_token,
             .sid=v?v->sid:0,.pid=w->application?w->application->pid:0,
-            .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame};
+            .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame});
     })
     table_for (struct view *v,g_space_manager.view,{
         if(s->views>=DIAG_VIEW_CAP) { s->truncated=true; break; }
         struct diag_view_row *row=&s->v[s->views++];
-        *row=(struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags};
+        *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags});
         if(v->root) row->root=diag_capture_node(s,v->root,NULL,-1,v->sid,0);
     })
     memset(diag_seen,0,sizeof diag_seen);
@@ -130,6 +130,7 @@ static void diag_init(void)
 }
 static void diag_command(FILE *rsp,char *message)
 {
+    diag_own_request=true;
     struct token cmd=get_token(&message), arg=get_token(&message), extra=get_token(&message);
     if(token_is_valid(extra)) { daemon_fail(rsp,"too many diagnostic arguments\n"); return; }
     if(token_equals(cmd,"--enable") || token_equals(cmd,"--disable") || token_equals(cmd,"--profile")) {
@@ -149,7 +150,7 @@ static void diag_command(FILE *rsp,char *message)
         }
         diag_capture(&diag_snapshot);
         diag_record(DIAG_CHECK,1,0,0,0,0,diag_snapshot.violations?1:diag_snapshot.truncated?-1:0);
-        if(diag_snapshot.violations) diag_mark();
+        if(diag_snapshot.violations && diag_level()) diag_mark();
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"structural\":\"%s\",\"independent\":\"unobservable\",\"snapshot\":",diag_session,
             diag_snapshot.violations?"structural_violation":diag_snapshot.truncated?"unobservable":"pass");
         diag_print_snapshot(rsp,&diag_snapshot); fputs("}\n",rsp); return;
@@ -159,6 +160,7 @@ static void diag_command(FILE *rsp,char *message)
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"snapshot\":",diag_session);
         diag_print_snapshot(rsp,&diag_snapshot); fputs("}\n",rsp); return;
     } else if(token_equals(cmd,"--mark")) {
+        if(!diag_level()) { daemon_fail(rsp,"enable recording before marking an incident\n"); return; }
         if(!diag_mark()) { daemon_fail(rsp,"incident slot occupied; export and explicitly clear first\n"); return; }
     } else if(token_equals(cmd,"--clear-incident")) {
         diag_incident_tick(&diag_incident,diag_now());
@@ -185,7 +187,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -193,5 +195,6 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)__atomic_load_n(&g_event_loop.rejected_motion,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&g_event_loop.rejected_ipc,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&g_event_loop.coalesced_motion,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED));
+        (unsigned long long)__atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED),
+        (unsigned long long)__atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED));
 }

@@ -205,3 +205,17 @@ test-o1-portable:
 
 run-diagnostic: qualify-preflight
     ./bin/yabai --diagnostic --config {{quote(qualification_config)}}
+
+
+# Independent observer, explicitly launched from a qualification worktree.
+build-diagnostic-observer:
+    mkdir -p bin
+    xcrun clang -O2 -Wall -Wextra scripts/diagnostic_observer.m -framework Cocoa -framework ApplicationServices -framework CoreGraphics -o bin/diagnostic-observer
+    codesign --force --sign {{quote(sign_id)}} bin/diagnostic-observer
+    codesign --verify --verbose=2 bin/diagnostic-observer
+
+diagnostic-observe directory: qualify-running
+    python3 scripts/diagnostic_capture.py --binary bin/yabai --observer bin/diagnostic-observer --directory {{quote(directory)}}
+
+diagnostic-export directory: qualify-running
+    python3 scripts/diagnostic_capture.py --binary bin/yabai --incident --directory {{quote(directory)}}

@@ -391,7 +391,9 @@ bool display_manager_display_is_animating(uint32_t did)
 int display_manager_active_display_count(void)
 {
     uint32_t count;
-    CGGetActiveDisplayList(0, NULL, &count);
+    struct diag_span s=diag_span_begin();
+    CGError status=CGGetActiveDisplayList(0, NULL, &count);
+    diag_span_end(s,DIAG_CG_DISPLAYS,status);
     return (int)count;
 }
 
@@ -399,7 +401,9 @@ uint32_t *display_manager_active_display_list(int *count)
 {
     int display_count = display_manager_active_display_count();
     uint32_t *result = ts_alloc_list(uint32_t, display_count);
-    CGGetActiveDisplayList(display_count, result, (uint32_t*)count);
+    struct diag_span s=diag_span_begin();
+    CGError status=CGGetActiveDisplayList(display_count, result, (uint32_t*)count);
+    diag_span_end(s,DIAG_CG_DISPLAYS,status);
     return result;
 }
 

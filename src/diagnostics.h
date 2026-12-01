@@ -7,13 +7,14 @@ enum diag_api { DIAG_CG_DISPLAYS=1, DIAG_SLS_DISPLAY_SPACES, DIAG_SLS_WINDOW_LIS
                 DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY };
 struct diag_span { uint64_t wall, cpu; };
 static unsigned diag_profile;
-static _Thread_local bool diag_owner;
+static _Thread_local bool diag_owner, diag_own_request;
 static uint64_t diag_revision, diag_epoch;
 static struct diag_ring diag_history;
 static struct diag_incident diag_incident;
 static char diag_session[33];
 static uint64_t diag_suppressed_incidents;
 static bool diag_timer_pending;
+static uint64_t diag_tick_skipped;
 static inline unsigned diag_level(void) { return __atomic_load_n(&diag_profile,__ATOMIC_RELAXED); }
 static inline void diag_set_level(unsigned level) { __atomic_store_n(&diag_profile,level,__ATOMIC_RELAXED); }
 static inline uint64_t diag_clock(clockid_t clock)
