@@ -73,10 +73,37 @@ static void diag_capture(struct diag_snapshot *s)
     }
     memset(diag_seen,0,sizeof diag_seen);
 }
+static const char *diag_record_name(const struct diag_record *r)
+{
+    if (r->kind==DIAG_EVENT) {
+        switch(r->code) {
+#define EVENT_TYPE_ENTRY(value) case value: return #value;
+            EVENT_TYPE_LIST
+#undef EVENT_TYPE_ENTRY
+            default: return "unknown_event";
+        }
+    }
+    if(r->kind==DIAG_API) {
+        switch(r->code) {
+            case DIAG_CG_DISPLAYS: return "CGGetActiveDisplayList";
+            case DIAG_SLS_DISPLAY_SPACES: return "SLSCopyManagedDisplaySpaces";
+            case DIAG_SLS_WINDOW_LIST: return "SLSCopyWindowsWithOptionsAndTags";
+            case DIAG_SLS_WINDOW_QUERY: return "SLSWindowQueryWindows";
+            case DIAG_SLS_WINDOW_ITERATOR: return "SLSWindowQueryResultCopyWindows";
+            case DIAG_AX_COPY: return "AXUIElementCopyAttributeValue";
+            case DIAG_AX_SET: return "AXUIElementSetAttributeValue";
+            case DIAG_SUBSCRIPTION: return "SLSRequestNotificationsForWindows";
+            default: return "unknown_api";
+        }
+    }
+    if(r->kind==DIAG_CHECK) return "structural";
+    if(r->kind==DIAG_MARK) return "mark";
+    return "unknown";
+}
 static void diag_print_record(FILE *rsp,const struct diag_record *r)
 {
-    fprintf(rsp,"{\"seq\":%llu,\"ns\":%llu,\"revision\":%llu,\"kind\":%u,\"code\":%u,\"wall_ns\":%llu,\"cpu_ns\":%llu,\"wait_ns\":%llu,\"queue_depth\":%u,\"result\":%d}",
-        (unsigned long long)r->seq,(unsigned long long)r->ns,(unsigned long long)r->revision,r->kind,r->code,
+    fprintf(rsp,"{\"seq\":%llu,\"ns\":%llu,\"revision\":%llu,\"kind\":%u,\"code\":%u,\"name\":\"%s\",\"wall_ns\":%llu,\"cpu_ns\":%llu,\"wait_ns\":%llu,\"queue_depth\":%u,\"result\":%d}",
+        (unsigned long long)r->seq,(unsigned long long)r->ns,(unsigned long long)r->revision,r->kind,r->code,diag_record_name(r),
         (unsigned long long)r->wall_ns,(unsigned long long)r->cpu_ns,(unsigned long long)r->wait_ns,r->depth,r->result);
 }
 static void diag_print_frame(FILE *rsp,CGRect f)
@@ -164,8 +191,10 @@ static void diag_init(void)
     if(!timer) return;
     dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),5*NSEC_PER_SEC,NSEC_PER_SEC);
     dispatch_source_set_event_handler(timer,^{
-        if(diag_level()>=DIAG_STANDARD && !__atomic_exchange_n(&diag_timer_pending,true,__ATOMIC_ACQ_REL))
+        if(diag_level()<DIAG_STANDARD) return;
+        if(!__atomic_exchange_n(&diag_timer_pending,true,__ATOMIC_ACQ_REL))
             event_loop_post(&g_event_loop,DIAGNOSTIC_TICK,NULL,0);
+        else __atomic_add_fetch(&diag_tick_skipped,1,__ATOMIC_RELAXED);
     });
     dispatch_resume(timer);
 }

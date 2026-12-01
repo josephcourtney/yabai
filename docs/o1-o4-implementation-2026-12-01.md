@@ -25,3 +25,15 @@ External one-shot public CG visible-window ID/PID/frame and bounded AX applicati
 Recorder fixture compiled and ran on Linux with clang -O2 -Wall -Wextra -Werror, and separately with ASan/UBSan. Exact Git blobs: recorder header 665faca814bd3c433b967fb54c75cc61e21ff4f2; portable fixture d63dad87b0ea1ae607077cf918ebd8dec0e8eed4. Wrap, cursor, bounded pre/post incident and deadline assertions passed. This is not native daemon qualification.
 
 Instrument both display-space inventory calls, AX setters and notification subscription result. Capture raw tree area/zoom indices/padding/gaps, cached frame, learned minimum and last live submitted frame separately; do not assert feasible geometry or settlement. Structural checks triggered at relevant owner boundaries (250 ms throttle) in standard/trace; periodic check remains 5 s. External foreground watcher serializes CG-only lightweight probes and 60 s full AX/CG probes; stale revision/transition rejects, preserves candidates with rate limits and explicitly exports completed incident without clearing it. Writer lock serializes quota enforcement and accounts for abandoned temporary files. Observer cannot establish independent SLS membership, AX ID matching or raw-to-feasible geometry. Incident slot remains single bounded slot; automatic incidents may be suppressed while occupied. No automatic repair, no promotion, no service/SA mutation.
+
+
+## Local checkpoint
+
+Python observation/export tests: seven passed on Linux, exact blobs script 3c16eae74477ba67bc6a61c74856aefb7615d83e and tests 51d0515ed61e37ed2918d97c08e48f5bf1c7d4ae. Native daemon and observer build and runtime are pending. Read-only smoke now checks default off, invalid commands, profiles, bounded history/sequence, structural result, manual mark and private export, independent observer, client phase output, and unchanged production config/counts using a disposable candidate daemon. It preserves naturally triggered incidents before clearing the test slot. Short profile samples are screening only, not Q2 acceptance. It never installs or loads SA, or changes launchd. Use a quiet desktop; if topology changes the comparison is incomplete. Native qualification should be run before extending further into private API adapters or modifying query behavior.
+
+    just test-local
+    just build
+    just build-diagnostic-observer
+    just diagnostic-native-qual /tmp/yabai-diagnostics-native.json
+
+Status after this increment: O1–O4 implementation partial; no planned batch or Q2 checkbox closed. Event/API records now include stable human-readable source names. 

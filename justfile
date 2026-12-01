@@ -224,3 +224,8 @@ diagnostic-export directory: qualify-running
 # Optional separate foreground observer. Ctrl-C stops only this process.
 diagnostic-watch directory: qualify-running
     python3 scripts/diagnostic_capture.py --binary bin/yabai --observer bin/diagnostic-observer --watch --directory {{quote(directory)}}
+
+
+# Single disposable foreground-daemon diagnostic smoke, no service/SA changes.
+diagnostic-native-qual output: qualify-preflight
+    python3 scripts/qualify_diagnostics.py --output {{quote(output)}}
