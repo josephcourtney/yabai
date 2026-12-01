@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <math.h>
 #include "layout_store.h"
 #include "layout_match.h"
 
@@ -230,6 +232,29 @@ static void layout_store_snapshot_keys(struct window **windows,
     }
 }
 
+// JSON numbers, not strings, nulls or booleans. Validate before mutation.
+static bool layout_store_number(id value, double *out)
+{
+    if (![value isKindOfClass:[NSNumber class]] ||
+        CFGetTypeID((CFTypeRef)value) == CFBooleanGetTypeID()) return false;
+    *out = [value doubleValue];
+    return isfinite(*out);
+}
+
+static bool layout_store_integer(id value)
+{
+    double n;
+    return layout_store_number(value, &n) && n >= INT_MIN && n <= INT_MAX && trunc(n) == n;
+}
+
+static bool layout_store_settings_valid(NSDictionary *dict)
+{
+    for (NSString *key in @[@"top_padding", @"bottom_padding", @"left_padding", @"right_padding", @"window_gap"]) {
+        if (dict[key] && !layout_store_integer(dict[key])) return false;
+    }
+    return true;
+}
+
 static struct window_node *layout_store_reconstruct_node(
     NSDictionary *dict, struct window **avail,
     const struct layout_match_key *keys, bool *used, int avail_count,
@@ -241,7 +266,18 @@ static struct window_node *layout_store_reconstruct_node(
         return NULL;
     }
 
+    unsigned depth = 0;
+    for (struct window_node *n = parent; n; n = n->parent) {
+        if (++depth > 128) {
+            snprintf(err_msg, err_size, "layout tree too deep");
+            return NULL;
+        }
+    }
     NSString *type = dict[@"type"];
+    if (![type isKindOfClass:[NSString class]]) {
+        snprintf(err_msg, err_size, "invalid layout node type");
+        return NULL;
+    }
     if ([type isEqualToString:@"leaf"]) {
         NSArray *apps = dict[@"apps"];
         NSArray *titles = dict[@"titles"];
@@ -285,11 +321,16 @@ static struct window_node *layout_store_reconstruct_node(
 
     if ([type isEqualToString:@"branch"]) {
         NSString *split = dict[@"split"];
-        if (![split isEqualToString:@"horizontal"] && ![split isEqualToString:@"vertical"]) {
+        if (![split isKindOfClass:[NSString class]] || (![split isEqualToString:@"horizontal"] && ![split isEqualToString:@"vertical"])) {
             snprintf(err_msg, err_size, "invalid branch split");
             return NULL;
         }
 
+        double ratio;
+        if (!layout_store_number(dict[@"ratio"], &ratio) || ratio < 0.05 || ratio > 0.95) {
+            snprintf(err_msg, err_size, "invalid branch ratio");
+            return NULL;
+        }
         struct window_node *branch = calloc(1, sizeof(struct window_node));
         if (!branch) {
             snprintf(err_msg, err_size, "out of memory reconstructing layout branch");
@@ -298,8 +339,7 @@ static struct window_node *layout_store_reconstruct_node(
         branch->parent = parent;
         branch->child = child;
         branch->split = [split isEqualToString:@"horizontal"] ? SPLIT_X : SPLIT_Y;
-        branch->ratio = [dict[@"ratio"] floatValue];
-        if (branch->ratio < 0.05f || branch->ratio > 0.95f) branch->ratio = 0.5f;
+        branch->ratio = (float)ratio;
 
         branch->left = layout_store_reconstruct_node(
             dict[@"left"], avail, keys, used, avail_count, branch, CHILD_FIRST,
@@ -351,6 +391,10 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
             return false;
         }
 
+        if (!layout_store_settings_valid(root_dict)) {
+            snprintf(err_msg, err_size, "invalid layout padding or gap");
+            return false;
+        }
         NSDictionary *tree_dict = root_dict[@"tree"];
         if (!tree_dict || ![tree_dict isKindOfClass:[NSDictionary class]]) {
             snprintf(err_msg, err_size, "missing 'tree' key in layout file '%s'", [path UTF8String]);
@@ -364,9 +408,13 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
         struct layout_match_key keys[256];
         int avail_count = 0;
 
-        for (int i = 0; i < total_windows && avail_count < 256; ++i) {
+        for (int i = 0; i < total_windows; ++i) {
             struct window *w = window_manager_find_window(&g_window_manager, raw_list[i]);
             if (w && window_manager_is_window_eligible(w) && !window_check_flag(w, WINDOW_FLOAT)) {
+                if (avail_count == 256) {
+                    snprintf(err_msg, err_size, "layout restore exceeds window capacity");
+                    return false;
+                }
                 avail[avail_count++] = w;
             }
         }
@@ -566,20 +614,24 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
         bool globally_used[512] = {false};
         int all_count = 0;
 
-        for (int i = 0; i < display_count && all_count < 512; ++i) {
+        for (int i = 0; i < display_count; ++i) {
             int space_count = 0;
             uint64_t *space_list = display_space_list(display_list[i], &space_count);
             if (!space_list) continue;
 
-            for (int j = 0; j < space_count && all_count < 512; ++j) {
+            for (int j = 0; j < space_count; ++j) {
                 uint64_t sid = space_list[j];
                 if (!space_is_user(sid)) continue;
 
                 int w_count = 0;
                 uint32_t *w_list = space_window_list(sid, &w_count, false);
-                for (int k = 0; k < w_count && all_count < 512; ++k) {
+                for (int k = 0; k < w_count; ++k) {
                     struct window *w = window_manager_find_window(&g_window_manager, w_list[k]);
                     if (w && window_manager_is_window_eligible(w) && !window_check_flag(w, WINDOW_FLOAT)) {
+                        if (all_count == 512) {
+                            snprintf(err_msg, err_size, "session restore exceeds window capacity");
+                            return false;
+                        }
                         all_windows[all_count] = w;
                         all_count++;
                     }
@@ -597,6 +649,10 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                 snprintf(err_msg, err_size, "invalid space entry in session");
                 return false;
             }
+            if (!layout_store_settings_valid(s_dict) || !layout_store_integer(s_dict[@"index"])) {
+                snprintf(err_msg, err_size, "invalid session Space index, padding or gap");
+                return false;
+            }
             int mci = [s_dict[@"index"] intValue];
             uint64_t sid = mci > 0 ? space_manager_mission_control_space(mci) : 0;
             if (!sid || !space_manager_find_view(&g_space_manager, sid) ||
@@ -612,13 +668,17 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             }
 
             NSString *layout_str = s_dict[@"layout"];
-            if (![layout_str isEqualToString:@"bsp"] &&
+            if (![layout_str isKindOfClass:[NSString class]] || (![layout_str isEqualToString:@"bsp"] &&
                 ![layout_str isEqualToString:@"stack"] &&
-                ![layout_str isEqualToString:@"float"]) {
+                ![layout_str isEqualToString:@"float"])) {
                 snprintf(err_msg, err_size, "Space %d has unsupported layout", mci);
                 return false;
             }
 
+            if ([layout_str isEqualToString:@"stack"] && [descriptors count] > NODE_MAX_WINDOW_COUNT) {
+                snprintf(err_msg, err_size, "Space %d exceeds stack capacity", mci);
+                return false;
+            }
             NSMutableArray *indexes = [NSMutableArray array];
             for (NSDictionary *w_dict in descriptors) {
                 if (![w_dict isKindOfClass:[NSDictionary class]] ||
