@@ -198,6 +198,7 @@ void window_manager_apply_manage_rules_to_window(struct space_manager *sm, struc
     }
 
     if (match) window_manager_apply_manage_rule_effects_to_window(sm, wm, window, &effects);
+    free(effects.scratchpad);
 }
 
 void window_manager_apply_rules_to_window(struct space_manager *sm, struct window_manager *wm, struct window *window, char *window_title, char *window_role, char *window_subrole, bool one_shot_rules)
@@ -222,6 +223,7 @@ void window_manager_apply_rules_to_window(struct space_manager *sm, struct windo
     }
 
     if (match) window_manager_apply_rule_effects_to_window(sm, wm, window, &effects);
+    free(effects.scratchpad);
 }
 
 void window_manager_set_focus_follows_mouse(struct window_manager *wm, enum ffm_mode mode)
@@ -334,7 +336,13 @@ void window_manager_remove_managed_window(struct window_manager *wm, uint32_t wi
 
 void window_manager_add_managed_window(struct window_manager *wm, struct window *window, struct view *view)
 {
-    if (view->layout == VIEW_FLOAT) return;
+    if (!window || !view || view->layout == VIEW_FLOAT) return;
+    if (!view_find_window_node(view, window->id)) {
+        if (window_manager_find_managed_window(wm, window) == view)
+            window_manager_remove_managed_window(wm, window->id);
+        window_manager_adjust_layer(window, LAYER_NORMAL);
+        return;
+    }
     table_add(&wm->managed_window, &window->id, view);
     window_manager_purify_window(wm, window);
 }
@@ -1797,6 +1805,8 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
 
                     memcpy(data+0xc, &element_id, sizeof(uint64_t));
                     AXUIElementRef element_ref = _AXUIElementCreateWithRemoteToken(data_ref);
+                    if (!element_ref) continue;
+                    bool matched = false;
 
                     const void *role = NULL;
                     AXUIElementCopyAttributeValue(element_ref, kAXRoleAttribute, &role);
@@ -1804,8 +1814,6 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
                     if (role) {
                         if (CFEqual(role, kAXWindowRole)) {
                             uint32_t element_wid = ax_window_id(element_ref);
-                            bool matched = false;
-
                             if (element_wid != 0) {
                                 for (int i = 0; i < app_window_list_len; ++i) {
                                     if (app_window_list[i] == element_wid) {
@@ -1818,13 +1826,12 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
 
                             if (matched) {
                                 window_manager_create_and_add_window(sm, wm, application, element_ref, element_wid, false);
-                            } else {
-                                CFRelease(element_ref);
                             }
                         }
 
                         CFRelease(role);
                     }
+                    if (!matched) CFRelease(element_ref);
                 }
 
                 CFRelease(data_ref);
@@ -1923,6 +1930,9 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc
 
     struct view *a_view = window_manager_find_managed_window(wm, a);
     if (!a_view) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    struct window_node *a_node = view_find_window_node(a_view, a->id);
+    if (!a_node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    if (!view_stack_has_room(a_node, b->id)) return WINDOW_OP_ERROR_MAX_STACK;
 
     struct view *b_view = window_manager_find_managed_window(wm, b);
     if (b_view) {
@@ -1935,10 +1945,8 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc
         if (window_check_flag(b, WINDOW_STICKY)) window_manager_make_window_sticky(sm, wm, b, false);
     }
 
-    struct window_node *a_node = view_find_window_node(a_view, a->id);
-    if (a_node->window_count+1 >= NODE_MAX_WINDOW_COUNT) return WINDOW_OP_ERROR_MAX_STACK;
-
-    view_stack_window_node(a_node, b);
+    a_node = view_find_window_node(a_view, a->id);
+    if (!a_node || !view_stack_window_node(a_node, b)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
     window_manager_add_managed_window(wm, b, a_view);
     window_manager_adjust_layer(b, LAYER_BELOW);
     scripting_addition_order_window(b->id, 1, a_node->window_order[1]);
@@ -1983,7 +1991,7 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
             struct window_node *a_node_add = view_add_window_node_with_insertion_point(b_view, a, b->id);
 
             struct window_capture *window_list = NULL;
-            window_node_capture_windows(a_node_add, &window_list);
+            if (a_node_add) window_node_capture_windows(a_node_add, &window_list);
             window_manager_animate_window_list(window_list, ts_buf_len(window_list));
         } else {
             if (window_node_contains_window(a_node, a_view->insertion_point)) {
@@ -2032,8 +2040,8 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
                 window_node_capture_windows(a_node_rm, &window_list);
             }
 
-            if (a_node_rm != a_node_add && a_node_rm != a_node_add->parent) {
-                window_node_capture_windows(a_node_add, &window_list);
+            if (a_node_add && a_node_rm != a_node_add && a_node_rm != a_node_add->parent) {
+                if (a_node_add) window_node_capture_windows(a_node_add, &window_list);
             }
 
             window_manager_animate_window_list(window_list, ts_buf_len(window_list));
@@ -2110,6 +2118,7 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
 
         a_node->window_list[b_list_index] = a->id;
         a_node->window_order[b_order_index] = a->id;
+        insert_feedback_rekey(a_node);
 
         if (a->id == wm->focused_window_id) {
             window_manager_focus_window_with_raise(&b->application->psn, b->id, b->ref);

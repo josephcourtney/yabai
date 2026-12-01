@@ -33,7 +33,9 @@ static MOUSE_HANDLER(mouse_handler)
         uint8_t mod = mouse_mod_from_cgflags(CGEventGetFlags(event));
         event_loop_post(&g_event_loop, MOUSE_DOWN, (void *) CFRetain(event), mod);
 
-        if (mod == mouse_state->modifier) {
+        if (mod == __atomic_load_n(&mouse_state->modifier, __ATOMIC_RELAXED)) {
+            if (mouse_state->consumed_event) CFRelease(mouse_state->consumed_event);
+            mouse_state->drag_detected = false;
             mouse_state->consume_mouse_click = true;
             mouse_state->consumed_event = (CGEventRef) CFRetain(event);
             return NULL;
@@ -43,7 +45,8 @@ static MOUSE_HANDLER(mouse_handler)
     case kCGEventRightMouseUp: {
         event_loop_post(&g_event_loop, MOUSE_UP, (void *) CFRetain(event), 0);
 
-        if (mouse_state->consume_mouse_click) {
+        if (mouse_state->consume_mouse_click && mouse_state->consumed_event &&
+            CGEventGetType(mouse_state->consumed_event) + 1 == type) {
             if (!mouse_state->drag_detected) {
                 CGEventTapPostEvent(proxy, mouse_state->consumed_event);
                 CGEventTapPostEvent(proxy, event);
@@ -52,6 +55,7 @@ static MOUSE_HANDLER(mouse_handler)
             mouse_state->drag_detected = false;
             mouse_state->consume_mouse_click = false;
             CFRelease(mouse_state->consumed_event);
+            mouse_state->consumed_event = NULL;
             return NULL;
         }
     } break;
@@ -62,7 +66,7 @@ static MOUSE_HANDLER(mouse_handler)
     } break;
     case kCGEventMouseMoved: {
         uint8_t mod = mouse_mod_from_cgflags(CGEventGetFlags(event));
-        if (mod == mouse_state->modifier) return event;
+        if (mod == __atomic_load_n(&mouse_state->modifier, __ATOMIC_RELAXED)) return event;
 
         event_loop_post(&g_event_loop, MOUSE_MOVED, (void *) CFRetain(event), mod);
     } break;
@@ -147,12 +151,17 @@ enum mouse_drop_action mouse_determine_drop_action(struct mouse_state *ms, struc
 
 void mouse_drop_action_stack(struct window_manager *wm, struct view *src_view, struct window *src_window, struct view *dst_view, struct window *dst_window)
 {
+    struct window_node *dst_node = view_find_window_node(dst_view, dst_window->id);
+    if (!view_stack_has_room(dst_node, src_window->id)) {
+        struct window_node *src_node = view_find_window_node(src_view, src_window->id);
+        if (src_node) window_node_flush(src_node);
+        return;
+    }
     space_manager_untile_window(src_view, src_window);
     window_manager_remove_managed_window(wm, src_window->id);
 
-    struct window_node *dst_node = view_find_window_node(dst_view, dst_window->id);
-    if (dst_node->window_count+1 < NODE_MAX_WINDOW_COUNT) {
-        view_stack_window_node(dst_node, src_window);
+    dst_node = view_find_window_node(dst_view, dst_window->id);
+    if (dst_node && view_stack_window_node(dst_node, src_window)) {
         window_manager_add_managed_window(wm, src_window, dst_view);
         window_manager_adjust_layer(src_window, LAYER_BELOW);
         scripting_addition_order_window(src_window->id, 1, dst_node->window_order[1]);
@@ -223,7 +232,7 @@ void mouse_drop_action_warp(struct window_manager *wm, struct view *src_view, st
         window_node_capture_windows(src_node_rm, &window_list);
     }
 
-    if (src_node_rm != src_node_add && src_node_rm != src_node_add->parent) {
+    if (src_node_add && src_node_rm != src_node_add && src_node_rm != src_node_add->parent) {
         window_node_capture_windows(src_node_add, &window_list);
     }
 
@@ -367,6 +376,10 @@ void mouse_handler_end(struct mouse_state *mouse_state)
     CFRunLoopStop(mouse_state->runloop);
     CFRunLoopWakeUp(mouse_state->runloop);
     pthread_join(mouse_state->thread, NULL);
+    if (mouse_state->consumed_event) CFRelease(mouse_state->consumed_event);
+    mouse_state->consumed_event = NULL;
+    mouse_state->consume_mouse_click = false;
+    mouse_state->drag_detected = false;
 
     CFRelease(mouse_state->runloop);
     CFRelease(mouse_state->runloop_source);

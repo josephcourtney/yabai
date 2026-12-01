@@ -183,13 +183,14 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta
     if (!view) return;
 
     struct window_node *node = view_find_window_node(view, window->id);
-    if (node->window_count <= 1) return;
+    if (!node || node->window_count <= 1) return;
 
     for (int i = 0; i < node->window_count; ++i) {
         if (node->window_order[i] != window->id) continue;
 
         memmove(node->window_order + 1, node->window_order, sizeof(uint32_t) * i);
         node->window_order[0] = window->id;
+        if (i > 0) insert_feedback_rekey(node);
 
         break;
     }
@@ -1573,6 +1574,10 @@ static EVENT_HANDLER(MOUSE_UP)
 err:
     g_mouse_state.window = NULL;
 res:
+    if (g_mouse_state.feedback_node) {
+        g_mouse_state.feedback_node->insert_dir = 0;
+        insert_feedback_destroy(g_mouse_state.feedback_node);
+    }
     bsp_resize_preview_cancel();
     g_mouse_state.preview_resize_active = false;
     g_mouse_state.live_resized = false;

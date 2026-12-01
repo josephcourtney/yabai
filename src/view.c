@@ -2,6 +2,7 @@ extern int g_connection;
 extern struct display_manager g_display_manager;
 extern struct space_manager g_space_manager;
 extern struct window_manager g_window_manager;
+extern struct mouse_state g_mouse_state;
 
 #define INSERT_FEEDBACK_WIDTH 2
 #define INSERT_FEEDBACK_RADIUS 9
@@ -40,7 +41,8 @@ void insert_feedback_show(struct window_node *node)
         CGContextFlush(node->feedback_window.context);
         SLSReenableUpdate(g_connection);
         SLSOrderWindow(g_connection, node->feedback_window.id, 1, node->window_order[0]);
-        table_add(&g_window_manager.insert_feedback, &node->window_order[0], node);
+        node->feedback_window.wid = node->window_order[0];
+        table_add(&g_window_manager.insert_feedback, &node->feedback_window.wid, node);
         if (!workspace_is_macos_sequoia() && !workspace_is_macos_tahoe() && !workspace_is_macos_goldengate()) {
             update_window_notifications();
         }
@@ -102,10 +104,19 @@ void insert_feedback_show(struct window_node *node)
     CFRelease(frame_region);
 }
 
+static void insert_feedback_forget(struct window_node *node)
+{
+    if (node->feedback_window.wid &&
+        table_find(&g_window_manager.insert_feedback, &node->feedback_window.wid) == node) {
+        table_remove(&g_window_manager.insert_feedback, &node->feedback_window.wid);
+    }
+}
+
 void insert_feedback_destroy(struct window_node *node)
 {
+    if (g_mouse_state.feedback_node == node) g_mouse_state.feedback_node = NULL;
     if (node->feedback_window.id) {
-        table_remove(&g_window_manager.insert_feedback, &node->window_order[0]);
+        insert_feedback_forget(node);
 
         if (!workspace_is_macos_sequoia() && !workspace_is_macos_tahoe() && !workspace_is_macos_goldengate()) {
             update_window_notifications();
@@ -115,6 +126,23 @@ void insert_feedback_destroy(struct window_node *node)
         CGContextRelease(node->feedback_window.context);
         SLSReleaseWindow(g_connection, node->feedback_window.id);
         memset(&node->feedback_window, 0, sizeof(struct feedback_window));
+    }
+}
+
+void insert_feedback_rekey(struct window_node *node)
+{
+    if (!node->feedback_window.id) return;
+    insert_feedback_forget(node);
+    node->feedback_window.wid = node->window_order[0];
+    // A swap can temporarily leave the other node at the new key.
+    // Its later forget must not remove our new mapping.
+    table_remove(&g_window_manager.insert_feedback, &node->feedback_window.wid);
+    table_add(&g_window_manager.insert_feedback, &node->feedback_window.wid, node);
+    SLSSetWindowLevel(g_connection, node->feedback_window.id, window_level(node->window_order[0]));
+    SLSSetWindowSubLevel(g_connection, node->feedback_window.id, window_sub_level(node->window_order[0]));
+    SLSOrderWindow(g_connection, node->feedback_window.id, 1, node->window_order[0]);
+    if (!workspace_is_macos_sequoia() && !workspace_is_macos_tahoe() && !workspace_is_macos_goldengate()) {
+        update_window_notifications();
     }
 }
 
@@ -338,6 +366,8 @@ static struct balance_node window_node_balance(struct window_node *node, uint32_
 
 static void window_node_split(struct view *view, struct window_node *node, struct window *window)
 {
+    insert_feedback_destroy(node);
+    node->insert_dir = 0;
     struct window_node *left = malloc(sizeof(struct window_node));
     memset(left, 0, sizeof(struct window_node));
 
@@ -613,6 +643,8 @@ void window_node_swap_window_list(struct window_node *a_node, struct window_node
 
     a_node->zoom = NULL;
     b_node->zoom = NULL;
+    insert_feedback_rekey(a_node);
+    insert_feedback_rekey(b_node);
 }
 
 struct window_node *window_node_find_first_leaf(struct window_node *root)
@@ -721,18 +753,20 @@ struct window_node *window_node_fence(struct window_node *node, int dir)
 
 struct window_node *view_find_min_depth_leaf_node(struct window_node *node)
 {
-    struct window_node *list[256] = { node };
-
-    for (int i = 0, j = 0; i < 256; ++i) {
-        if (window_node_is_leaf(list[i])) {
-            return list[i];
-        }
-
-        list[++j] = list[i]->left;
-        list[++j] = list[i]->right;
+    // Exact shallowest leaf, preserving left-to-right tie order. No fixed
+    // breadth-first queue or recursion; only the existing parent links.
+    if (!node) return NULL;
+    struct window_node *best = NULL;
+    size_t best_depth = SIZE_MAX;
+    for (struct window_node *leaf = window_node_find_first_leaf(node); leaf;
+         leaf = window_node_find_next_leaf(leaf)) {
+        size_t depth = 0;
+        struct window_node *p = leaf;
+        while (p && p != node) { ++depth; p = p->parent; }
+        if (!p) break; // next leaf outside the requested subtree
+        if (depth < best_depth) { best = leaf; best_depth = depth; }
     }
-
-    return NULL;
+    return best;
 }
 
 static inline bool area_is_in_direction(struct area *r1, CGPoint r1_max, struct area *r2, CGPoint r2_max, int direction)
@@ -839,6 +873,7 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
         assert(removed_entry);
         assert(removed_order);
         --node->window_count;
+        insert_feedback_rekey(node);
 
         if (view->insertion_point == window->id) {
             view->insertion_point = node->window_order[0];
@@ -876,11 +911,20 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
                       : view->root;
 
     if (child->insert_dir) {
+        bool drag_feedback = g_mouse_state.feedback_node == child;
+        insert_feedback_destroy(parent);
+        insert_feedback_forget(child);
         parent->feedback_window = child->feedback_window;
+        memset(&child->feedback_window, 0, sizeof(child->feedback_window));
+        if (drag_feedback) g_mouse_state.feedback_node = parent;
         parent->insert_dir      = child->insert_dir;
         parent->split           = child->split;
         parent->child           = child->child;
         insert_feedback_show(parent);
+        insert_feedback_rekey(parent);
+    } else {
+        insert_feedback_destroy(child);
+        parent->insert_dir = 0;
     }
 
     if (window_node_is_intermediate(child) && !window_node_is_leaf(child)) {
@@ -924,8 +968,18 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
     return parent;
 }
 
-void view_stack_window_node(struct window_node *node, struct window *window)
+bool view_stack_has_room(struct window_node *node, uint32_t wid)
 {
+    if (!node || !window_node_is_leaf(node) || node->window_count < 0 ||
+        node->window_count > NODE_MAX_WINDOW_COUNT) return false;
+    return node->window_count < NODE_MAX_WINDOW_COUNT || window_node_contains_window(node, wid);
+}
+
+bool view_stack_window_node(struct window_node *node, struct window *window)
+{
+    if (!window || !view_stack_has_room(node, window->id) ||
+        node->window_count >= NODE_MAX_WINDOW_COUNT ||
+        window_node_contains_window(node, window->id)) return false;
     int insert_index = node->window_count;
 
     for (int i = 0; i < node->window_count; ++i) {
@@ -943,6 +997,8 @@ void view_stack_window_node(struct window_node *node, struct window *window)
     memmove(node->window_order + 1, node->window_order, sizeof(uint32_t) * node->window_count);
     node->window_order[0] = window->id;
     ++node->window_count;
+    insert_feedback_rekey(node);
+    return true;
 }
 
 struct window_node *view_add_window_node_with_insertion_point(struct view *view, struct window *window, uint32_t insertion_point)
@@ -967,15 +1023,12 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,
             view->insertion_point = prev_insertion_point;
 
             if (leaf) {
-                bool do_stack = leaf->insert_dir == STACK;
+                bool do_stack = leaf->insert_dir == STACK && view_stack_has_room(leaf, window->id);
 
                 leaf->insert_dir = 0;
                 insert_feedback_destroy(leaf);
 
-                if (do_stack) {
-                    view_stack_window_node(leaf, window);
-                    return leaf;
-                }
+                if (do_stack && view_stack_window_node(leaf, window)) return leaf;
             }
         }
 
@@ -1001,8 +1054,7 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,
 
         return leaf;
     } else if (view->layout == VIEW_STACK) {
-        view_stack_window_node(view->root, window);
-        return view->root;
+        return view_stack_window_node(view->root, window) ? view->root : NULL;
     }
 
     return NULL;
@@ -1017,15 +1069,16 @@ uint32_t *view_find_window_list(struct view *view, int *window_count)
 {
     *window_count = 0;
 
-    int capacity = 13;
-    uint32_t *window_list = ts_alloc_list(uint32_t, capacity);
-
+    if (!view || !view->root) return NULL;
+    size_t capacity = 0;
     for (struct window_node *node = window_node_find_first_leaf(view->root); node; node = window_node_find_next_leaf(node)) {
-        if (*window_count + node->window_count >= capacity) {
-            ts_expand(window_list, sizeof(uint32_t) * capacity, sizeof(uint32_t) * capacity);
-            capacity *= 2;
-        }
-
+        // Structural corruption is not recoverable by a partial traversal.
+        if (node->window_count < 0 || node->window_count > NODE_MAX_WINDOW_COUNT ||
+            capacity > (size_t)INT_MAX - (size_t)node->window_count) abort();
+        capacity += (size_t)node->window_count;
+    }
+    uint32_t *window_list = ts_alloc_list(uint32_t, capacity ? capacity : 1);
+    for (struct window_node *node = window_node_find_first_leaf(view->root); node; node = window_node_find_next_leaf(node)) {
         for (int i = 0; i < node->window_count; ++i) {
             window_list[(*window_count)++] = node->window_list[i];
         }
