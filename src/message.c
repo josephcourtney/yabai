@@ -4,7 +4,7 @@
 static struct {
     int sockfd;
     bool is_running;
-    pthread_t thread;
+    pthread_t threads[4];
 } g_message_loop;
 
 extern struct event_loop g_event_loop;
@@ -3310,52 +3310,132 @@ void handle_message(FILE *rsp, char *message)
     }
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-parameter"
+// At most four requests in flight. Workers own descriptors and request
+// storage until the owner signals completion, even after client timeout.
+struct message_request {
+    char *body;
+    char *reply;
+    size_t size, capacity;
+    uint64_t deadline;
+    dispatch_semaphore_t completed;
+    const char *failure;
+    bool overflow;
+};
+
+static int message_reply_write(void *context, const char *buf, int n)
+{
+    struct message_request *r = context;
+    if (n < 0 || (size_t)n > IPC_REPLY_LIMIT - r->size) {
+        r->overflow = true; errno = ENOSPC; return -1;
+    }
+    size_t needed = r->size + (size_t)n;
+    if (needed > r->capacity) {
+        size_t cap = r->capacity ? r->capacity : 4096;
+        while (cap < needed) cap *= 2;
+        char *p = realloc(r->reply, cap);
+        if (!p) { r->overflow = true; errno = ENOMEM; return -1; }
+        r->reply = p; r->capacity = cap;
+    }
+    if (n) memcpy(r->reply + r->size, buf, (size_t)n);
+    r->size = needed;
+    return n;
+}
+
+void message_request_reject(void *context)
+{
+    struct message_request *r = context;
+    r->failure = FAILURE_MESSAGE "event queue overloaded\n";
+    dispatch_semaphore_signal(r->completed);
+}
+
+void message_request_execute(void *context)
+{
+    struct message_request *r = context;
+    if (ipc_now_ms() >= r->deadline) {
+        r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else {
+        // Legacy handlers still format owner-consistent results in memory.
+        // No descriptor, peer wait or socket write runs on the owner.
+        FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
+        if (!rsp) r->failure = FAILURE_MESSAGE "reply allocation failed\n";
+        else {
+            handle_message(rsp, r->body);
+            if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
+            if (fclose(rsp) != 0) r->overflow = true;
+            if (r->overflow)
+                r->failure = FAILURE_MESSAGE "reply too large or unavailable; operation may have applied\n";
+        }
+    }
+    dispatch_semaphore_signal(r->completed);
+}
+
+static void message_send_failure(int fd, const char *failure)
+{
+    ipc_write_exact(fd, failure, strlen(failure), ipc_now_ms() + 100);
+}
+
+static void message_serve(int fd)
+{
+    if (!ipc_prepare_socket(fd) || !ipc_peer_is(fd, geteuid())) return;
+    uint64_t deadline = ipc_now_ms() + IPC_READ_MS;
+    int32_t n;
+    if (!ipc_read_exact(fd, &n, sizeof(n), deadline) || n < 3 ||
+        (uint32_t)n > IPC_REQUEST_LIMIT) {
+        message_send_failure(fd, FAILURE_MESSAGE "invalid request length or read timeout\n");
+        return;
+    }
+    struct message_request r = {0};
+    r.body = calloc((size_t)n + 2, 1); // parser lookahead, including terminal token
+    if (!r.body) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n"); return; }
+    if (!ipc_read_exact(fd, r.body, (size_t)n, deadline) ||
+        !ipc_legacy_frame_valid(r.body, (size_t)n)) {
+        message_send_failure(fd, FAILURE_MESSAGE "malformed or incomplete request\n");
+        free(r.body); return;
+    }
+    r.completed = dispatch_semaphore_create(0);
+    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n"); return; }
+    r.deadline = ipc_now_ms() + IPC_OPERATION_MS;
+    event_loop_post(&g_event_loop, DAEMON_MESSAGE, &r, 0);
+    if (dispatch_semaphore_wait(r.completed, dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC))) {
+        message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n");
+        shutdown(fd, SHUT_RDWR);
+        // Retain the slot and stack context until the owner relinquishes it.
+        // This limits queued requests even when the owner is blocked.
+        dispatch_semaphore_wait(r.completed, DISPATCH_TIME_FOREVER);
+    } else if (r.failure) {
+        message_send_failure(fd, r.failure);
+    } else {
+        ipc_write_exact(fd, r.reply, r.size, r.deadline);
+    }
+    dispatch_release(r.completed);
+    free(r.body);
+    free(r.reply);
+}
+
 static void *message_loop_run(void *context)
 {
-    while (g_message_loop.is_running) {
-        int sockfd = accept(g_message_loop.sockfd, NULL, 0);
-        if (sockfd == -1) continue;
-
-        event_loop_post(&g_event_loop, DAEMON_MESSAGE, NULL, sockfd);
+    (void)context;
+    for (;;) {
+        int fd = accept(g_message_loop.sockfd, NULL, NULL);
+        if (fd < 0) { if (errno != EINTR) usleep(10000); continue; }
+        message_serve(fd);
+        socket_close(fd);
     }
-
     return NULL;
 }
-#pragma clang diagnostic pop
 
 bool message_loop_begin(char *socket_path)
 {
-    struct sockaddr_un socket_address;
-    socket_address.sun_family = AF_UNIX;
-    snprintf(socket_address.sun_path, sizeof(socket_address.sun_path), "%s", socket_path);
-    unlink(socket_path);
-
-    if ((g_message_loop.sockfd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1) {
-        return false;
+    g_message_loop.sockfd = ipc_listen(socket_path, 16);
+    if (g_message_loop.sockfd < 0) return false;
+    for (size_t i = 0; i < sizeof(g_message_loop.threads)/sizeof(g_message_loop.threads[0]); ++i) {
+        if (pthread_create(&g_message_loop.threads[i], NULL, message_loop_run, NULL) != 0) {
+            // Startup caller terminates the daemon on failure.
+            close(g_message_loop.sockfd);
+            unlink(socket_path);
+            return false;
+        }
     }
-
-    if (bind(g_message_loop.sockfd, (struct sockaddr *) &socket_address, sizeof(socket_address)) == -1) {
-        return false;
-    }
-
-    if (chmod(socket_path, 0600) != 0) {
-        return false;
-    }
-
-    if (listen(g_message_loop.sockfd, SOMAXCONN) == -1) {
-        return false;
-    }
-
-    fcntl(g_message_loop.sockfd, F_SETFD, FD_CLOEXEC | fcntl(g_message_loop.sockfd, F_GETFD));
-
-    g_message_loop.is_running = true;
-    pthread_create(&g_message_loop.thread, NULL, &message_loop_run, NULL);
-
-    // The event loop and window manager are initialized before this point.
-    // Start the Zen-only fallback even when yabairc does not set the option.
     window_reconciliation_update_timer();
-
     return true;
 }

@@ -50,3 +50,7 @@ The native fixture count should be 50 if all seven new fixtures compile. Return 
 ## Native source-gate attempt 1 — 2026-12-01
 
 At `e42213aa03157f2cd43686fb21aaf0684bb0d673`, the operator reported 106 Python tests passed (four temporary-directory cleanup warnings). Native test and release compilation failed: the stable feedback key was mistakenly declared on `struct window_proxy` rather than `struct feedback_window`. The follow-up moves the member to the intended struct, restores the animation proxy declaration and adds a pure feedback-table swap/rekey/forget regression fixture. No native pass is claimed. Preflight failed because the executable was missing; no Scroot or yabai process was found. Its 720 invalid-window messages over 30 seconds are background context, not evidence of a regression caused by the unbuilt candidate.
+
+## Native source-gate attempt 2 — accepted 2026-12-01
+
+Clean detached `ead3304cc6cb52a169d9b2897ea141fb18aa9ad9`: transcript reports 106 Python tests, 50 native fixtures twice, 150 shuffled isolated runs, ten ordinary portable stress runs and one ASan/UBSan run (880,000 concurrent queue events total), optimized arm64 build, Apple Development signature and preflight passed. Build stamp SHA-256 prefix `874014ccddff05c0`. No Scroot or running daemon; 711 background WindowServer invalid-window messages. Full raw JSON and full binary digest not supplied in this turn. This accepts the native source/build gate only; live Q1 and remaining C1 recovery/failure-path coverage remain open. Continue C2 on this branch, not main.

@@ -2089,33 +2089,7 @@ static EVENT_HANDLER(WINDOW_RECONCILE)
 static EVENT_HANDLER(DAEMON_MESSAGE)
 {
     TIME_FUNCTION;
-
-    FILE *rsp         = NULL;
-    int bytes_read    = 0;
-    int bytes_to_read = 0;
-
-    if (read(param1, &bytes_to_read, sizeof(int)) == sizeof(int)) {
-        char *message = ts_alloc_unaligned(bytes_to_read);
-
-        do {
-            int cur_read = read(param1, message+bytes_read, bytes_to_read-bytes_read);
-            if (cur_read <= 0) break;
-
-            bytes_read += cur_read;
-        } while (bytes_read < bytes_to_read);
-
-        if ((bytes_read == bytes_to_read) && (rsp = fdopen(param1, "w"))) {
-            debug_message(__FUNCTION__, message);
-            handle_message(rsp, message);
-
-            fflush(rsp);
-            fclose(rsp);
-
-            return;
-        }
-    }
-
-    socket_close(param1);
+    message_request_execute(context);
 }
 #pragma clang diagnostic pop
 
@@ -2189,12 +2163,7 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
             return;
         }
         if (type == DAEMON_MESSAGE) {
-            static const char refusal[] = FAILURE_MESSAGE "event queue overloaded\n";
-            // Best effort, never wait on a client from the accept thread.
-            int no_sigpipe = 1;
-            if (setsockopt(param1, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) == 0)
-                send(param1, refusal, sizeof(refusal) - 1, MSG_DONTWAIT);
-            socket_close(param1);
+            message_request_reject(context);
             __atomic_add_fetch(&event_loop->rejected_ipc, 1, __ATOMIC_RELAXED);
             return;
         }

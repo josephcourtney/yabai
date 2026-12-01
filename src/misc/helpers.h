@@ -180,6 +180,8 @@ static const char *layer_str[] =
     [LAYER_ABOVE]  = "above"
 };
 
+#include "socket_io.h"
+
 static inline bool socket_open(int *sockfd)
 {
     *sockfd = socket(AF_UNIX, SOCK_STREAM, 0);

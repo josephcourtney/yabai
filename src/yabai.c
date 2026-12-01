@@ -56,73 +56,64 @@ pid_t g_pid;
 
 static int client_send_message(int argc, char **argv)
 {
-    if (argc <= 1) {
-        error("yabai-msg: no arguments given! abort..\n");
-    }
-
-    char *user = getenv("USER");
-    if (!user) {
-        error("yabai-msg: 'env USER' not set! abort..\n");
-    }
-
-    int message_length = argc;
-    int argl[argc];
-
+    if (argc <= 1) { fprintf(stderr, "yabai-msg: no arguments\n"); return EXIT_FAILURE; }
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw) return EXIT_FAILURE;
+    size_t n = 1;
     for (int i = 1; i < argc; ++i) {
-        argl[i] = strlen(argv[i]);
-        message_length += argl[i];
+        size_t len = strlen(argv[i]);
+        if (len >= IPC_REQUEST_LIMIT - n) return EXIT_FAILURE;
+        n += len + 1;
     }
-
-    char *message = malloc(sizeof(int)+message_length);
-    char *temp = sizeof(int)+message;
-
-    memcpy(message, &message_length, sizeof(int));
+    char *body = calloc(n, 1);
+    if (!body) return EXIT_FAILURE;
+    size_t off = 0;
     for (int i = 1; i < argc; ++i) {
-        memcpy(temp, argv[i], argl[i]);
-        temp += argl[i];
-        *temp++ = '\0';
+        size_t len = strlen(argv[i]);
+        memcpy(body + off, argv[i], len);
+        off += len + 1;
     }
-    *temp++ = '\0';
-
-    int sockfd;
+    if (!ipc_legacy_frame_valid(body, n)) { free(body); return EXIT_FAILURE; }
     char socket_file[MAXLEN];
-    snprintf(socket_file, sizeof(socket_file), SOCKET_PATH_FMT, user);
-
-    if (!socket_open(&sockfd)) {
-        error("yabai-msg: failed to open socket..\n");
+    snprintf(socket_file, sizeof(socket_file), SOCKET_PATH_FMT, pw->pw_name);
+    uint64_t deadline = ipc_now_ms() + IPC_CLIENT_MS;
+    int fd = ipc_connect(socket_file, deadline);
+    int32_t length = (int32_t)n;
+    if (fd < 0 || !ipc_peer_is(fd, geteuid()) ||
+        !ipc_write_exact(fd, &length, sizeof(length), deadline) ||
+        !ipc_write_exact(fd, body, n, deadline)) {
+        free(body);
+        if (fd >= 0) socket_close(fd);
+        fprintf(stderr, "yabai-msg: connection or request failed\n");
+        return EXIT_FAILURE;
     }
-
-    if (!socket_connect(sockfd, socket_file)) {
-        error("yabai-msg: failed to connect to socket..\n");
+    free(body);
+    shutdown(fd, SHUT_WR);
+    char *reply = malloc(IPC_REPLY_LIMIT + 1);
+    if (!reply) { socket_close(fd); return EXIT_FAILURE; }
+    size_t size = 0;
+    ssize_t got;
+    while ((got = ipc_recv(fd, reply + size, IPC_REPLY_LIMIT + 1 - size, deadline)) > 0) {
+        size += (size_t)got;
+        if (size > IPC_REPLY_LIMIT) break;
     }
-
-    if (send(sockfd, message, sizeof(int)+message_length, 0) == -1) {
-        error("yabai-msg: failed to send data..\n");
+    socket_close(fd);
+    if (got < 0 || size > IPC_REPLY_LIMIT) {
+        free(reply);
+        fprintf(stderr, "yabai-msg: reply timed out or exceeded limit; operation may have applied\n");
+        return EXIT_FAILURE;
     }
-
-    shutdown(sockfd, SHUT_WR);
-    free(message);
-
-    int result = EXIT_SUCCESS;
+    // Failure markers are independent of transport chunk boundaries.
     FILE *output = stdout;
-    int bytes_read = 0;
-    char rsp[BUFSIZ];
-
-    while ((bytes_read = read(sockfd, rsp, sizeof(rsp)-1)) > 0) {
-        rsp[bytes_read] = '\0';
-
-        if (rsp[0] == FAILURE_MESSAGE[0]) {
-            result = EXIT_FAILURE;
-            output = stderr;
-            fprintf(output, "%s", rsp + 1);
-            fflush(output);
-        } else {
-            fprintf(output, "%s", rsp);
-            fflush(output);
+    int result = EXIT_SUCCESS;
+    for (size_t i = 0, start = 0; i <= size; ++i) {
+        if (i == size || reply[i] == FAILURE_MESSAGE[0]) {
+            if (i > start) fwrite(reply + start, 1, i - start, output);
+            if (i < size) { output = stderr; result = EXIT_FAILURE; }
+            start = i + 1;
         }
     }
-
-    socket_close(sockfd);
+    free(reply);
     return result;
 }
 
@@ -130,10 +121,9 @@ static int client_send_message(int argc, char **argv)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static inline bool configure_settings_and_acquire_lock(void)
 {
-    char *user = getenv("USER");
-    if (!user) {
-        error("yabai: 'env USER' not set! abort..\n");
-    }
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw) return false;
+    const char *user = pw->pw_name;
 
     snprintf(g_sa_socket_file, sizeof(g_sa_socket_file), SA_SOCKET_PATH_FMT, user);
     snprintf(g_socket_file, sizeof(g_socket_file), SOCKET_PATH_FMT, user);
@@ -164,11 +154,16 @@ static inline bool configure_settings_and_acquire_lock(void)
     hook_autoreleasepool_release();
 #endif
 
-    int handle = open(g_lock_file, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    int handle = open(g_lock_file, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (handle == -1) {
         error("yabai: could not create lock-file! abort..\n");
     }
 
+    struct stat lock_stat;
+    if (fstat(handle, &lock_stat) != 0 || !S_ISREG(lock_stat.st_mode) ||
+        lock_stat.st_uid != geteuid() || (lock_stat.st_mode & 077) || lock_stat.st_nlink != 1) {
+        close(handle); return false;
+    }
     struct flock lockfd = {
         .l_start  = 0,
         .l_len    = 0,
