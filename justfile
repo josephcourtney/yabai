@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -190,3 +190,18 @@ c2-attribution workspace output:
 # Resume incomplete attribution with original signed binaries and a fresh report.
 c2-attribution-resume workspace prior output:
     python3 scripts/measure_c2_attribution.py --workspace {{quote(workspace)}} --resume {{quote(prior)}} --output {{quote(output)}}
+
+
+# Portable diagnostic recorder fixtures.
+test-o1-portable:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/diagnostic_ring.c -o "$tmp/diag"
+    "$tmp/diag"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/diagnostic_ring.c -o "$tmp/diag-sanitized"
+    "$tmp/diag-sanitized"
+
+run-diagnostic: qualify-preflight
+    ./bin/yabai --diagnostic --config {{quote(qualification_config)}}

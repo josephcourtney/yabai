@@ -15,7 +15,7 @@ static void *produce(void *arg)
 {
     int id = (int)(intptr_t)arg;
     for (int i = 0; i < N; ++i) {
-        struct event_queue_item item = { id, i, NULL };
+        struct event_queue_item item = { id, i, NULL, 0 };
         while (!event_queue_push(&q, CAP, item)) sched_yield();
     }
     return NULL;
@@ -29,20 +29,20 @@ int main(void)
     assert(event_queue_init(&q, slots, CAP));
     assert(event_queue_reserve(&q, CAP, &first));
     assert(event_queue_reserve(&q, CAP, &second));
-    event_queue_publish(&q, second, (struct event_queue_item){2, 2, NULL});
+    event_queue_publish(&q, second, (struct event_queue_item){2, 2, NULL, 0 });
     assert(!event_queue_pop(&q, &item)); // publication hole cannot be skipped
-    event_queue_publish(&q, first, (struct event_queue_item){1, 1, NULL});
+    event_queue_publish(&q, first, (struct event_queue_item){1, 1, NULL, 0 });
     assert(event_queue_pop(&q, &item) && item.type == 1);
     assert(event_queue_pop(&q, &item) && item.type == 2);
     assert(!event_queue_pop(&q, &item));
 
     for (int round = 0; round < 100; ++round) {
         for (int i = 0; i < CAP - 8; ++i)
-            assert(event_queue_push(&q, CAP - 8, (struct event_queue_item){1, i, NULL}));
-        assert(!event_queue_push(&q, CAP - 8, (struct event_queue_item){0, 0, NULL}));
+            assert(event_queue_push(&q, CAP - 8, (struct event_queue_item){1, i, NULL, 0 }));
+        assert(!event_queue_push(&q, CAP - 8, (struct event_queue_item){0, 0, NULL, 0 }));
         for (int i = CAP - 8; i < CAP; ++i)
-            assert(event_queue_push(&q, CAP, (struct event_queue_item){1, i, NULL}));
-        assert(!event_queue_push(&q, CAP, (struct event_queue_item){0, 0, NULL}));
+            assert(event_queue_push(&q, CAP, (struct event_queue_item){1, i, NULL, 0 }));
+        assert(!event_queue_push(&q, CAP, (struct event_queue_item){0, 0, NULL, 0 }));
         for (int i = 0; i < CAP; ++i)
             assert(event_queue_pop(&q, &item) && item.param1 == i);
         assert(!event_queue_pop(&q, &item));

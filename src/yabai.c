@@ -191,6 +191,7 @@ static void parse_arguments(int argc, char **argv)
                         "    --stop-service         Stops a running instance of the service.\n"
                         "    --message, -m <msg>    Send message to a running instance of yabai.\n"
                         "    --config, -c <config>  Use the specified configuration file.\n"
+                        "    --diagnostic          Enable passive runtime diagnostics.\n"
                         "    --verbose, -V          Output debug information to stdout.\n"
                         "    --version, -v          Print version to stdout and exit.\n"
                         "    --help, -h             Print options to stdout and exit.\n"
@@ -257,6 +258,8 @@ static void parse_arguments(int argc, char **argv)
         if ((string_equals(opt, DEBUG_VERBOSE_OPT_LONG)) ||
             (string_equals(opt, DEBUG_VERBOSE_OPT_SHRT))) {
             g_verbose = true;
+        } else if (string_equals(opt, "--diagnostic")) {
+            diag_set_level(DIAG_STANDARD);
         } else if ((string_equals(opt, CONFIG_OPT_LONG)) ||
                    (string_equals(opt, CONFIG_OPT_SHRT))) {
             char *val = i < argc - 1 ? argv[++i] : NULL;
@@ -372,6 +375,7 @@ int main(int argc, char **argv)
         error("yabai: could not start message loop! abort..\n");
     }
 
+    diag_init();
     event_loop_activate(&g_event_loop);
     exec_config_file(g_config_file, sizeof(g_config_file));
 

@@ -1,0 +1,54 @@
+#ifndef DIAGNOSTICS_H
+#define DIAGNOSTICS_H
+#include "misc/diagnostic_ring.h"
+#include <time.h>
+enum diag_profile { DIAG_OFF, DIAG_MINIMAL, DIAG_STANDARD, DIAG_TRACE };
+enum diag_api { DIAG_CG_DISPLAYS=1, DIAG_SLS_DISPLAY_SPACES, DIAG_SLS_WINDOW_LIST,
+                DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY };
+struct diag_span { uint64_t wall, cpu; };
+static unsigned diag_profile;
+static _Thread_local bool diag_owner;
+static uint64_t diag_revision, diag_epoch;
+static struct diag_ring diag_history;
+static struct diag_incident diag_incident;
+static char diag_session[33];
+static uint64_t diag_suppressed_incidents;
+static bool diag_timer_pending;
+static inline unsigned diag_level(void) { return __atomic_load_n(&diag_profile,__ATOMIC_RELAXED); }
+static inline void diag_set_level(unsigned level) { __atomic_store_n(&diag_profile,level,__ATOMIC_RELAXED); }
+static inline uint64_t diag_clock(clockid_t clock)
+{
+    struct timespec t;
+    return clock_gettime(clock,&t)==0 ? (uint64_t)t.tv_sec*UINT64_C(1000000000)+(uint64_t)t.tv_nsec : 0;
+}
+static inline uint64_t diag_now(void) { return diag_clock(CLOCK_MONOTONIC); }
+static inline uint64_t diag_elapsed(uint64_t a,uint64_t b) { return a && b>=a ? b-a : 0; }
+static void diag_record(unsigned kind,unsigned code,uint64_t wall,uint64_t cpu,uint64_t wait,unsigned depth,int result)
+{
+    struct diag_record row={.ns=diag_now(),.revision=diag_revision,.wall_ns=wall,.cpu_ns=cpu,
+        .wait_ns=wait,.kind=kind,.code=code,.depth=depth,.result=result};
+    row=diag_ring_append(&diag_history,row);
+    diag_incident_append(&diag_incident,row);
+}
+static inline struct diag_span diag_span_begin(void)
+{
+    if (!diag_owner || diag_level()<DIAG_STANDARD) return (struct diag_span){0};
+    return (struct diag_span){diag_now(),diag_clock(CLOCK_THREAD_CPUTIME_ID)};
+}
+static inline void diag_span_end(struct diag_span s,unsigned code,int result)
+{
+    if (s.wall) diag_record(DIAG_API,code,diag_elapsed(s.wall,diag_now()),
+        diag_elapsed(s.cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)),0,0,result);
+}
+static void diag_command(FILE *rsp,char *message);
+static void diag_periodic(void);
+static bool diag_mark(void);
+static void diag_init(void);
+static inline AXError diag_ax_copy(AXUIElementRef ref, CFStringRef attr, CFTypeRef *value)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXUIElementCopyAttributeValue(ref,attr,value);
+    diag_span_end(s,DIAG_AX_COPY,e);
+    return e;
+}
+#endif

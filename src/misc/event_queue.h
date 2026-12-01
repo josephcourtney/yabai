@@ -13,6 +13,7 @@ struct event_queue_item {
     int type;
     int param1;
     void *context;
+    uint64_t receipt_ns;
 };
 
 struct event_queue_slot {

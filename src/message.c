@@ -3290,7 +3290,9 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)
 void handle_message(FILE *rsp, char *message)
 {
     struct token domain = get_token(&message);
-    if (token_equals(domain, DOMAIN_CONFIG)) {
+    if (token_equals(domain, "diagnostics")) {
+        diag_command(rsp,message);
+    } else if (token_equals(domain, DOMAIN_CONFIG)) {
         handle_domain_config(rsp, domain, message);
     } else if (token_equals(domain, DOMAIN_DISPLAY)) {
         handle_domain_display(rsp, domain, message);

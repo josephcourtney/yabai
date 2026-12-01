@@ -67,6 +67,8 @@ Exit: reproducible source map, baseline artifact, resource budgets, tests and do
 
 Implement the [runtime diagnostic specification](docs/runtime-diagnostics-design.md), without changing production policy.
 
+Initial candidate increment: [implementation and limits](docs/o1-o4-implementation-2026-12-01.md). Source only; O1–O4 and Q2 remain open.
+
 | Batch | Deliverable and offline exit |
 | --- | --- |
 | O1 | Monotonic envelope/sequence, bounded flight recorder, configurable profiles, quick mark, bounded posthistory, atomic private incident storage/redaction; wrap/drops/dedup/failure/cap tests |

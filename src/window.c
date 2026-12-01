@@ -729,7 +729,7 @@ char *window_title_ts(struct window *window)
 CFStringRef window_title(struct window *window)
 {
     CFTypeRef value = NULL;
-    AXUIElementCopyAttributeValue(window->ref, kAXTitleAttribute, &value);
+    diag_ax_copy(window->ref, kAXTitleAttribute, &value);
     return value;
 }
 
@@ -738,7 +738,7 @@ CGPoint window_ax_origin(struct window *window)
     CGPoint origin = {0};
     CFTypeRef position_ref = NULL;
 
-    AXUIElementCopyAttributeValue(window->ref, kAXPositionAttribute, &position_ref);
+    diag_ax_copy(window->ref, kAXPositionAttribute, &position_ref);
 
     if (position_ref) {
         AXValueGetValue(position_ref, kAXValueTypeCGPoint, &origin);
@@ -754,8 +754,8 @@ CGRect window_ax_frame(struct window *window)
     CFTypeRef position_ref = NULL;
     CFTypeRef size_ref = NULL;
 
-    AXUIElementCopyAttributeValue(window->ref, kAXPositionAttribute, &position_ref);
-    AXUIElementCopyAttributeValue(window->ref, kAXSizeAttribute, &size_ref);
+    diag_ax_copy(window->ref, kAXPositionAttribute, &position_ref);
+    diag_ax_copy(window->ref, kAXSizeAttribute, &size_ref);
 
     if (position_ref) {
         AXValueGetValue(position_ref, kAXValueTypeCGPoint, &frame.origin);
@@ -819,7 +819,7 @@ static bool window_is_minimized(struct window *window)
     Boolean result = 0;
     CFTypeRef value;
 
-    if (AXUIElementCopyAttributeValue(window->ref, kAXMinimizedAttribute, &value) == kAXErrorSuccess) {
+    if (diag_ax_copy(window->ref, kAXMinimizedAttribute, &value) == kAXErrorSuccess) {
         result = CFBooleanGetValue(value);
         CFRelease(value);
     }
@@ -832,7 +832,7 @@ bool window_is_fullscreen(struct window *window)
     Boolean result = 0;
     CFTypeRef value;
 
-    if (AXUIElementCopyAttributeValue(window->ref, kAXFullscreenAttribute, &value) == kAXErrorSuccess) {
+    if (diag_ax_copy(window->ref, kAXFullscreenAttribute, &value) == kAXErrorSuccess) {
         result = CFBooleanGetValue(value);
         CFRelease(value);
     }
@@ -989,7 +989,7 @@ err2:
 CFStringRef window_ax_role(struct window *window)
 {
     const void *role = NULL;
-    AXUIElementCopyAttributeValue(window->ref, kAXRoleAttribute, &role);
+    diag_ax_copy(window->ref, kAXRoleAttribute, &role);
     return role;
 }
 
@@ -1010,7 +1010,7 @@ char *window_role_ts(struct window *window)
 CFStringRef window_ax_subrole(struct window *window)
 {
     const void *srole = NULL;
-    AXUIElementCopyAttributeValue(window->ref, kAXSubroleAttribute, &srole);
+    diag_ax_copy(window->ref, kAXSubroleAttribute, &srole);
     return srole;
 }
 
@@ -1033,7 +1033,7 @@ static bool window_is_root(struct window *window)
     bool result = false;
     CFTypeRef value = NULL;
 
-    if (AXUIElementCopyAttributeValue(window->ref, kAXParentAttribute, &value) == kAXErrorSuccess) {
+    if (diag_ax_copy(window->ref, kAXParentAttribute, &value) == kAXErrorSuccess) {
         result = !(value && !CFEqual(value, window->application->ref));
     }
 

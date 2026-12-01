@@ -2086,6 +2086,12 @@ static EVENT_HANDLER(WINDOW_RECONCILE)
     window_reconciliation_tick();
 }
 
+static EVENT_HANDLER(DIAGNOSTIC_TICK)
+{
+    __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);
+    diag_periodic();
+}
+
 static EVENT_HANDLER(DAEMON_MESSAGE)
 {
     TIME_FUNCTION;
@@ -2128,6 +2134,13 @@ static void *event_loop_run(void *context)
                 available = event_queue_pop(&event_loop->queue, &next);
             }
 
+            diag_owner = true;
+            unsigned diagnostic_level = diag_level();
+            uint64_t started = diagnostic_level ? diag_now() : 0;
+            uint64_t cpu_started = diagnostic_level ? diag_clock(CLOCK_THREAD_CPUTIME_ID) : 0;
+            ++diag_revision;
+            if (current.type >= DISPLAY_ADDED && current.type <= DISPLAY_CHANGED) ++diag_epoch;
+            if (current.type == SPACE_CHANGED || current.type == SLS_SPACE_CREATED || current.type == SLS_SPACE_DESTROYED) ++diag_epoch;
             switch (current.type) {
 #define EVENT_TYPE_ENTRY(value) case value: EVENT_HANDLER_##value(current.context, current.param1); break;
                 EVENT_TYPE_LIST
@@ -2137,6 +2150,16 @@ static void *event_loop_run(void *context)
             event_signal_flush();
             if (event_has_process(current.type)) process_destroy(current.context);
             ts_reset();
+            if (started && diag_level()) {
+                uint64_t reserved=__atomic_load_n(&event_loop->queue.reserved,__ATOMIC_ACQUIRE);
+                uint64_t consumed=__atomic_load_n(&event_loop->queue.consumed,__ATOMIC_ACQUIRE);
+                uint64_t wall=diag_elapsed(started,diag_now());
+                diag_record(DIAG_EVENT,current.type,wall,diag_elapsed(cpu_started,diag_clock(CLOCK_THREAD_CPUTIME_ID)),
+                    diag_elapsed(current.receipt_ns,started),(unsigned)(reserved>=consumed?reserved-consumed:0),0);
+                if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_incident.id)
+                    diag_mark();
+            }
+            diag_owner = false;
             profile_end_and_print();
             if (available) current = next;
             else available = event_queue_pop(&event_loop->queue, &current);
@@ -2151,15 +2174,19 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
     // Only hover/move samples and incoming client connections may be refused
     // at the reserve threshold. Drag, up/down, completion and lifecycle
     // events carry state/ownership and cannot safely be silently dropped.
-    bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE;
+    bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE || type == DIAGNOSTIC_TICK;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
     if (event_has_process(type)) process_retain(context);
-    struct event_queue_item item = { type, param1, context };
+    struct event_queue_item item = { type, param1, context, diag_level() ? diag_now() : 0 };
     if (!event_queue_push(&event_loop->queue, limit, item)) {
         if (type == MOUSE_MOVED) {
             if (context) CFRelease(context);
             __atomic_add_fetch(&event_loop->rejected_motion, 1, __ATOMIC_RELAXED);
+            return;
+        }
+        if (type == DIAGNOSTIC_TICK) {
+            __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);
             return;
         }
         if (type == DAEMON_MESSAGE) {

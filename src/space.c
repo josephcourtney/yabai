@@ -22,14 +22,20 @@ uint32_t *space_window_list_for_connection(uint64_t *space_list, int space_count
     uint32_t options = include_minimized ? 0x7 : 0x2;
 
     CFArrayRef space_list_ref = cfarray_of_cfnumbers(space_list, sizeof(uint64_t), space_count, kCFNumberSInt64Type);
+    struct diag_span diagnostic_span=diag_span_begin();
     CFArrayRef window_list_ref = SLSCopyWindowsWithOptionsAndTags(g_connection, cid, space_list_ref, options, &set_tags, &clear_tags);
+    diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_LIST,window_list_ref?0:-1);
     if (!window_list_ref) goto err;
 
     *count = CFArrayGetCount(window_list_ref);
     if (!*count) goto out;
 
+    diagnostic_span=diag_span_begin();
     CFTypeRef query = SLSWindowQueryWindows(g_connection, window_list_ref, *count);
+    diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_QUERY,query?0:-1);
+    diagnostic_span=diag_span_begin();
     CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
+    diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_ITERATOR,iterator?0:-1);
 
     int window_count = 0;
     window_list = ts_alloc_list(uint32_t, *count);

@@ -51,6 +51,7 @@
 //#include "misc/autorelease.h"
 #include "misc/notify.h"
 #include "misc/log.h"
+#include "diagnostics.h"
 #include "misc/helpers.h"
 #include "misc/timer.h"
 #include "misc/macho_dlsym.h"
@@ -99,4 +100,5 @@
 #include "window_manager.c"
 #include "mouse_handler.c"
 #include "layout_store.m"
+#include "diagnostics.c"
 #include "yabai.c"
