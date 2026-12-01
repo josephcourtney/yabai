@@ -74,3 +74,20 @@ The read-only probe includes current candidate CLI, raw legacy and framed reques
 - Q1 macOS compile/sign/preflight/live transport, legacy compatibility and exact provenance; no-SA/unsupported path, not SA behavioral acceptance.
 - Full off-owner serialization, SA peer executable identity/private runtime directory, actual native backend settlement, remote allocations and running-operation cancellation, stale install and signing adversarial fixtures, SA handler main-queue ownership, safe animation patch qualification, 27.2+ exact build compatibility. Preserve the C1 recovery and race-proof obligations rather than declaring them passed.
 - No performance/production acceptance until matched runtime measurements and later diagnostic/behavior gates. No merge to main yet.
+
+
+## Q1 observed 2026-12-01 — functional pass, comparative performance fail
+
+Exact candidate 68b5d9012279de87e75e95f74e46da52c7bdd2da, signed binary SHA-256 bbe8d7dac741fa1a1311b243cd4dc49e51dc919d0d9b2f230f6110618851081d; native fixture SHA-256 a1becd2ce6ca79303da768f4a29cbddabd68b90b0bf58f85b194e96090ab22c2. 106 Python tests, 51 native fixtures twice, 153 isolated runs, portable queue and C2 transport/sanitizer checks, fresh arm64e payload and loader, optimized signed arm64 and preflight passed. Live IPC 12/12 passed, including slow peer isolation (1.1605 s test), 12 concurrent queries (28.17 ms group), legacy raw compatibility, malformed requests and recovery. Existing SA 2.1.31 detected as outdated; no SA mutation tested. All 360 baseline workload queries succeeded; counts stable 3 displays/5 Spaces/7 windows. CPU/RSS within budgets. Comparison failed:
+
+| Repeat (1-based) | Metric | Observed ms | Ceiling ms |
+|---|---|---:|---:|
+| 2 | spaces.p95 | 66.821 | 39.828 |
+| 2 | windows.p99 | 174.646 | 45.973 |
+| 3 | displays.p50 | 24.142 | 21.612 |
+| 3 | spaces.p95 | 45.834 | 39.828 |
+| 3 | windows.p50 | 29.181 | 26.108 |
+| 3 | windows.p95 | 46.553 | 42.910 |
+| 3 | windows.p99 | 224.491 | 45.973 |
+
+Do not reinterpret the failed gate as a pass. Original comparison measured process launch through completion, not owner latency. With n=40 each repeat/domain, p99 is max; an isolated fixture took 216.65 ms wall for 0.1485 ms internal, indicating substantial non-handler variability. Causation not established. Use separate attribution benchmark on exact C0/C1/C2 and timed C2; keep existing thresholds unchanged.

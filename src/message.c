@@ -3311,6 +3311,28 @@ void handle_message(FILE *rsp, char *message)
 
 // At most four requests in flight. Workers own descriptors and request
 // storage until the owner signals completion, even after client timeout.
+// Explicit read-only attribution protocol. Ordinary legacy and IPC2
+// responses remain unchanged. All values are local monotonic nanoseconds.
+#define IPC_TIMING_TOKEN "__yabai_ipc_timing1"
+#define IPC_TIMING_MAGIC UINT64_C(0x31544d4959414259)
+
+static uint64_t message_timing_ns(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+static bool message_timing_allowed(const char *body, size_t size)
+{
+    static const char displays[] = "query\0--displays\0id\0";
+    static const char spaces[] = "query\0--spaces\0id\0";
+    static const char windows[] = "query\0--windows\0id\0";
+    return (size == sizeof displays && !memcmp(body, displays, size)) ||
+           (size == sizeof spaces && !memcmp(body, spaces, size)) ||
+           (size == sizeof windows && !memcmp(body, windows, size));
+}
+
 struct message_request {
     char *body;
     char *reply;
@@ -3320,6 +3342,9 @@ struct message_request {
     const char *failure;
     bool overflow;
     bool framed;
+    bool timed;
+    size_t prefix;
+    uint64_t timing[6];
 };
 
 static int message_reply_write(void *context, const char *buf, int n)
@@ -3351,6 +3376,7 @@ void message_request_reject(void *context)
 void message_request_execute(void *context)
 {
     struct message_request *r = context;
+    if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
     } else {
@@ -3359,13 +3385,14 @@ void message_request_execute(void *context)
         FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
         if (!rsp) r->failure = FAILURE_MESSAGE "reply allocation failed\n";
         else {
-            handle_message(rsp, r->body + (r->framed ? sizeof(IPC_V2_TOKEN) : 0));
+            handle_message(rsp, r->body + r->prefix);
             if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
             if (fclose(rsp) != 0) r->overflow = true;
             if (r->overflow)
                 r->failure = FAILURE_MESSAGE "reply too large or unavailable; operation may have applied\n";
         }
     }
+    if (r->timed) r->timing[3] = message_timing_ns();
     dispatch_semaphore_signal(r->completed);
 }
 
@@ -3377,6 +3404,7 @@ static void message_send_failure(int fd, const char *failure, bool framed)
 
 static void message_serve(int fd)
 {
+    uint64_t started = message_timing_ns();
     if (!ipc_prepare_socket(fd) || !ipc_peer_is(fd, geteuid())) return;
     uint64_t deadline = ipc_now_ms() + IPC_READ_MS;
     int32_t n;
@@ -3393,11 +3421,15 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "malformed or incomplete request\n", false);
         free(r.body); return;
     }
-    r.framed = (size_t)n >= sizeof(IPC_V2_TOKEN) &&
-               memcmp(r.body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)) == 0;
+    r.timed = (size_t)n >= sizeof(IPC_TIMING_TOKEN) &&
+              !memcmp(r.body, IPC_TIMING_TOKEN, sizeof(IPC_TIMING_TOKEN));
+    r.framed = r.timed || ((size_t)n >= sizeof(IPC_V2_TOKEN) &&
+               !memcmp(r.body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)));
+    r.prefix = r.timed ? sizeof(IPC_TIMING_TOKEN) : r.framed ? sizeof(IPC_V2_TOKEN) : 0;
     if (r.framed) {
         char extra;
-        if (!ipc_legacy_frame_valid(r.body + sizeof(IPC_V2_TOKEN), (size_t)n - sizeof(IPC_V2_TOKEN)) ||
+        if (!ipc_legacy_frame_valid(r.body + r.prefix, (size_t)n - r.prefix) ||
+            (r.timed && !message_timing_allowed(r.body + r.prefix, (size_t)n - r.prefix)) ||
             ipc_recv(fd, &extra, 1, deadline) != 0) {
             message_send_failure(fd, FAILURE_MESSAGE "malformed framed request\n", true);
             free(r.body); return;
@@ -3406,6 +3438,7 @@ static void message_serve(int fd)
     r.completed = dispatch_semaphore_create(0);
     if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", r.framed); return; }
     r.deadline = ipc_now_ms() + IPC_OPERATION_MS;
+    if (r.timed) { r.timing[0] = started; r.timing[1] = message_timing_ns(); }
     event_loop_post(&g_event_loop, DAEMON_MESSAGE, &r, 0);
     if (dispatch_semaphore_wait(r.completed, dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC))) {
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r.framed);
@@ -3416,7 +3449,14 @@ static void message_serve(int fd)
     } else if (r.failure) {
         message_send_failure(fd, r.failure, r.framed);
     } else if (r.framed) {
-        ipc_reply_frame_write(fd, r.reply, r.size, r.deadline);
+        if (r.timed) r.timing[4] = message_timing_ns();
+        bool sent = ipc_reply_frame_write(fd, r.reply, r.size, r.deadline);
+        if (r.timed && sent) {
+            r.timing[5] = message_timing_ns();
+            uint64_t trailer[7] = { IPC_TIMING_MAGIC };
+            memcpy(trailer + 1, r.timing, sizeof r.timing);
+            ipc_write_exact(fd, trailer, sizeof trailer, r.deadline);
+        }
     } else {
         ipc_write_exact(fd, r.reply, r.size, r.deadline);
     }
