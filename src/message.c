@@ -2592,7 +2592,7 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                 }
             } else if (token_equals(value, ARGUMENT_WINDOW_TOGGLE_NATIVE)) {
                 if (acting_window) {
-                    window_manager_toggle_window_native_fullscreen(acting_window);
+                    if (!window_manager_toggle_window_native_fullscreen(acting_window)) daemon_fail(rsp, "native fullscreen request failed or was not confirmed before deadline; it may have applied.\n");
                 } else {
                     daemon_fail(rsp, "could not locate the window to act on!\n");
                 }

@@ -377,12 +377,11 @@ int main(int argc, char **argv)
         update_window_notifications();
     }
 
-    event_loop_activate(&g_event_loop);
-
     if (!message_loop_begin(g_socket_file)) {
         error("yabai: could not start message loop! abort..\n");
     }
 
+    event_loop_activate(&g_event_loop);
     exec_config_file(g_config_file, sizeof(g_config_file));
 
     [NSApp run];

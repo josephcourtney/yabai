@@ -203,7 +203,7 @@ void window_manager_toggle_window_shadow(struct window *window);
 void window_manager_toggle_window_zoom_parent(struct window_manager *wm, struct window *window);
 void window_manager_toggle_window_zoom_fullscreen(struct window_manager *wm, struct window *window);
 void window_manager_toggle_window_windowed_fullscreen(struct window *window);
-void window_manager_toggle_window_native_fullscreen(struct window *window);
+bool window_manager_toggle_window_native_fullscreen(struct window *window);
 void window_manager_toggle_window_expose(struct window *window);
 void window_manager_toggle_window_pip(struct space_manager *sm, struct window *window);
 bool window_manager_toggle_scratchpad_window_by_label(struct window_manager *wm, char *label);
@@ -211,7 +211,7 @@ bool window_manager_toggle_scratchpad_window(struct window_manager *wm, struct w
 bool window_manager_set_scratchpad_for_window(struct window_manager *wm, struct window *window, char *label);
 bool window_manager_remove_scratchpad_for_window(struct window_manager *wm, struct window *window, bool unfloat);
 void window_manager_scratchpad_recover_windows(void);
-void window_manager_wait_for_native_fullscreen_transition(struct window *window);
+bool window_manager_wait_for_native_fullscreen_transition(struct window *window);
 void window_manager_validate_and_check_for_windows_on_space(struct space_manager *sm, struct window_manager *wm, uint64_t sid);
 void window_manager_correct_for_mission_control_changes(struct space_manager *sm, struct window_manager *wm);
 void window_manager_reconcile_visible_spaces_after_mission_control(struct space_manager *sm, struct window_manager *wm);

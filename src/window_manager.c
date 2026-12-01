@@ -514,6 +514,10 @@ static inline void window_manager_notify_jankyborders(struct window_animation *a
         for (int i = 0; i < animation_count; ++i) {
             if (skip && __atomic_load_n(&animation_list[i].skip, __ATOMIC_RELAXED)) continue;
 
+            if (data.count == 512) {
+                mach_send(port, &data, sizeof(data));
+                data.count = 0;
+            }
             data.proxy_wid[data.count] = animation_list[i].proxy.id;
             data.real_wid[data.count]  = animation_list[i].wid;
 
@@ -521,6 +525,7 @@ static inline void window_manager_notify_jankyborders(struct window_animation *a
         }
 
         mach_send(port, &data, sizeof(data));
+        mach_port_deallocate(mach_task_self(), port);
         if (wait) usleep(20000);
     }
 }
@@ -2384,72 +2389,61 @@ void window_manager_toggle_window_shadow(struct window *window)
     }
 }
 
-void window_manager_wait_for_native_fullscreen_transition(struct window *window)
+// Bound the polling phase; individual OS calls are not cancellable here.
+#define FULLSCREEN_WAIT_NS UINT64_C(3000000000)
+bool window_manager_wait_for_native_fullscreen_transition(struct window *window)
 {
     TIME_FUNCTION;
-
-    if (workspace_is_macos_monterey() ||
-        workspace_is_macos_ventura() ||
-        workspace_is_macos_sonoma() ||
-        workspace_is_macos_sequoia() ||
-        (workspace_is_macos_tahoe() || workspace_is_macos_goldengate())) {
-        int timeout = 30;
-        while (!space_is_user(space_manager_active_space()) && --timeout > 0) {
-
-            //
-            // NOTE(asmvik): Window has exited native-fullscreen mode.
-            // We need to spin lock until the display is finished animating
-            // because we are not actually able to interact with the window.
-            //
-            // The display_manager API does not work on macOS Monterey.
-            //
-
-            usleep(100000);
+    uint64_t start = read_os_timer();
+    bool modern = workspace_is_macos_monterey() || workspace_is_macos_ventura() ||
+                  workspace_is_macos_sonoma() || workspace_is_macos_sequoia() ||
+                  workspace_is_macos_tahoe() || workspace_is_macos_goldengate();
+    uint32_t did = window_display_id(window->id);
+    do {
+        if (modern) {
+            uint64_t sid = window_space(window->id);
+            if (sid && space_is_user(sid) && space_is_user(space_manager_active_space())) return true;
+        } else if (did && !display_manager_display_is_animating(did)) {
+            return true;
         }
-    } else {
-        uint32_t did = window_display_id(window->id);
-
-        do {
-
-            //
-            // NOTE(asmvik): Window has exited native-fullscreen mode.
-            // We need to spin lock until the display is finished animating
-            // because we are not actually able to interact with the window.
-            //
-
-            usleep(100000);
-        } while (display_manager_display_is_animating(did));
-    }
+        usleep(100000);
+    } while (read_os_timer() - start < FULLSCREEN_WAIT_NS);
+    return false;
 }
 
-void window_manager_toggle_window_native_fullscreen(struct window *window)
+static bool window_manager_read_native_fullscreen(struct window *window, bool *result)
+{
+    CFTypeRef value = NULL;
+    AXError err = AXUIElementCopyAttributeValue(window->ref, kAXFullscreenAttribute, &value);
+    bool valid = err == kAXErrorSuccess && value && CFGetTypeID(value) == CFBooleanGetTypeID();
+    if (valid) *result = CFBooleanGetValue((CFBooleanRef)value);
+    if (value) CFRelease(value);
+    return valid;
+}
+
+bool window_manager_toggle_window_native_fullscreen(struct window *window)
 {
     TIME_FUNCTION;
-
-    uint32_t sid = window_space(window->id);
-
-    //
-    // NOTE(asmvik): The window must become the focused window
-    // before we can change its fullscreen attribute. We focus the
-    // window and spin lock until a potential space animation has finished.
-    //
-
+    uint64_t sid = window_space(window->id);
+    bool was_fullscreen;
+    if (!sid || !window_manager_read_native_fullscreen(window, &was_fullscreen)) return false;
     window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
-    while (sid != space_manager_active_space()) { usleep(100000); }
-
-
-    if (!window_is_fullscreen(window)) {
-        AXUIElementSetAttributeValue(window->ref, kAXFullscreenAttribute, kCFBooleanTrue);
-    } else {
-        AXUIElementSetAttributeValue(window->ref, kAXFullscreenAttribute, kCFBooleanFalse);
+    uint64_t start = read_os_timer();
+    while (sid != space_manager_active_space()) {
+        if (read_os_timer() - start >= FULLSCREEN_WAIT_NS) return false;
+        usleep(100000);
     }
-
-    //
-    // NOTE(asmvik): We toggled the fullscreen attribute and must
-    // now spin lock until the post-exit space animation has finished.
-    //
-
-    window_manager_wait_for_native_fullscreen_transition(window);
+    if (AXUIElementSetAttributeValue(window->ref, kAXFullscreenAttribute,
+                                    was_fullscreen ? kCFBooleanFalse : kCFBooleanTrue) != kAXErrorSuccess) return false;
+    start = read_os_timer();
+    do {
+        bool actual;
+        if (window_manager_read_native_fullscreen(window, &actual) && actual != was_fullscreen) {
+            return !was_fullscreen || window_manager_wait_for_native_fullscreen_transition(window);
+        }
+        usleep(100000);
+    } while (read_os_timer() - start < FULLSCREEN_WAIT_NS);
+    return false;
 }
 
 void window_manager_toggle_window_zoom_parent(struct window_manager *wm, struct window *window)

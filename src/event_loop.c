@@ -373,6 +373,8 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
     }
 }
 
+static uint64_t open_menu_count;
+
 static EVENT_HANDLER(APPLICATION_TERMINATED)
 {
     struct process *process = context;
@@ -385,6 +387,8 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)
 
     debug("%s: %s (%d)\n", __FUNCTION__, process->name, process->pid);
     event_signal_push(SIGNAL_APPLICATION_TERMINATED, application);
+    open_menu_count -= application->open_menus;
+    application->open_menus = 0;
     window_manager_remove_application(&g_window_manager, application->pid);
 
     for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
@@ -494,6 +498,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         if (dt > 1500.0f) {
             CFTypeRef dummy = NULL;
             AXUIElementCopyAttributeValue(application->ref, CFSTR("__fence"), &dummy);
+            if (dummy) CFRelease(dummy);
         }
 
         if (__atomic_load_n(&__pending_window_focus, __ATOMIC_RELAXED) == false) {
@@ -918,7 +923,11 @@ static EVENT_HANDLER(WINDOW_RESIZED)
             window_manager_purify_window(&g_window_manager, window);
         }
     } else if (was_fullscreen && !is_fullscreen) {
-        window_manager_wait_for_native_fullscreen_transition(window);
+        if (!window_manager_wait_for_native_fullscreen_transition(window)) {
+            debug("fullscreen exit not settled; defer to later reconciliation\n");
+            window_set_flag(window, WINDOW_FULLSCREEN);
+            return;
+        }
 
         int attempts = 0;
         while (!window_ax_can_move(window) && attempts++ < 15) {
@@ -1752,7 +1761,7 @@ out:
 
 static EVENT_HANDLER(MOUSE_MOVED)
 {
-    if (g_window_manager.ffm_mode == FFM_DISABLED) goto out;
+    if (g_window_manager.ffm_mode == FFM_DISABLED || open_menu_count) goto out;
     if (mission_control_is_active())               goto out;
     if (g_mouse_state.ffm_window_id)               goto out;
 
@@ -2007,30 +2016,31 @@ static EVENT_HANDLER(DOCK_DID_RESTART)
     event_signal_push(SIGNAL_DOCK_DID_RESTART, NULL);
 }
 
-static enum ffm_mode ffm_value;
-static int is_menu_open = 0;
+// Menu notifications carry a retained observer identity and PID, not a
+// mutable application pointer. Closing a menu never restores stale settings.
+static void event_loop_menu_update(void *context, int pid, bool opened)
+{
+    struct application *app = window_manager_find_application(&g_window_manager, pid);
+    if (app && app->observer_ref == (AXObserverRef)context) {
+        if (opened && app->open_menus < UINT32_MAX) {
+            ++app->open_menus;
+            ++open_menu_count;
+        } else if (!opened && app->open_menus) {
+            --app->open_menus;
+            --open_menu_count;
+        }
+    }
+    if (context) CFRelease(context);
+}
 
 static EVENT_HANDLER(MENU_OPENED)
 {
-    debug("%s\n", __FUNCTION__);
-    ++is_menu_open;
-
-    if (is_menu_open == 1) {
-        ffm_value = g_window_manager.ffm_mode;
-        g_window_manager.ffm_mode = FFM_DISABLED;
-    }
+    event_loop_menu_update(context, param1, true);
 }
 
 static EVENT_HANDLER(MENU_CLOSED)
 {
-    debug("%s\n", __FUNCTION__);
-    --is_menu_open;
-
-    if (is_menu_open == 0) {
-        g_window_manager.ffm_mode = ffm_value;
-    } else if (is_menu_open < 0) {
-        is_menu_open = 0;
-    }
+    event_loop_menu_update(context, param1, false);
 }
 
 static EVENT_HANDLER(MENU_BAR_HIDDEN_CHANGED)
