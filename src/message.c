@@ -1,3 +1,6 @@
+#include <limits.h>
+#include <errno.h>
+#include <math.h>
 static struct {
     int sockfd;
     bool is_running;
@@ -358,13 +361,16 @@ static inline bool token_is_valid(struct token token)
 static bool token_is_positive_integer(struct token token, int *value)
 {
     *value = 0;
+    if (!token_is_valid(token)) return false;
 
     for (int i = 0; i < token.length; ++i) {
         char c = token.text[i];
         if (!(c >= '0' && c <= '9')) {
             return false;
         }
-        *value = *value * 10 + token_char_int_table[(int)c];
+        int digit = token_char_int_table[(int)c];
+        if (*value > (INT_MAX - digit) / 10) return false;
+        *value = *value * 10 + digit;
     }
 
     return true;
@@ -389,7 +395,9 @@ static bool token_is_hexadecimal(struct token token, uint32_t *value)
               (c >= 'A' && c <= 'F'))) {
             return false;
         }
-        *value = *value * 16 + (uint32_t)token_char_int_table[(int)c];
+        uint32_t digit = (uint32_t)token_char_int_table[(int)c];
+        if (*value > (UINT32_MAX - digit) / 16) return false;
+        *value = *value * 16 + digit;
     }
 
     return true;
@@ -398,9 +406,10 @@ static bool token_is_hexadecimal(struct token token, uint32_t *value)
 static bool token_is_float(struct token token, float *value)
 {
     char *end = NULL;
+    errno = 0;
     float v = strtof(token.text, &end);
 
-    if (!end || *end) {
+    if (!end || end == token.text || *end || errno == ERANGE || !isfinite(v)) {
         *value = 0.0f;
         return false;
     } else {
@@ -439,6 +448,29 @@ static inline void daemon_fail(FILE *rsp, char *fmt, ...)
     fprintf(rsp, FAILURE_MESSAGE);
     vfprintf(rsp, fmt, ap);
     va_end(ap);
+}
+
+#include "misc/pattern.h"
+
+static bool parse_grid(const char *s, unsigned grid[6])
+{
+    if (!s) return false;
+    unsigned parsed[6];
+    for (int i = 0; i < 6; ++i) {
+        if (*s < '0' || *s > '9') return false;
+        unsigned v = 0;
+        do {
+            unsigned digit = *s++ - '0';
+            if (v > (UINT_MAX - digit) / 10) return false;
+            v = v * 10 + digit;
+        } while (*s >= '0' && *s <= '9');
+        if (i < 5 ? *s != ':' : *s != '\0') return false;
+        parsed[i] = v;
+        if (i < 5) ++s;
+    }
+    if (!parsed[0] || !parsed[1]) return false;
+    memcpy(grid, parsed, sizeof parsed);
+    return true;
 }
 
 __unused static inline void daemon_deprecated(FILE *rsp, char *fmt, ...)
@@ -1385,8 +1417,9 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
             struct token_value value = token_to_value(get_token(&message));
             if (value.type == TOKEN_TYPE_INVALID) {
                 fprintf(rsp, "%f\n", g_window_manager.window_opacity_duration);
-            } else if (value.type == TOKEN_TYPE_FLOAT) {
-                g_window_manager.window_opacity_duration = value.float_value;
+            } else if ((value.type == TOKEN_TYPE_FLOAT && value.float_value >= 0.0f) || value.type == TOKEN_TYPE_INT) {
+                float duration = value.type == TOKEN_TYPE_INT ? (float)value.int_value : value.float_value;
+                g_window_manager.window_opacity_duration = duration;
             } else {
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.token.length, value.token.text, command.length, command.text, domain.length, domain.text);
             }
@@ -1394,13 +1427,14 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
             struct token_value value = token_to_value(get_token(&message));
             if (value.type == TOKEN_TYPE_INVALID) {
                 fprintf(rsp, "%f\n", g_window_manager.window_animation_duration);
-            } else if (value.type == TOKEN_TYPE_FLOAT) {
-                if (value.float_value == 0.0f) {
-                    g_window_manager.window_animation_duration = value.float_value;
+            } else if ((value.type == TOKEN_TYPE_FLOAT && value.float_value >= 0.0f) || value.type == TOKEN_TYPE_INT) {
+                float duration = value.type == TOKEN_TYPE_INT ? (float)value.int_value : value.float_value;
+                if (duration == 0.0f) {
+                    g_window_manager.window_animation_duration = duration;
                 } else if (!scripting_addition_is_sip_friendly()) {
                     daemon_fail(rsp, "command '%.*s' for domain '%.*s' requires System Integrity Protection to be partially disabled! ignoring request..\n", command.length, command.text, domain.length, domain.text);
                 } else if (CGPreflightScreenCaptureAccess()) {
-                    g_window_manager.window_animation_duration = value.float_value;
+                    g_window_manager.window_animation_duration = duration;
                 } else {
                     daemon_fail(rsp, "command '%.*s' for domain '%.*s' requires Screen Recording permissions! ignoring request..\n", command.length, command.text, domain.length, domain.text);
                     CGRequestScreenCaptureAccess();
@@ -1709,17 +1743,17 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
         } else if (token_equals(command, COMMAND_CONFIG_MOUSE_MOD)) {
             struct token value = get_token(&message);
             if (!token_is_valid(value)) {
-                fprintf(rsp, "%s\n", mouse_mod_str[g_mouse_state.modifier]);
+                fprintf(rsp, "%s\n", mouse_mod_str[__atomic_load_n(&g_mouse_state.modifier, __ATOMIC_RELAXED)]);
             } else if (token_equals(value, ARGUMENT_CONFIG_MOUSE_MOD_ALT)) {
-                g_mouse_state.modifier = MOUSE_MOD_ALT;
+                __atomic_store_n(&g_mouse_state.modifier, MOUSE_MOD_ALT, __ATOMIC_RELAXED);
             } else if (token_equals(value, ARGUMENT_CONFIG_MOUSE_MOD_SHIFT)) {
-                g_mouse_state.modifier = MOUSE_MOD_SHIFT;
+                __atomic_store_n(&g_mouse_state.modifier, MOUSE_MOD_SHIFT, __ATOMIC_RELAXED);
             } else if (token_equals(value, ARGUMENT_CONFIG_MOUSE_MOD_CMD)) {
-                g_mouse_state.modifier = MOUSE_MOD_CMD;
+                __atomic_store_n(&g_mouse_state.modifier, MOUSE_MOD_CMD, __ATOMIC_RELAXED);
             } else if (token_equals(value, ARGUMENT_CONFIG_MOUSE_MOD_CTRL)) {
-                g_mouse_state.modifier = MOUSE_MOD_CTRL;
+                __atomic_store_n(&g_mouse_state.modifier, MOUSE_MOD_CTRL, __ATOMIC_RELAXED);
             } else if (token_equals(value, ARGUMENT_CONFIG_MOUSE_MOD_FN)) {
-                g_mouse_state.modifier = MOUSE_MOD_FN;
+                __atomic_store_n(&g_mouse_state.modifier, MOUSE_MOD_FN, __ATOMIC_RELAXED);
             } else {
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
@@ -2445,10 +2479,10 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                 }
             }
         } else if (token_equals(command, COMMAND_WINDOW_GRID)) {
-            unsigned r, c, x, y, w, h;
+            unsigned grid[6];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_WINDOW_GRID, &r, &c, &x, &y, &w, &h) == 6)) {
-                enum window_op_error result = window_manager_apply_grid(&g_space_manager, &g_window_manager, acting_window, r, c, x, y, w, h);
+            if (parse_grid(value.text, grid)) {
+                enum window_op_error result = window_manager_apply_grid(&g_space_manager, &g_window_manager, acting_window, grid[0], grid[1], grid[2], grid[3], grid[4], grid[5]);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "cannot apply grid layout to a managed window.\n");
                 }
@@ -2459,7 +2493,8 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             float x, y;
             char type[MAXLEN];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_WINDOW_MOVE, type, &x, &y) == 3)) {
+            int consumed = 0;
+            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_MOVE "%n", type, &x, &y, &consumed) == 3 && !value.text[consumed] && isfinite(x) && isfinite(y) && parse_value_type(type)) {
                 enum window_op_error result = window_manager_move_window_relative(&g_window_manager, acting_window, parse_value_type(type), x, y);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "cannot move a managed window.\n");
@@ -2471,7 +2506,8 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             float w, h;
             char handle[MAXLEN];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_WINDOW_RESIZE, handle, &w, &h) == 3)) {
+            int consumed = 0;
+            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_RESIZE "%n", handle, &w, &h, &consumed) == 3 && !value.text[consumed] && isfinite(w) && isfinite(h) && parse_resize_handle(handle)) {
                 enum window_op_error result = window_manager_resize_window_relative(&g_window_manager, acting_window, parse_resize_handle(handle), w, h, true);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_NODE) {
                     daemon_fail(rsp, "cannot locate bsp node for the managed window.\n");
@@ -2487,7 +2523,8 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             float r;
             char type[MAXLEN];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_WINDOW_RATIO, type, &r) == 2)) {
+            int consumed = 0;
+            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_RATIO "%n", type, &r, &consumed) == 2 && !value.text[consumed] && isfinite(r) && parse_value_type(type)) {
                 enum window_op_error result = window_manager_adjust_window_ratio(&g_window_manager, acting_window, parse_value_type(type), r);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "cannot adjust ratio of a non-managed window.\n");
@@ -2857,6 +2894,7 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
 
         if (string_equals(key, ARGUMENT_RULE_KEY_LABEL)) {
             if (exclusion) unsupported_exclusion = key;
+            free(rule->label);
             rule->label = string_copy(value);
         } else if (string_equals(key, ARGUMENT_RULE_KEY_SCRATCHPAD)) {
             if (exclusion) unsupported_exclusion = key;
@@ -2870,7 +2908,8 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
             }
 
             if (valid) {
-                rule->effects.scratchpad = string_copy(value);
+                free(rule->effects.scratchpad);
+            rule->effects.scratchpad = string_copy(value);
                 rule->effects.manage = RULE_PROP_OFF;
             } else {
                 daemon_fail(rsp, "invalid value '%s' for key '%s'\n", value, key);
@@ -2878,9 +2917,13 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
             }
         } else if (string_equals(key, ARGUMENT_RULE_KEY_APP)) {
             has_filter = true;
+            free(rule->app);
             rule->app = string_copy(value);
+            if (rule_check_flag(rule, RULE_APP_VALID)) regfree(&rule->app_regex);
+            rule_clear_flag(rule, RULE_APP_VALID);
             if (exclusion) rule_set_flag(rule, RULE_APP_EXCLUDE);
-            if (regcomp(&rule->app_regex, value, REG_EXTENDED) == 0) {
+            else rule_clear_flag(rule, RULE_APP_EXCLUDE);
+            if (pattern_compile(rsp, &rule->app_regex, key, value)) {
                 rule_set_flag(rule, RULE_APP_VALID);
             } else {
                 daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
@@ -2888,9 +2931,13 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
             }
         } else if (string_equals(key, ARGUMENT_RULE_KEY_TITLE)) {
             has_filter = true;
+            free(rule->title);
             rule->title = string_copy(value);
+            if (rule_check_flag(rule, RULE_TITLE_VALID)) regfree(&rule->title_regex);
+            rule_clear_flag(rule, RULE_TITLE_VALID);
             if (exclusion) rule_set_flag(rule, RULE_TITLE_EXCLUDE);
-            if (regcomp(&rule->title_regex, value, REG_EXTENDED) == 0) {
+            else rule_clear_flag(rule, RULE_TITLE_EXCLUDE);
+            if (pattern_compile(rsp, &rule->title_regex, key, value)) {
                 rule_set_flag(rule, RULE_TITLE_VALID);
             } else {
                 daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
@@ -2898,9 +2945,13 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
             }
         } else if (string_equals(key, ARGUMENT_RULE_KEY_ROLE)) {
             has_filter = true;
+            free(rule->role);
             rule->role = string_copy(value);
+            if (rule_check_flag(rule, RULE_ROLE_VALID)) regfree(&rule->role_regex);
+            rule_clear_flag(rule, RULE_ROLE_VALID);
             if (exclusion) rule_set_flag(rule, RULE_ROLE_EXCLUDE);
-            if (regcomp(&rule->role_regex, value, REG_EXTENDED) == 0) {
+            else rule_clear_flag(rule, RULE_ROLE_EXCLUDE);
+            if (pattern_compile(rsp, &rule->role_regex, key, value)) {
                 rule_set_flag(rule, RULE_ROLE_VALID);
             } else {
                 daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
@@ -2908,9 +2959,13 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
             }
         } else if (string_equals(key, ARGUMENT_RULE_KEY_SUBROLE)) {
             has_filter = true;
+            free(rule->subrole);
             rule->subrole = string_copy(value);
+            if (rule_check_flag(rule, RULE_SUBROLE_VALID)) regfree(&rule->subrole_regex);
+            rule_clear_flag(rule, RULE_SUBROLE_VALID);
             if (exclusion) rule_set_flag(rule, RULE_SUBROLE_EXCLUDE);
-            if (regcomp(&rule->subrole_regex, value, REG_EXTENDED) == 0) {
+            else rule_clear_flag(rule, RULE_SUBROLE_EXCLUDE);
+            if (pattern_compile(rsp, &rule->subrole_regex, key, value)) {
                 rule_set_flag(rule, RULE_SUBROLE_VALID);
             } else {
                 daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
@@ -2947,17 +3002,15 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
         } else if (string_equals(key, ARGUMENT_RULE_KEY_GRID)) {
             if (exclusion) unsupported_exclusion = key;
 
-            if ((sscanf(value, ARGUMENT_RULE_VALUE_GRID,
-                        &rule->effects.grid[0], &rule->effects.grid[1],
-                        &rule->effects.grid[2], &rule->effects.grid[3],
-                        &rule->effects.grid[4], &rule->effects.grid[5]) != 6)) {
+            if (!parse_grid(value, rule->effects.grid)) {
                 daemon_fail(rsp, "invalid value '%s' for key '%s'\n", value, key);
                 did_parse = false;
             }
         } else if (string_equals(key, ARGUMENT_RULE_KEY_OPACITY)) {
             if (exclusion) unsupported_exclusion = key;
 
-            if ((sscanf(value, "%f", &rule->effects.opacity) == 1) && (in_range_ii(rule->effects.opacity, 0.0f, 1.0f))) {
+            int consumed = 0;
+            if (sscanf(value, "%f%n", &rule->effects.opacity, &consumed) == 1 && !value[consumed] && isfinite(rule->effects.opacity) && in_range_ii(rule->effects.opacity, 0.0f, 1.0f)) {
                 rule_effects_set_flag(&rule->effects, RULE_OPACITY);
             } else {
                 daemon_fail(rsp, "invalid value '%s' for key '%s'\n", value, key);
@@ -3141,19 +3194,24 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)
 
             if (string_equals(key, ARGUMENT_SIGNAL_KEY_LABEL)) {
                 if (exclusion) unsupported_exclusion = key;
+                free(signal.label);
                 signal.label = string_copy(value);
             } else if (string_equals(key, ARGUMENT_SIGNAL_KEY_APP)) {
+                free(signal.app);
                 signal.app = string_copy(value);
+                if (signal.app_regex_valid) regfree(&signal.app_regex);
                 signal.app_regex_exclude = exclusion;
-                signal.app_regex_valid = regcomp(&signal.app_regex, value, REG_EXTENDED) == 0;
+                signal.app_regex_valid = pattern_compile(rsp, &signal.app_regex, key, value);
                 if (!signal.app_regex_valid) {
                     daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
                     did_parse = false;
                 }
             } else if (string_equals(key, ARGUMENT_SIGNAL_KEY_TITLE)) {
+                free(signal.title);
                 signal.title = string_copy(value);
+                if (signal.title_regex_valid) regfree(&signal.title_regex);
                 signal.title_regex_exclude = exclusion;
-                signal.title_regex_valid = regcomp(&signal.title_regex, value, REG_EXTENDED) == 0;
+                signal.title_regex_valid = pattern_compile(rsp, &signal.title_regex, key, value);
                 if (!signal.title_regex_valid) {
                     daemon_fail(rsp, "invalid regex pattern '%s' for key '%s'\n", value, key);
                     did_parse = false;
@@ -3173,6 +3231,7 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)
                 if (exclusion) unsupported_exclusion = key;
 
                 has_command = true;
+                free(signal.command);
                 signal.command = string_copy(value);
             } else if (string_equals(key, ARGUMENT_SIGNAL_KEY_EVENT)) {
                 if (exclusion) unsupported_exclusion = key;
