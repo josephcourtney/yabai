@@ -1,4 +1,5 @@
 #include "osax/protocol.h"
+#include "osax/platform.h"
 #include "sa.h"
 
 extern int csr_get_active_config(uint32_t *config);
@@ -190,7 +191,7 @@ static int scripting_addition_check(void)
         NSBundle *payload_bundle = [NSBundle bundleWithPath:payload_path];
         NSString *ns_version = [payload_bundle objectForInfoDictionaryKey:@"CFBundleVersion"];
 
-        bool status = string_equals([ns_version UTF8String], OSAX_VERSION);
+        bool status = [ns_version isKindOfClass:[NSString class]] && string_equals([ns_version UTF8String], OSAX_VERSION);
         result = status ? 0 : 1;
     } else {
         result = 1;
@@ -400,6 +401,12 @@ int scripting_addition_load(void)
     if (!scripting_addition_is_sip_friendly()) {
         warn("yabai: System Integrity Protection: Filesystem Protections and Debugging Restrictions must be disabled!\n");
         notify("scripting-addition", "System Integrity Protection: Filesystem Protections and Debugging Restrictions must be disabled!");
+        result = 1;
+        goto out;
+    }
+
+    if (!sa_platform_local()) {
+        warn("yabai: scripting-addition unsupported OS build/architecture\n");
         result = 1;
         goto out;
     }

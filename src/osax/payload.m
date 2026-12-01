@@ -26,6 +26,8 @@
 
 #include "common.h"
 #include "protocol.h"
+#include "platform.h"
+#include "pattern_scan.h"
 #include "../misc/socket_io.h"
 #include <pwd.h>
 
@@ -133,91 +135,95 @@ static Class dump_class_info_by_name(const char *name)
     return c;
 }
 
-static uint64_t static_base_address(void)
+static uint64_t text_start, text_end;
+
+static bool init_text_range(uint64_t *base)
 {
-    const struct segment_command_64 *command = getsegbyname("__TEXT");
-    uint64_t addr = command->vmaddr;
-    return addr;
+    const struct mach_header *header=_dyld_get_image_header(0);
+    if(!header || header->magic!=MH_MAGIC_64) return false;
+#if defined(__arm64__)
+    if(header->cputype!=CPU_TYPE_ARM64) return false;
+#elif defined(__x86_64__)
+    if(header->cputype!=CPU_TYPE_X86_64) return false;
+#endif
+    const struct mach_header_64 *mh=(const struct mach_header_64 *)header;
+    const struct segment_command_64 *segment=getsegbynamefromheader_64(mh,"__TEXT");
+    const struct section_64 *section=getsectbynamefromheader_64(mh,"__TEXT","__text");
+    if(!segment || !section || !(segment->initprot&VM_PROT_EXECUTE) ||
+       !(segment->initprot&VM_PROT_READ) || !section->size ||
+       section->addr<segment->vmaddr || section->addr-segment->vmaddr>segment->vmsize ||
+       section->size>segment->vmsize-(section->addr-segment->vmaddr)) return false;
+    *base=(uint64_t)(uintptr_t)header;
+    uint64_t delta=section->addr-segment->vmaddr;
+    if(delta>UINT64_MAX-*base || section->size>UINT64_MAX-(*base+delta)) return false;
+    text_start=*base+delta; text_end=text_start+section->size;
+    return true;
 }
 
-static uint64_t image_slide(void)
+static uint64_t hex_find_seq(uint64_t start,const char *pattern)
 {
-    char path[1024];
-    uint32_t size = sizeof(path);
-
-    if (_NSGetExecutablePath(path, &size) != 0) {
-        return -1;
-    }
-
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        if (strcmp(_dyld_get_image_name(i), path) == 0) {
-            return _dyld_get_image_vmaddr_slide(i);
-        }
-    }
-
-    return 0;
+    if(start<text_start || start>=text_end || !pattern) return 0;
+    uint64_t available=text_end-start;
+    if(available>0x1286a0) available=0x1286a0;
+    size_t offset;
+#if defined(__arm64__)
+    if(start&3) return 0;
+    size_t step=4;
+#else
+    size_t step=1;
+#endif
+    if(!sa_unique_pattern((const unsigned char *)(uintptr_t)start,(size_t)available,pattern,step,&offset)) return 0;
+    return start+offset;
 }
 
-static uint64_t hex_find_seq(uint64_t baddr, const char *c_pattern)
+static bool readable_image_slot(uint64_t address)
 {
-    if (!baddr || !c_pattern) return 0;
-
-    uint64_t addr = baddr;
-    uint64_t pattern_length = (strlen(c_pattern) + 1) / 3;
-    char buffer_a[pattern_length];
-    char buffer_b[pattern_length];
-    memset(buffer_a, 0, sizeof(buffer_a));
-    memset(buffer_b, 0, sizeof(buffer_b));
-
-    char *pattern = (char *) c_pattern + 1;
-    for (int i = 0; i < pattern_length; ++i) {
-        char c = pattern[-1];
-        if (c == '?') {
-            buffer_b[i] = 1;
-        } else {
-            int temp = c <= '9' ? 0 : 9;
-            temp = (temp + c) << 0x4;
-            c = pattern[0];
-            int temp2 = c <= '9' ? 0xd0 : 0xc9;
-            buffer_a[i] = temp2 + c + temp;
-        }
-        pattern += 3;
+    if(!address || address%sizeof(id)) return false;
+    const struct mach_header_64 *mh=(const struct mach_header_64 *)_dyld_get_image_header(0);
+    const struct segment_command_64 *text=getsegbynamefromheader_64(mh,"__TEXT");
+    if(!text) return false;
+    const char *segments[]={"__DATA","__DATA_CONST","__AUTH","__AUTH_CONST"};
+    uint64_t base=(uint64_t)(uintptr_t)mh;
+    for(size_t i=0;i<sizeof segments/sizeof segments[0];++i) {
+        const struct segment_command_64 *seg=getsegbynamefromheader_64(mh,segments[i]);
+        if(!seg || !(seg->initprot&VM_PROT_READ) || seg->vmaddr<text->vmaddr ||
+           seg->vmsize<sizeof(id)) continue;
+        uint64_t delta=seg->vmaddr-text->vmaddr;
+        if(delta>UINT64_MAX-base) continue;
+        uint64_t start=base+delta;
+        if(address>=start && address-start<=seg->vmsize-sizeof(id)) return true;
     }
+    return false;
+}
 
-loop:
-    for (int counter = 0; counter < pattern_length; ++counter) {
-        if ((buffer_b[counter] == 0) && (((char *)addr)[counter] != buffer_a[counter])) {
-            addr = (uint64_t)((char *)addr + 1);
-            if (addr - baddr < 0x1286a0) {
-                goto loop;
-            } else {
-                return 0;
-            }
-        }
-    }
-
-    return addr;
+static id read_image_object(uint64_t address)
+{
+    if(!readable_image_slot(address)) return nil;
+    id value=nil;
+    memcpy(&value,(const void *)(uintptr_t)address,sizeof value);
+    return [value retain];
 }
 
 #if __arm64__
-uint64_t decode_adrp_add(uint64_t addr, uint64_t offset)
+static uint64_t decode_adrp_add(uint64_t addr)
 {
-    uint32_t adrp_instr = *(uint32_t *) addr;
-
-    uint32_t immlo = (0x60000000 & adrp_instr) >> 29;
-    uint32_t immhi = (0xffffe0 & adrp_instr) >> 3;
-
-    int32_t value = (immhi | immlo) << 12;
-    int64_t value_64 = value;
-
-    uint32_t add_instr = *(uint32_t *) (addr + 4);
-    uint64_t imm12 = (add_instr & 0x3ffc00) >> 10;
-
-    if (add_instr & 0xc00000) {
-        imm12 <<= 12;
-    }
-
-    return (offset & 0xfffffffffffff000) + value_64 + imm12;
+    if(addr<text_start || addr>text_end || text_end-addr<8 || (addr&3)) return 0;
+    uint32_t adrp,add;
+    memcpy(&adrp,(const void *)(uintptr_t)addr,4);
+    memcpy(&add,(const void *)(uintptr_t)(addr+4),4);
+    if((adrp&0x9f000000)!=0x90000000 || (add&0xff800000)!=0x91000000 ||
+       (adrp&31)!=((add>>5)&31) || (adrp&31)!=(add&31)) return 0;
+    uint32_t imm=((adrp>>5)&0x7ffff)<<2 | ((adrp>>29)&3);
+    int64_t pages=(imm&0x100000)?(int64_t)imm-0x200000:imm;
+    int64_t delta=pages*4096;
+    uint64_t page=addr&~UINT64_C(4095);
+    uint64_t addend=(add>>10)&0xfff;
+    if(add&(1u<<22)) addend<<=12;
+    if(delta<0 && (uint64_t)(-delta)>page) return 0;
+    if(delta>0 && (uint64_t)delta>UINT64_MAX-page) return 0;
+    uint64_t target=delta<0?page-(uint64_t)(-delta):page+(uint64_t)delta;
+    if(addend>UINT64_MAX-target) return 0;
+    return target+addend;
 }
 #endif
 
@@ -281,9 +287,14 @@ static bool verify_os_version(NSOperatingSystemVersion os_version)
 static void init_instances()
 {
     NSOperatingSystemVersion os_version = [[NSProcessInfo processInfo] operatingSystemVersion];
-    if (!verify_os_version(os_version)) return;
+    if (!sa_platform_local() || !verify_os_version(os_version)) {
+        NSLog(@"[yabai-sa] unsupported exact build/architecture; private operations disabled");
+        return;
+    }
 
-    uint64_t baseaddr = static_base_address() + image_slide();
+    uint64_t baseaddr;
+    if(!init_text_range(&baseaddr)) return;
+    platform_admitted=true;
 
     uint64_t dock_spaces_addr = hex_find_seq(baseaddr + get_dock_spaces_offset(os_version), get_dock_spaces_pattern(os_version));
     if (dock_spaces_addr == 0) {
@@ -293,11 +304,11 @@ static void init_instances()
 #ifdef __x86_64__
         uint32_t dock_spaces_offset = *(int32_t *)dock_spaces_addr;
         NSLog(@"[yabai-sa] (0x%llx) dock.spaces found at address 0x%llX (0x%llx)", baseaddr, dock_spaces_addr, dock_spaces_addr - baseaddr);
-        dock_spaces = [(*(id *)(dock_spaces_addr + dock_spaces_offset + 0x4)) retain];
+        dock_spaces = read_image_object(dock_spaces_addr + (int32_t)dock_spaces_offset + 0x4);
 #elif __arm64__
-        uint64_t dock_spaces_offset = decode_adrp_add(dock_spaces_addr, dock_spaces_addr - baseaddr);
+        uint64_t dock_spaces_offset = decode_adrp_add(dock_spaces_addr);
         NSLog(@"[yabai-sa] (0x%llx) dock.spaces found at address 0x%llX (0x%llx)", baseaddr, dock_spaces_offset, dock_spaces_offset - baseaddr);
-        dock_spaces = [(*(id *)(baseaddr + dock_spaces_offset)) retain];
+        dock_spaces = read_image_object(dock_spaces_offset);
 #endif
     }
 
@@ -309,11 +320,11 @@ static void init_instances()
 #ifdef __x86_64__
         uint32_t dppm_offset = *(int32_t *)dppm_addr;
         NSLog(@"[yabai-sa] (0x%llx) dppm found at address 0x%llX (0x%llx)", baseaddr, dppm_addr, dppm_addr - baseaddr);
-        dp_desktop_picture_manager = [(*(id *)(dppm_addr + dppm_offset + 0x4)) retain];
+        dp_desktop_picture_manager = read_image_object(dppm_addr + (int32_t)dppm_offset + 0x4);
 #elif __arm64__
-        uint64_t dppm_offset = decode_adrp_add(dppm_addr, dppm_addr - baseaddr);
+        uint64_t dppm_offset = decode_adrp_add(dppm_addr);
         NSLog(@"[yabai-sa] (0x%llx) dppm found at address 0x%llX (0x%llx)", baseaddr, dppm_offset, dppm_offset - baseaddr);
-        dp_desktop_picture_manager = [(*(id *)(baseaddr + dppm_offset)) retain];
+        dp_desktop_picture_manager = read_image_object(dppm_offset);
 #endif
 
         //
@@ -328,11 +339,11 @@ static void init_instances()
 
 #ifdef __x86_64__
         if (dp_desktop_picture_manager == nil) {
-            dp_desktop_picture_manager = [(*(id *)(dppm_addr + dppm_offset + 0x4 - 0x8)) retain];
+            dp_desktop_picture_manager = read_image_object(dppm_addr + (int32_t)dppm_offset + 0x4 - 0x8);
         }
 #elif __arm64__
         if (dp_desktop_picture_manager == nil) {
-            dp_desktop_picture_manager = [(*(id *)(baseaddr + dppm_offset - 0x8)) retain];
+            if (dppm_offset >= 8) dp_desktop_picture_manager = read_image_object(dppm_offset - 8);
         }
 #endif
     }
@@ -389,22 +400,12 @@ static void init_instances()
 #endif
     }
 
-    animation_time_addr = hex_find_seq(baseaddr + get_fix_animation_offset(os_version), get_fix_animation_pattern(os_version));
-    if (animation_time_addr == 0x0) {
-        NSLog(@"[yabai-sa] failed to get pointer to animation-time..");
-    } else {
-        NSLog(@"[yabai-sa] (0x%llx) animation_time_addr found at address 0x%llX (0x%llx)", baseaddr, animation_time_addr, animation_time_addr - baseaddr);
-        if (vm_protect(mach_task_self(), page_align(animation_time_addr), vm_page_size, 0, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) == KERN_SUCCESS) {
-#ifdef __x86_64__
-            *(uint64_t *) animation_time_addr = 0x660fefc0660fefc0;
-#elif __arm64__
-            *(uint32_t *) animation_time_addr = 0x2f00e400;
-#endif
-            vm_protect(mach_task_self(), page_align(animation_time_addr), vm_page_size, 0, VM_PROT_READ | VM_PROT_EXECUTE);
-        } else {
-            NSLog(@"[yabai-sa] animation_time_addr vm_protect failed; unable to patch instruction!");
-        }
-    }
+    uint64_t animation_candidate=hex_find_seq(baseaddr+get_fix_animation_offset(os_version),get_fix_animation_pattern(os_version));
+    // A unique signature does not establish safe executable modification.
+    // Preserve native animation and do not advertise an unqualified patch.
+    animation_time_addr=0;
+    if(animation_candidate) NSLog(@"[yabai-sa] animation patch candidate found; patch disabled pending qualification");
+
 }
 
 static inline id get_ivar_value(id instance, const char *name)
@@ -613,11 +614,13 @@ static void do_window_scale(char *message)
     if (!wid) return;
 
     CGRect frame = {};
-    SLSGetWindowBounds(SLSMainConnectionID(), wid, &frame);
+    if (SLSGetWindowBounds(SLSMainConnectionID(), wid, &frame)!=kCGErrorSuccess ||
+        !isfinite(frame.size.width) || !isfinite(frame.size.height) ||
+        frame.size.width<=0 || frame.size.height<=0) return;
     CGAffineTransform original_transform = CGAffineTransformMakeTranslation(-frame.origin.x, -frame.origin.y);
 
     CGAffineTransform current_transform;
-    SLSGetWindowTransform(SLSMainConnectionID(), wid, &current_transform);
+    if(SLSGetWindowTransform(SLSMainConnectionID(), wid, &current_transform)!=kCGErrorSuccess) return;
 
     if (CGAffineTransformEqualToTransform(current_transform, original_transform)) {
         float dx, dy, dw, dh;
@@ -626,8 +629,9 @@ static void do_window_scale(char *message)
         unpack(dw);
         unpack(dh);
 
-        int target_width  = dw / 4;
-        int target_height = target_width / (frame.size.width/frame.size.height);
+        double target_width = dw / 4.0;
+        double target_height = target_width / (frame.size.width/frame.size.height);
+        if (!isfinite(target_height) || target_width<1 || target_height<1) return;
 
         float x_scale = frame.size.width/target_width;
         float y_scale = frame.size.height/target_height;

@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <unistd.h>
+#include "platform.h"
 
 #ifdef __arm64__
 #include <ptrauth.h>
@@ -120,7 +121,12 @@ static pid_t get_dock_pid(void)
 
 int main(int argc, char **argv)
 {
-    int result = 0;
+    if (argc != 1 || !sa_platform_local()) {
+        fprintf(stderr, "unsupported loader invocation or OS build\n");
+        return 1;
+    }
+    (void)argv;
+    int result = 1;
     mach_port_t task = 0;
     thread_act_t thread = 0;
     mach_vm_address_t code = 0;
@@ -281,5 +287,7 @@ terminate:
         fprintf(stderr, "failed to terminate remote thread: %s\n", mach_error_string(error));
     }
 
+    if(thread) mach_port_deallocate(mach_task_self(),thread);
+    if(task) mach_port_deallocate(mach_task_self(),task);
     return result;
 }
