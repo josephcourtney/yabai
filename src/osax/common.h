@@ -4,7 +4,14 @@
 #define SA_SOCKET_PATH_FMT "/tmp/yabai-sa_%s.socket"
 #define SA_SOCKET_BUFF_LEN 0x1000
 
-#define OSAX_VERSION                "2.1.31"
+#define OSAX_VERSION                "2.1.32"
+#define SA_OPCODE_ENVELOPE          0x40
+#define SA_WIRE_REVISION            0x32
+#define SA_ACK_ACCEPTED             0x01
+#define SA_ACK_REFUSED              0x02
+#define SA_ACK_UNCONFIRMED          0x03
+#define SA_OPERATION_MS             1000
+#define SA_HANDSHAKE_MS             2000
 
 #define OSAX_ATTRIB_DOCK_SPACES     0x01
 #define OSAX_ATTRIB_DPPM            0x02

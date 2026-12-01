@@ -25,6 +25,9 @@
 #include <stdio.h>
 
 #include "common.h"
+#include "protocol.h"
+#include "../misc/socket_io.h"
+#include <pwd.h>
 
 #ifdef __x86_64__
 #include "x64_payload.m"
@@ -805,20 +808,20 @@ static void do_window_focus(char *message)
     ((focus_window_call) set_front_window_fp)(window_psn, wid);
 }
 
-static void do_window_shadow(char *message)
+static bool do_window_shadow(char *message)
 {
     uint32_t wid;
     unpack(wid);
-    if (!wid) return;
+    if (!wid) return false;
 
     bool value;
     unpack(value);
 
     uint64_t tags = (1 << 3);
     if (value == 1) {
-        SLSClearWindowTags(SLSMainConnectionID(), wid, &tags, 64);
+        return SLSClearWindowTags(SLSMainConnectionID(), wid, &tags, 64) == kCGErrorSuccess;
     } else {
-        SLSSetWindowTags(SLSMainConnectionID(), wid, &tags, 64);
+        return SLSSetWindowTags(SLSMainConnectionID(), wid, &tags, 64) == kCGErrorSuccess;
     }
 }
 
@@ -942,7 +945,7 @@ static void do_window_move_to_space(char *message)
     CFRelease(window_list_ref);
 }
 
-static void do_handshake(int sockfd)
+static uint32_t payload_attributes(void)
 {
     uint32_t attrib = 0;
 
@@ -954,6 +957,12 @@ static void do_handshake(int sockfd)
     if (set_front_window_fp)               attrib |= OSAX_ATTRIB_SET_WINDOW;
     if (animation_time_addr)               attrib |= OSAX_ATTRIB_ANIM_TIME;
 
+    return attrib;
+}
+
+static void do_handshake(int sockfd, uint64_t deadline)
+{
+    uint32_t attrib = payload_attributes();
     char bytes[BUFSIZ] = {};
     int version_length = strlen(OSAX_VERSION);
     int attrib_length = sizeof(uint32_t);
@@ -964,16 +973,13 @@ static void do_handshake(int sockfd)
     bytes[version_length] = '\0';
     bytes[bytes_length] = '\n';
 
-    send(sockfd, bytes, bytes_length+1, 0);
+    ipc_write_exact(sockfd, bytes, bytes_length+1, deadline);
 }
 
-static void handle_message(int sockfd, char *message)
+static unsigned char handle_message(char *message)
 {
     enum sa_opcode op = *message++;
     switch (op) {
-    case SA_OPCODE_HANDSHAKE: {
-        do_handshake(sockfd);
-    } break;
     case SA_OPCODE_SPACE_FOCUS: {
         do_space_focus(message);
     } break;
@@ -1002,8 +1008,8 @@ static void handle_message(int sockfd, char *message)
         do_window_sticky(message);
     } break;
     case SA_OPCODE_WINDOW_SHADOW: {
-        do_window_shadow(message);
-    } break;
+        return do_window_shadow(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+    }
     case SA_OPCODE_WINDOW_FOCUS: {
         do_window_focus(message);
     } break;
@@ -1028,46 +1034,43 @@ static void handle_message(int sockfd, char *message)
     case SA_OPCODE_WINDOW_TO_SPACE: {
         do_window_move_to_space(message);
     } break;
+    default: return SA_ACK_REFUSED;
     }
+    // Accepted means the validated handler returned, not verified convergence.
+    return SA_ACK_ACCEPTED;
 }
 
-static inline bool read_message(int sockfd, char *message)
+static void payload_serve(int fd)
 {
-    int bytes_read    = 0;
-    int bytes_to_read = 0;
-
-    if (read(sockfd, &bytes_to_read, sizeof(int16_t)) == sizeof(int16_t)) {
-        if (bytes_to_read >= SA_SOCKET_BUFF_LEN) return false;
-        if (bytes_to_read <= 0)                  return false;
-
-        do {
-            int cur_read = read(sockfd, message+bytes_read, bytes_to_read-bytes_read);
-            if (cur_read <= 0) break;
-
-            bytes_read += cur_read;
-        } while (bytes_read < bytes_to_read);
-
-        return bytes_read == bytes_to_read;
+    if(!ipc_prepare_socket(fd)) return;
+    uid_t uid; gid_t group;
+    if(getpeereid(fd,&uid,&group)!=0 || (uid!=geteuid() && uid!=0)) return;
+    uint64_t deadline=ipc_now_ms()+SA_OPERATION_MS;
+    uint16_t size;
+    unsigned char body[SA_SOCKET_BUFF_LEN];
+    if(!ipc_read_exact(fd,&size,2,deadline) || !size || size>sizeof body-2 ||
+       !ipc_read_exact(fd,body,size,deadline)) return;
+    if(size==1 && body[0]==SA_OPCODE_HANDSHAKE) { do_handshake(fd,deadline); return; }
+    unsigned char result=SA_ACK_REFUSED;
+    if(uid==geteuid() && size>=3 && body[0]==SA_OPCODE_ENVELOPE &&
+       body[1]==SA_WIRE_REVISION && sa_command_valid(body+2,size-2)) {
+        uint32_t required=sa_required_attributes(body[2]);
+        if((payload_attributes()&required)==required && ipc_now_ms()<deadline)
+            result=handle_message((char *)body+2);
     }
-
-    return false;
+    ipc_write_exact(fd,&result,1,deadline);
 }
 
 static void *handle_connection(void *unused)
 {
+    (void)unused;
     for (;;) {
-        int sockfd = accept(daemon_sockfd, NULL, 0);
-        if (sockfd == -1) continue;
-
-        char message[SA_SOCKET_BUFF_LEN];
-        if (read_message(sockfd, message)) {
-            handle_message(sockfd, message);
-        }
-
-        shutdown(sockfd, SHUT_RDWR);
-        close(sockfd);
+        int fd=accept(daemon_sockfd,NULL,NULL);
+        if(fd<0) { if(errno!=EINTR) usleep(10000); continue; }
+        @autoreleasepool { payload_serve(fd); }
+        shutdown(fd,SHUT_RDWR);
+        close(fd);
     }
-
     return NULL;
 }
 
@@ -1083,32 +1086,14 @@ static TABLE_COMPARE_FUNC(compare_wid)
 
 static bool start_daemon(char *socket_path)
 {
-    struct sockaddr_un socket_address;
-    socket_address.sun_family = AF_UNIX;
-    snprintf(socket_address.sun_path, sizeof(socket_address.sun_path), "%s", socket_path);
-    unlink(socket_path);
-
-    if ((daemon_sockfd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1) {
-        return false;
-    }
-
-    if (bind(daemon_sockfd, (struct sockaddr *) &socket_address, sizeof(socket_address)) == -1) {
-        return false;
-    }
-
-    if (chmod(socket_path, 0600) != 0) {
-        return false;
-    }
-
-    if (listen(daemon_sockfd, SOMAXCONN) == -1) {
-        return false;
-    }
-
+    daemon_sockfd=ipc_listen(socket_path,16);
+    if(daemon_sockfd<0) return false;
     init_instances();
-    pthread_mutex_init(&window_fade_lock, NULL);
-    table_init(&window_fade_table, 150, hash_wid, compare_wid);
-    pthread_create(&daemon_thread, NULL, &handle_connection, NULL);
-
+    pthread_mutex_init(&window_fade_lock,NULL);
+    table_init(&window_fade_table,150,hash_wid,compare_wid);
+    if(pthread_create(&daemon_thread,NULL,&handle_connection,NULL)!=0) {
+        close(daemon_sockfd); unlink(socket_path); return false;
+    }
     return true;
 }
 
@@ -1117,11 +1102,9 @@ void load_payload(void)
 {
     NSLog(@"[yabai-sa] loaded payload..");
 
-    const char *user = getenv("USER");
-    if (!user) {
-        NSLog(@"[yabai-sa] could not get 'env USER'! abort..");
-        return;
-    }
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw || !geteuid()) return;
+    const char *user = pw->pw_name;
 
     char socket_file[255];
     snprintf(socket_file, sizeof(socket_file), SA_SOCKET_PATH_FMT, user);

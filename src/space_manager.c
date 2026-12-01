@@ -697,6 +697,10 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list
         SLSMoveWindowsToManagedSpace(g_connection, window_list_ref, sid);
         CFRelease(window_list_ref);
     } else if (!scripting_addition_move_window_list_to_space(sid, window_list, window_count)) {
+        if (scripting_addition_last_result() == SA_RESULT_UNCONFIRMED) {
+            debug("Space list transfer unconfirmed; no second backend attempted\n");
+            return;
+        }
         SLSSpaceSetCompatID(g_connection, sid, 0x79616265);
         SLSSetWindowListWorkspace(g_connection, window_list, window_count, 0x79616265);
         SLSSpaceSetCompatID(g_connection, sid, 0x0);
@@ -718,6 +722,10 @@ void space_manager_move_window_to_space(uint64_t sid, struct window *window)
         SLSMoveWindowsToManagedSpace(g_connection, window_list_ref, sid);
         CFRelease(window_list_ref);
     } else if (!scripting_addition_move_window_to_space(sid, window->id)) {
+        if (scripting_addition_last_result() == SA_RESULT_UNCONFIRMED) {
+            debug("Space transfer unconfirmed; no second backend attempted\n");
+            return;
+        }
         SLSSpaceSetCompatID(g_connection, sid, 0x79616265);
         SLSSetWindowListWorkspace(g_connection, &window->id, 1, 0x79616265);
         SLSSpaceSetCompatID(g_connection, sid, 0x0);

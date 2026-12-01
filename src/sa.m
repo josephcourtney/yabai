@@ -1,3 +1,4 @@
+#include "osax/protocol.h"
 #include "sa.h"
 
 extern int csr_get_active_config(uint32_t *config);
@@ -142,6 +143,9 @@ static void scripting_addition_restart_dock(void)
     [dock makeObjectsPerformSelector:@selector(terminate)];
 }
 
+static uid_t sa_expected_uid;
+static bool sa_expected_uid_set;
+
 static bool scripting_addition_set_socket_path(void)
 {
     const char *sudo_uid = getenv("SUDO_UID");
@@ -149,13 +153,19 @@ static bool scripting_addition_set_socket_path(void)
     uid_t uid = getuid();
     assert(uid == 0);
 
-    if (sudo_uid == NULL)                  return false;
-    if (sscanf(sudo_uid, "%u", &uid) != 1) return false;
+    if (!sudo_uid || !*sudo_uid) return false;
+    char *end;
+    errno = 0;
+    unsigned long parsed = strtoul(sudo_uid, &end, 10);
+    if (errno || *end || parsed == 0 || parsed > UINT32_MAX) return false;
+    uid = (uid_t)parsed;
 
     struct passwd *pw = getpwuid(uid);
     if (!pw) return false;
 
     snprintf(g_sa_socket_file, sizeof(g_sa_socket_file), SA_SOCKET_PATH_FMT, pw->pw_name);
+    sa_expected_uid = uid;
+    sa_expected_uid_set = true;
     return true;
 }
 
@@ -236,34 +246,39 @@ cleanup:
     return 2;
 }
 
+static int scripting_addition_connect(uint64_t deadline)
+{
+    uid_t uid = sa_expected_uid_set ? sa_expected_uid : geteuid();
+    struct stat st;
+    if (lstat(g_sa_socket_file, &st) != 0 || !S_ISSOCK(st.st_mode) ||
+        st.st_uid != uid || (st.st_mode & 077)) return -1;
+    int fd = ipc_connect(g_sa_socket_file, deadline);
+    if (fd >= 0 && !ipc_peer_is(fd, uid)) { socket_close(fd); return -1; }
+    return fd;
+}
+
 static bool scripting_addition_request_handshake(char *version, uint32_t *attrib)
 {
-    int sockfd;
+    unsigned char rsp[SA_SOCKET_BUFF_LEN];
+    unsigned char bytes[3] = {1, 0, SA_OPCODE_HANDSHAKE};
+    uint64_t deadline = ipc_now_ms() + SA_HANDSHAKE_MS;
+    int fd = scripting_addition_connect(deadline);
+    if (fd < 0) return false;
     bool result = false;
-    char rsp[BUFSIZ] = {0};
-    char bytes[SA_SOCKET_BUFF_LEN] = { 0x01, 0x00, SA_OPCODE_HANDSHAKE };
-
-    if (socket_open(&sockfd)) {
-        if (socket_connect(sockfd, g_sa_socket_file)) {
-            if (send(sockfd, bytes, 3, 0) != -1) {
-                int length = recv(sockfd, rsp, sizeof(rsp)-1, 0);
-                if (length <= 0) goto out;
-
-                char *zero = rsp;
-                while (*zero != '\0') ++zero;
-
-                assert(*zero == '\0');
-                memcpy(version, rsp, zero - rsp + 1);
-                memcpy(attrib, zero+1, sizeof(uint32_t));
-
-                result = true;
+    if (ipc_write_exact(fd, bytes, sizeof bytes, deadline)) {
+        shutdown(fd, SHUT_WR);
+        size_t size = 0;
+        while (size < sizeof rsp) {
+            ssize_t n = ipc_recv(fd, rsp+size, sizeof rsp-size, deadline);
+            if (n < 0) break;
+            if (!n) {
+                result = sa_handshake_parse(rsp,size,version,SA_SOCKET_BUFF_LEN,attrib);
+                break;
             }
+            size += (size_t)n;
         }
-
-out:
-        socket_close(sockfd);
     }
-
+    socket_close(fd);
     return result;
 }
 
@@ -408,6 +423,8 @@ int scripting_addition_load(void)
 
     if (scripting_addition_set_socket_path()) {
         result = scripting_addition_perform_validation();
+    } else {
+        result = 1;
     }
 
 out:
@@ -425,12 +442,9 @@ out:
 //
 int scripting_addition_status(void)
 {
-    char *user = getenv("USER");
-    if (!user) {
-        fprintf(stdout, "scripting-addition: cannot check -- 'env USER' not set\n");
-        return 1;
-    }
-    snprintf(g_sa_socket_file, sizeof(g_sa_socket_file), SA_SOCKET_PATH_FMT, user);
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw) return 1;
+    snprintf(g_sa_socket_file, sizeof(g_sa_socket_file), SA_SOCKET_PATH_FMT, pw->pw_name);
 
     uint32_t attrib = 0;
     char version[SA_SOCKET_BUFF_LEN] = {0};
@@ -454,28 +468,35 @@ int scripting_addition_status(void)
     return 0;
 }
 
-#define sa_payload_init() char bytes[SA_SOCKET_BUFF_LEN]; int16_t length = 1+sizeof(length)
-#define pack(v) memcpy(bytes+length, &v, sizeof(v)); length += sizeof(v)
-#define sa_payload_send(op) *(int16_t*)bytes = length-sizeof(length), bytes[sizeof(length)] = op, scripting_addition_send_bytes(bytes, length)
+// Old payloads do not recognize this envelope and cannot execute it.
+#define sa_payload_init() unsigned char bytes[SA_SOCKET_BUFF_LEN] = {0}; size_t length = 5; sa_last_result = SA_RESULT_REFUSED
+#define pack(v) do { if (sizeof(v) > sizeof(bytes)-length) return false; memcpy(bytes+length, &(v), sizeof(v)); length += sizeof(v); } while (0)
+#define sa_payload_send(op) (bytes[4] = (op), scripting_addition_send_bytes(bytes, length))
 
-static bool scripting_addition_send_bytes(char *bytes, int length)
+static _Thread_local enum sa_result sa_last_result = SA_RESULT_REFUSED;
+enum sa_result scripting_addition_last_result(void) { return sa_last_result; }
+
+static bool scripting_addition_send_bytes(unsigned char *bytes, size_t length)
 {
-    int sockfd;
-    char dummy;
-    bool result = false;
-
-    if (socket_open(&sockfd)) {
-        if (socket_connect(sockfd, g_sa_socket_file)) {
-            if (send(sockfd, bytes, length, 0) != -1) {
-                recv(sockfd, &dummy, 1, 0);
-                result = true;
-            }
+    sa_last_result = SA_RESULT_REFUSED;
+    if (length<5 || length>SA_SOCKET_BUFF_LEN || !sa_command_valid(bytes+4,length-4)) return false;
+    uint16_t body_length=(uint16_t)(length-2);
+    memcpy(bytes,&body_length,2);
+    bytes[2]=SA_OPCODE_ENVELOPE; bytes[3]=SA_WIRE_REVISION;
+    uint64_t deadline=ipc_now_ms()+SA_OPERATION_MS;
+    int fd=scripting_addition_connect(deadline);
+    if(fd<0) return false;
+    sa_last_result=SA_RESULT_UNCONFIRMED;
+    if(ipc_write_exact(fd,bytes,length,deadline)) {
+        shutdown(fd,SHUT_WR);
+        unsigned char ack, extra;
+        if(ipc_read_exact(fd,&ack,1,deadline) && ipc_recv(fd,&extra,1,deadline)==0) {
+            if(ack==SA_ACK_ACCEPTED) sa_last_result=SA_RESULT_ACCEPTED;
+            else if(ack==SA_ACK_REFUSED) sa_last_result=SA_RESULT_REFUSED;
         }
-
-        socket_close(sockfd);
     }
-
-    return result;
+    socket_close(fd);
+    return sa_last_result==SA_RESULT_ACCEPTED;
 }
 
 bool scripting_addition_focus_space(uint64_t sid)
@@ -582,6 +603,8 @@ bool scripting_addition_scale_window(uint32_t wid, float x, float y, float w, fl
 
 bool scripting_addition_swap_window_proxy_in(struct window_animation *animation_list, int animation_count)
 {
+    sa_last_result = SA_RESULT_REFUSED;
+    if (!animation_list || animation_count <= 0 || animation_count > SA_SOCKET_BUFF_LEN / 4) return false;
     uint32_t dummy_wid = 0;
     sa_payload_init();
     pack(animation_count);
@@ -598,6 +621,8 @@ bool scripting_addition_swap_window_proxy_in(struct window_animation *animation_
 
 bool scripting_addition_swap_window_proxy_out(struct window_animation *animation_list, int animation_count)
 {
+    sa_last_result = SA_RESULT_REFUSED;
+    if (!animation_list || animation_count <= 0 || animation_count > SA_SOCKET_BUFF_LEN / 4) return false;
     uint32_t dummy_wid = 0;
     sa_payload_init();
     pack(animation_count);
@@ -624,6 +649,8 @@ bool scripting_addition_order_window(uint32_t a_wid, int order, uint32_t b_wid)
 extern int g_connection;
 bool scripting_addition_order_window_in(uint32_t *window_list, int window_count)
 {
+    sa_last_result = SA_RESULT_REFUSED;
+    if (!window_list || window_count <= 0 || window_count > SA_SOCKET_BUFF_LEN / 4) return false;
     uint32_t dummy_wid = 0;
     uint8_t ordered_in = 0;
 
@@ -642,6 +669,8 @@ bool scripting_addition_order_window_in(uint32_t *window_list, int window_count)
 
 bool scripting_addition_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count)
 {
+    sa_last_result = SA_RESULT_REFUSED;
+    if (!window_list || window_count <= 0 || window_count > SA_SOCKET_BUFF_LEN / 4) return false;
     sa_payload_init();
     pack(sid);
     pack(window_count);

@@ -10,6 +10,9 @@ int scripting_addition_load(void);
 int scripting_addition_uninstall(void);
 int scripting_addition_status(void);
 
+enum sa_result { SA_RESULT_REFUSED, SA_RESULT_ACCEPTED, SA_RESULT_UNCONFIRMED };
+enum sa_result scripting_addition_last_result(void);
+
 bool scripting_addition_create_space(uint64_t sid);
 bool scripting_addition_destroy_space(uint64_t sid);
 bool scripting_addition_focus_space(uint64_t sid);
