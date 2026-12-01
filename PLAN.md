@@ -31,14 +31,14 @@ Urgent narrow safety fixes are not blocked by diagnostics; avoid bundling observ
 
 ## 2. C0 + O0 — baseline and observability contract
 
-**Status (2026-12-01): source audit and tooling prepared; native qualification pending.** See [C0/O0 baseline report](docs/c0-o0-baseline.md), [provenance index](docs/c0-o0/provenance/) and [check registry](docs/c0-o0/check-registry.json).
+**Status (2026-12-01): source and native functional reference accepted; C1 may proceed.** See [native reference results](docs/c0-o0/native-reference-2026-12-01.md). Performance thresholds are provisional for the measured operational workload; quiet matched performance acceptance remains at Q2. See [C0/O0 baseline report](docs/c0-o0-baseline.md), [provenance index](docs/c0-o0/provenance/) and [check registry](docs/c0-o0/check-registry.json).
 
 - [x] Pin local and reviewed source heads; resolve 215 scheduled ledger references to full SHAs and available upstream hunk headers; map current overlap including R01–R05. Missing patch text explicitly marked; implementation batches must verify exact applicable hunks before porting. Keep historical artifacts.
 - [x] Document event-loop ownership, AX/SLS callbacks, tap/message/animation threads, queue and resource ownership, current repairs and MC probe generations, service identity, SA capability/version and native qualification scripts.
 - [x] Define independent capability/coverage matrix, initial invariant registry, predeclared comparison formulas and provisional internal resource caps; identify baseline-unmeasurable metrics.
 - [x] Adapt live benchmark and isolated native fixture harness (B09/B10/O04); add portable tests (13 pass in Linux). Implementation-dependent fake OS/clock, sanitizer and fuzz fixtures are staged in C1/C2/O1–O4.
-- [ ] Native: clean local `just test-local`, isolated case run, signed build, preflight and exact daemon identity; capture reference CPU/RSS and read-only IPC distributions and public AX/CG coverage, review artifacts, calculate measured numeric thresholds and explicitly record unsupported capabilities.
-- [ ] Record actual native reference results and close C0/O0 gate. Event queue depth/drops, receipt-to-dispatch, snapshot costs, observer and convergence evidence require later instrumentation and must remain unobservable until measured.
+- [x] Native: clean local `just test-local`, isolated case run, signed build, preflight and exact daemon identity; capture reference CPU/RSS and read-only IPC distributions and public AX/CG coverage, review artifacts, calculate measured numeric thresholds and explicitly record unsupported capabilities.
+- [x] Record actual native functional reference results, measured provisional thresholds and unavailable capabilities. C0/O0 accepted for development, not strict performance acceptance; preserve raw artifacts privately. Event queue depth/drops, receipt-to-dispatch, snapshot costs, observer and convergence evidence require later instrumentation and must remain unobservable until measured.
 
 Exit: reproducible source map, baseline artifact, resource budgets, tests and documented supported OS/SIP modes. Do not label source preparation as native acceptance.
 
@@ -71,7 +71,7 @@ Implement the [runtime diagnostic specification](docs/runtime-diagnostics-design
 | O4 | Event-specific postconditions, independent raw/feasible/observed geometry, untracked AX inventory and hidden-Space visibility witnesses, manual/automatic incidents, resource and coverage metrics; Zen/MC/min-size fixtures |
 
 - [ ] Record production reconciliation inputs/outcomes but never call repairs from a checker. Treat unobservable as unknown; preserve scope, confidence, revisions, epochs, generations, deadline, redaction and drop counters.
-- [ ] Measure normal/minimal/standard/trace matched workload. Q2: signed native checkpoint, controlled positive/negative cases, known missed events and legitimate delays, no diagnostic-induced mutation, recorded overhead and unavailable sources.
+- [ ] Repeat quiet reference on pinned unmodified source and matched candidate before strict performance acceptance; record logging mode, configuration, SA availability and activity, and use adequate sample counts for tail latency. Initial C0/O0 operational measurements included desktop activity. Measure normal/minimal/standard/trace matched workload. Q2: signed native checkpoint, controlled positive/negative cases, known missed events and legitimate delays, no diagnostic-induced mutation, recorded overhead and unavailable sources.
 
 ## 6. C3 — OS lifecycle and operation outcomes (M01–M03, M05–M07, S01–S02, S04, O05, R02/R04)
 
