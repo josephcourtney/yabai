@@ -129,15 +129,20 @@ void insert_feedback_destroy(struct window_node *node)
     }
 }
 
-void insert_feedback_rekey(struct window_node *node)
+static void insert_feedback_rekey_table(struct window_node *node)
 {
-    if (!node->feedback_window.id) return;
     insert_feedback_forget(node);
     node->feedback_window.wid = node->window_order[0];
     // A swap can temporarily leave the other node at the new key.
     // Its later forget must not remove our new mapping.
     table_remove(&g_window_manager.insert_feedback, &node->feedback_window.wid);
     table_add(&g_window_manager.insert_feedback, &node->feedback_window.wid, node);
+}
+
+void insert_feedback_rekey(struct window_node *node)
+{
+    if (!node->feedback_window.id) return;
+    insert_feedback_rekey_table(node);
     SLSSetWindowLevel(g_connection, node->feedback_window.id, window_level(node->window_order[0]));
     SLSSetWindowSubLevel(g_connection, node->feedback_window.id, window_sub_level(node->window_order[0]));
     SLSOrderWindow(g_connection, node->feedback_window.id, 1, node->window_order[0]);

@@ -96,3 +96,31 @@ TEST_FUNC(c1_ordered_rule_removal,
     TEST_CHECK(values[2], 4);
     buf_free(values);
 )
+
+TEST_FUNC(c1_feedback_table_rekey,
+    // Exercise ownership changes without creating native feedback windows.
+    struct table previous = g_window_manager.insert_feedback;
+    table_init(&g_window_manager.insert_feedback, 16, hash_wm, compare_wm);
+    struct window_node a = {0}, b = {0};
+    uint32_t first = 101, second = 102;
+    a.feedback_window.wid = first;
+    b.feedback_window.wid = second;
+    table_add(&g_window_manager.insert_feedback, &first, &a);
+    table_add(&g_window_manager.insert_feedback, &second, &b);
+
+    a.window_order[0] = second;
+    b.window_order[0] = first;
+    insert_feedback_rekey_table(&a);
+    insert_feedback_rekey_table(&b);
+    TEST_CHECK(a.feedback_window.wid, second);
+    TEST_CHECK(b.feedback_window.wid, first);
+    TEST_CHECK(table_find(&g_window_manager.insert_feedback, &first) == &b, true);
+    TEST_CHECK(table_find(&g_window_manager.insert_feedback, &second) == &a, true);
+    insert_feedback_forget(&a);
+    TEST_CHECK(table_find(&g_window_manager.insert_feedback, &second) == NULL, true);
+    TEST_CHECK(table_find(&g_window_manager.insert_feedback, &first) == &b, true);
+    insert_feedback_forget(&b);
+    TEST_CHECK(g_window_manager.insert_feedback.count, 0);
+    table_free(&g_window_manager.insert_feedback);
+    g_window_manager.insert_feedback = previous;
+)

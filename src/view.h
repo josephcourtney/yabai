@@ -57,7 +57,6 @@ struct window_capture
 struct window_proxy
 {
     uint32_t id;
-    uint32_t wid; // Stable feedback-table key, not an alias of window_order[0].
     CGContextRef context;
     float tx, ty, tw, th;
     CGRect frame;
@@ -146,6 +145,7 @@ static const char *auto_balance_str[] = {
 struct feedback_window
 {
     uint32_t id;
+    uint32_t wid; // Stable feedback-table key, not an alias of window_order[0].
     CGContextRef context;
 };
 

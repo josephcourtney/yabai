@@ -38,7 +38,7 @@ just build
 just qualify-preflight
 ```
 
-The native fixture count should be 49 if all six new fixtures compile. Return the transcript and isolated-case JSON. Do not start the candidate as the ordinary daemon or install the scripting addition. The signed-build preflight may require explicitly stopping the ordinary daemon and closing Scroot; do not automate that. Q1 remains the combined signed native runtime gate after C2. No native source gate is claimed passed.
+The native fixture count should be 50 if all seven new fixtures compile. Return the transcript and isolated-case JSON. Do not start the candidate as the ordinary daemon or install the scripting addition. The signed-build preflight may require explicitly stopping the ordinary daemon and closing Scroot; do not automate that. Q1 remains the combined signed native runtime gate after C2. No native source gate is claimed passed.
 
 ## Open work / acceptance limits
 
@@ -46,3 +46,7 @@ The native fixture count should be 49 if all six new fixtures compile. Return th
 - Add deterministic fake-clock and fake-OS fullscreen timeout/transition tests, stale/reused-ID and process-observer lifetime tests, feedback removal/rekey tests, native menu termination/order tests, parser/persistence fuzz and negative cases, generated-payload rebuild witness. Review source for remaining callback races, numeric/geometry overflow and cleanup paths. The existing Linux stress/ASan/UBSan result cannot prove these.
 - Run native offline test/build gate first. Then C2 and combined Q1 on the same immutable candidate, with safe test daemon and read-only smoke. Re-run C0/O0 matched performance reference later as planned.
 - No production behavior or performance acceptance, no claim that all C1 requirements are closed; maintain the qualified reference on main.
+
+## Native source-gate attempt 1 — 2026-12-01
+
+At `e42213aa03157f2cd43686fb21aaf0684bb0d673`, the operator reported 106 Python tests passed (four temporary-directory cleanup warnings). Native test and release compilation failed: the stable feedback key was mistakenly declared on `struct window_proxy` rather than `struct feedback_window`. The follow-up moves the member to the intended struct, restores the animation proxy declaration and adds a pure feedback-table swap/rekey/forget regression fixture. No native pass is claimed. Preflight failed because the executable was missing; no Scroot or yabai process was found. Its 720 invalid-window messages over 30 seconds are background context, not evidence of a regression caused by the unbuilt candidate.
