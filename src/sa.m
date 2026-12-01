@@ -115,27 +115,24 @@ static bool scripting_addition_write_file(char *buffer, unsigned int size, char 
     if (!handle) return false;
 
     size_t bytes = fwrite(buffer, size, 1, handle);
-    bool result = bytes == 1;
-    fclose(handle);
+    bool result = bytes == 1 && fflush(handle) == 0;
+    if (fclose(handle) != 0) result = false;
 
     return result;
 }
 
-static void scripting_addition_prepare_binaries(void)
+static bool scripting_addition_prepare_binaries(void)
 {
-    char cmd[MAXLEN];
-
-    snprintf(cmd, sizeof(cmd), "%s %s", "chmod +x", osax_bin_loader);
-    system(cmd);
-
-    snprintf(cmd, sizeof(cmd), "%s %s %s", "codesign -f -s -", osax_bin_loader, "2>/dev/null");
-    system(cmd);
-
-    snprintf(cmd, sizeof(cmd), "%s %s", "chmod +x", osax_bin_payload);
-    system(cmd);
-
-    snprintf(cmd, sizeof(cmd), "%s %s %s", "codesign -f -s -", osax_bin_payload, "2>/dev/null");
-    system(cmd);
+    const char *paths[] = { osax_bin_loader, osax_bin_payload };
+    for (size_t i=0;i<2;++i) {
+        if (chmod(paths[i],0755)!=0) return false;
+        char cmd[MAXLEN];
+        int n=snprintf(cmd,sizeof cmd,"/usr/bin/codesign -f -s - %s 2>/dev/null",paths[i]);
+        if(n<0 || (size_t)n>=sizeof cmd || system(cmd)!=0) return false;
+        n=snprintf(cmd,sizeof cmd,"/usr/bin/codesign --verify %s 2>/dev/null",paths[i]);
+        if(n<0 || (size_t)n>=sizeof cmd || system(cmd)!=0) return false;
+    }
+    return true;
 }
 
 static void scripting_addition_restart_dock(void)
@@ -238,7 +235,7 @@ static int scripting_addition_install(void)
         goto cleanup;
     }
 
-    scripting_addition_prepare_binaries();
+    if (!scripting_addition_prepare_binaries()) goto cleanup;
     scripting_addition_restart_dock();
     return 0;
 
@@ -291,30 +288,19 @@ static int scripting_addition_perform_validation(void)
 {
     uint32_t attrib = 0;
     char version[SA_SOCKET_BUFF_LEN] = {0};
-    bool is_latest_version_installed = scripting_addition_check() == 0;
-
-    if (!scripting_addition_request_handshake(version, &attrib)) {
-        notify("scripting-addition", "connection failed!");
+    if (!scripting_addition_request_handshake(version,&attrib)) {
+        notify("scripting-addition","connection failed or handshake malformed");
         return 1;
     }
-
-    if (string_equals(version, OSAX_VERSION)) {
-        if ((attrib & OSAX_ATTRIB_ALL) == OSAX_ATTRIB_ALL) {
-            notify("scripting-addition", "payload v%s", version);
-            return 0;
-        }
-
-        notify("scripting-addition", "payload (0x%X) doesn't support this macOS version!", attrib);
+    if (!string_equals(version,OSAX_VERSION)) {
+        notify("scripting-addition","payload version mismatch; no automatic replacement");
         return 1;
     }
-
-    if (!is_latest_version_installed) {
-        notify("scripting-addition", "payload is outdated, updating..");
-        return scripting_addition_install();
+    if ((attrib&OSAX_ATTRIB_ALL)!=OSAX_ATTRIB_ALL) {
+        notify("scripting-addition","partial capabilities (0x%X); full support not qualified",attrib);
+        return 1;
     }
-
-    notify("scripting-addition", "payload is outdated, restarting Dock.app..");
-    scripting_addition_restart_dock();
+    notify("scripting-addition","payload v%s",version);
     return 0;
 }
 
@@ -466,12 +452,12 @@ int scripting_addition_status(void)
     }
 
     if (!string_equals(version, OSAX_VERSION)) {
-        fprintf(stdout, "scripting-addition: loaded but OUTDATED (payload v%s, this build expects v%s) -- run 'sudo yabai --load-sa'\n", version, OSAX_VERSION);
+        fprintf(stdout, "scripting-addition: loaded but OUTDATED (payload v%s, this build expects v%s); refusing incompatible mutations\n", version, OSAX_VERSION);
         return 1;
     }
 
     if ((attrib & OSAX_ATTRIB_ALL) != OSAX_ATTRIB_ALL) {
-        fprintf(stdout, "scripting-addition: loaded v%s but missing support for this macOS (attrib 0x%X)\n", version, attrib);
+        fprintf(stdout, "scripting-addition: loaded v%s but capabilities incomplete (attrib 0x%X; full 0x%X required)\n", version, attrib, OSAX_ATTRIB_ALL);
         return 1;
     }
 

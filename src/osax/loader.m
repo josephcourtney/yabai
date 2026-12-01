@@ -131,6 +131,7 @@ int main(int argc, char **argv)
     thread_act_t thread = 0;
     mach_vm_address_t code = 0;
     mach_vm_address_t stack = 0;
+    bool remote_started = false;
     vm_size_t stack_size = 16 * 1024;
     uint64_t stack_contents = 0x00000000CAFEBABE;
     pid_t pid = get_dock_pid();
@@ -142,33 +143,34 @@ int main(int argc, char **argv)
 
     if (task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS) {
         fprintf(stderr, "could not retrieve task port for pid: %d\n", pid);
-        return 1;
+        goto cleanup;
     }
 
     if (mach_vm_allocate(task, &stack, stack_size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
         fprintf(stderr, "could not allocate stack segment\n");
-        return 1;
+        goto cleanup;
     }
 
     if (mach_vm_write(task, stack, (vm_address_t) &stack_contents, sizeof(uint64_t)) != KERN_SUCCESS) {
         fprintf(stderr, "could not copy dummy return address into stack segment\n");
-        return 1;
+        goto cleanup;
     }
 
     if (vm_protect(task, stack, stack_size, 1, VM_PROT_READ | VM_PROT_WRITE) != KERN_SUCCESS) {
         fprintf(stderr, "could not change protection for stack segment\n");
-        return 1;
+        goto cleanup;
     }
 
     if (mach_vm_allocate(task, &code, sizeof(shell_code), VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
         fprintf(stderr, "could not allocate code segment\n");
-        return 1;
+        goto cleanup;
     }
 
 #ifdef __x86_64__
     uint64_t pcfmt_address = (uint64_t) dlsym(RTLD_DEFAULT, "pthread_create_from_mach_thread");
     uint64_t dlopen_address = (uint64_t) dlsym(RTLD_DEFAULT, "dlopen");
 
+    if (!pcfmt_address || !dlopen_address) goto cleanup;
     memcpy(shell_code + 28, &pcfmt_address, sizeof(uint64_t));
     memcpy(shell_code + 71, &dlopen_address, sizeof(uint64_t));
     memcpy(shell_code + 90, payload_path, strlen(payload_path));
@@ -176,6 +178,7 @@ int main(int argc, char **argv)
     uint64_t pcfmt_address = (uint64_t) ptrauth_strip(dlsym(RTLD_DEFAULT, "pthread_create_from_mach_thread"), ptrauth_key_function_pointer);
     uint64_t dlopen_address = (uint64_t) ptrauth_strip(dlsym(RTLD_DEFAULT, "dlopen"), ptrauth_key_function_pointer);
 
+    if (!pcfmt_address || !dlopen_address) goto cleanup;
     memcpy(shell_code + 88, &pcfmt_address, sizeof(uint64_t));
     memcpy(shell_code + 160, &dlopen_address, sizeof(uint64_t));
     memcpy(shell_code + 168, payload_path, strlen(payload_path));
@@ -183,12 +186,12 @@ int main(int argc, char **argv)
 
     if (mach_vm_write(task, code, (vm_address_t) shell_code, sizeof(shell_code)) != KERN_SUCCESS) {
         fprintf(stderr, "could not copy shellcode into code segment\n");
-        return 1;
+        goto cleanup;
     }
 
     if (vm_protect(task, code, sizeof(shell_code), 0, VM_PROT_EXECUTE | VM_PROT_READ) != KERN_SUCCESS) {
         fprintf(stderr, "could not change protection for code segment\n");
-        return 1;
+        goto cleanup;
     }
 
 #ifdef __x86_64__
@@ -202,7 +205,7 @@ int main(int argc, char **argv)
     kern_return_t error = thread_create_running(task, thread_flavor, (thread_state_t)&thread_state, thread_flavor_count, &thread);
     if (error != KERN_SUCCESS) {
         fprintf(stderr, "could not spawn remote thread: %s\n", mach_error_string(error));
-        return 1;
+        goto cleanup;
     }
 #elif __arm64__
     void *handle = dlopen("/usr/lib/system/libsystem_kernel.dylib", RTLD_GLOBAL | RTLD_LAZY);
@@ -213,7 +216,7 @@ int main(int argc, char **argv)
 
     if (!_thread_convert_thread_state) {
         fprintf(stderr, "could not load symbol: thread_convert_thread_state\n");
-        return 1;
+        goto cleanup;
     }
 
     arm_thread_state64_t thread_state = {}, machine_thread_state = {};
@@ -226,39 +229,42 @@ int main(int argc, char **argv)
     kern_return_t error = thread_create(task, &thread);
     if (error != KERN_SUCCESS) {
         fprintf(stderr, "could not create remote thread: %s\n", mach_error_string(error));
-        return 1;
+        goto cleanup;
     }
 
     error = _thread_convert_thread_state(thread, 2, thread_flavor, (thread_state_t) &thread_state, thread_flavor_count, (thread_state_t) &machine_thread_state, &machine_thread_flavor_count);
     if (error != KERN_SUCCESS) {
         fprintf(stderr, "could not convert thread state: %s\n", mach_error_string(error));
-        return 1;
+        goto cleanup;
     }
 
     NSOperatingSystemVersion os_version = [[NSProcessInfo processInfo] operatingSystemVersion];
     if ((os_version.majorVersion == 14 && os_version.minorVersion >= 4) ||
         (os_version.majorVersion >= 15)) {
-        thread_terminate(thread);
+        if (thread_terminate(thread) != KERN_SUCCESS) goto cleanup;
+        mach_port_deallocate(mach_task_self(),thread);
+        thread = 0;
         error = thread_create_running(task, thread_flavor, (thread_state_t)&machine_thread_state, machine_thread_flavor_count, &thread);
         if (error != KERN_SUCCESS) {
             fprintf(stderr, "could not spawn remote thread: %s\n", mach_error_string(error));
-            return 1;
+            goto cleanup;
         }
     } else {
         error = thread_set_state(thread, thread_flavor, (thread_state_t)&machine_thread_state, machine_thread_flavor_count);
         if (error != KERN_SUCCESS) {
             fprintf(stderr, "could not set thread state: %s\n", mach_error_string(error));
-            return 1;
+            goto cleanup;
         }
 
         error = thread_resume(thread);
         if (error != KERN_SUCCESS) {
             fprintf(stderr, "could not resume remote thread: %s\n", mach_error_string(error));
-            return 1;
+            goto cleanup;
         }
     }
 #endif
 
+    remote_started = true;
     usleep(10000);
 
     for (int i = 0; i < 10; ++i) {
@@ -285,8 +291,15 @@ terminate:
     error = thread_terminate(thread);
     if (error != KERN_SUCCESS) {
         fprintf(stderr, "failed to terminate remote thread: %s\n", mach_error_string(error));
+        result = 1;
     }
 
+cleanup:
+    if (!remote_started && task) {
+        if(thread) thread_terminate(thread);
+        if(code) mach_vm_deallocate(task,code,sizeof(shell_code));
+        if(stack) mach_vm_deallocate(task,stack,stack_size);
+    }
     if(thread) mach_port_deallocate(mach_task_self(),thread);
     if(task) mach_port_deallocate(mach_task_self(),task);
     return result;

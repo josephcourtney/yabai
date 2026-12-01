@@ -394,8 +394,8 @@ static char *populate_plist(int *length)
     return result;
 }
 
-// Only create missing parents under the user's home. Existing components
-// must be directories, not symlinks; refuse ambiguous paths.
+// Create missing parents under the user's home. Each path we create or
+// inspect directly must be a directory, not a symlink.
 static inline bool service_ensure_directory(char *path)
 {
     struct stat st;

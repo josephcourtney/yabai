@@ -3,7 +3,6 @@
 #include <math.h>
 static struct {
     int sockfd;
-    bool is_running;
     pthread_t threads[4];
 } g_message_loop;
 
@@ -3405,7 +3404,7 @@ static void message_serve(int fd)
         }
     }
     r.completed = dispatch_semaphore_create(0);
-    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", false); return; }
+    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", r.framed); return; }
     r.deadline = ipc_now_ms() + IPC_OPERATION_MS;
     event_loop_post(&g_event_loop, DAEMON_MESSAGE, &r, 0);
     if (dispatch_semaphore_wait(r.completed, dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC))) {
