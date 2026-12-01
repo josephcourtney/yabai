@@ -1,9 +1,13 @@
-# DESIGN — Intent-driven window organization
+# DESIGN — Intent-driven window organization and runtime diagnostics
 
 **Status:** Proposed architecture; not implemented.  
 **Date:** 2026-11-06  
-**Scope:** Interactive organization and its boundary with yabai's authoritative window management.  
-**Implementation sequence:** See [PLAN.md](PLAN.md). The native-tab and BSP-resize integration work comes **before** this redesign.
+**Scope:** Interactive organization, authoritative window management, and passive runtime diagnostics.  
+**Implementation sequence:** See [PLAN.md](PLAN.md). Native-tab and BSP-resize qualification gates still precede the interaction redesign; the independent observational diagnostics subsystem can proceed on the existing baseline.
+
+## Runtime diagnostics (approved design direction, 2026-12-01)
+
+The fork will include a permanent, optional observability subsystem: revisioned internal snapshots, independent macOS observations, periodic and event-triggered invariant checks, a bounded flight recorder, local incident capture, and an external live diagnostic console. The console is a separate process using versioned IPC; neither it nor the checker owns window-management mutations. See [the runtime diagnostics specification](docs/runtime-diagnostics-design.md) for contracts, launch modes, UI views, privacy, validation and failure handling. This work can proceed against the current layout engine and later observe semantic intents and transactions without changing their authority.
 
 ## 1. Executive decision
 
@@ -363,7 +367,7 @@ Tests should differentiate **no window movement during preview**, **the intended
 
 ## 11. Development boundaries
 
-- The standalone feature integrations described in [PLAN.md](PLAN.md) finish before implementation begins.
+- The standalone feature integrations described in [PLAN.md](PLAN.md) finish before implementation of the intent-driven interaction redesign begins. Passive diagnostics is an independent prerequisite/enabler and does not require the interaction redesign.
 - Do not bring decoration, focus rings, custom animations or wallpaper effects into the core.
 - Avoid opportunistic redesigns of unrelated focus/SA logic while adding the planner.
 - Develop in narrow reversible branches with independent acceptance gates; preserve the known-good qualification branch.
@@ -382,3 +386,7 @@ Tests should differentiate **no window movement during preview**, **the intended
 8. How to serialize simultaneous layout commands, rule events and gestures without introducing a global event-loop stall.
 
 These are explicit engineering decisions to resolve with controlled tests; they do not change the foundational separation of preview from commit.
+
+## 13. Diagnostic integration contract
+
+The observation adapter, authoritative model, pure planner and coordinator expose diagnostic witnesses without delegating policy to diagnostics. Capture accepted intents, proposal revisions, effect requests, observed outcomes, invalidations and settlement; do not interpret an IPC success or a proposed frame as a completed OS operation. The diagnostic snapshot adapter is immutable and independent of interactive frontend presentation. Invariants compare independently witnessed OS state, current internal state and intended feasible state. Record unknown/unsupported observations, transition deadlines and explicit exemptions, including native tabs, animation and app constraints. Diagnostics must be usable before Phase D, remain valid during migration, and never trigger an automatic repair. See [runtime diagnostics](docs/runtime-diagnostics-design.md) and Phase O in [PLAN.md](PLAN.md).

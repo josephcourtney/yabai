@@ -1,18 +1,20 @@
-# PLAN — Finish fork integrations, then separate interaction from window management
+# PLAN — Runtime observability, fork integrations and intent-driven interaction
 
 **Status:** Approved sequence; documentation only. No implementation changes were made by creating this plan.  
-**Updated:** 2026-11-06  
+**Updated:** 2026-12-01  
 **Architectural specification:** [DESIGN.md](DESIGN.md)  
 **Existing inventory:** [docs/fork-inventory-2026-11-04.md](docs/fork-inventory-2026-11-04.md)
 
 ## 0. Scope and decision
 
-**Required order:**
+**Required order for the interaction redesign (Phase D):**
 
 1. Finish integration and qualification of **native macOS tab grouping** and the fixes accumulated in other forks.
 2. Finish integration and qualification of **live BSP resizing** and its later correctness/performance improvements.
 3. Complete the combined acceptance gates against the resulting baseline.
-4. **Only then** implement the architecture in [DESIGN.md](DESIGN.md): gesture capture -> provisional layout/functional overlays -> semantic intent -> bounded commit/reconciliation.
+4. **Only then** implement the intent-driven interaction architecture in [DESIGN.md](DESIGN.md): gesture capture -> provisional layout/functional overlays -> semantic intent -> bounded commit/reconciliation.
+
+**New independent priority (2026-12-01):** Phase O, passive runtime diagnostics and console, may start on the existing main baseline before N/R/I are complete. Prioritize O0–O6 before speculative bug fixes or broad interaction redesign; narrowly scoped urgent correctness fixes and existing acceptance gates are not blocked. Do not bundle observability with behavior changes. Phase D uses diagnostic witnesses as available. Existing D0–D5 labels remain reserved for interaction work.
 
 Do not bundle the redesign into either feature-porting branch. Keep the entire effort **functionality-first**: no built-in focus ring, decorative overlays, custom window/Space transitions, wallpaper effects or alternate animation engine.
 
@@ -162,7 +164,7 @@ Take read-only before/after window, Space and layout snapshots. In human-driven 
 
 ## 5. Phase I — Combined integration acceptance and stable baseline
 
-Do **not** begin the new architecture before this phase is complete.
+Do **not** begin the intent-driven interaction redesign (Phase D) before this phase is complete. Phase O is independent.
 
 - [ ] Rebase or merge N and R only after their individual gates pass; resolve shared `mouse_handler`/`event_loop`/`view` conflicts semantically, not by accepting arbitrary hunks.
 - [ ] Repeat unit, signed build, startup, and manual acceptance on **the final combined commit**; earlier tests on each isolated branch are not enough.
@@ -329,3 +331,31 @@ The earlier preview transaction regression was reported fixed by the
 operator and PR #8 merged as `94212cb`. The historical qualification notes
 above describe the evidence at the time of their writing, not current PR
 status.
+
+## 9. Phase O — Runtime observability and diagnostic console (2026-12-01)
+
+Specification: [runtime diagnostics design](docs/runtime-diagnostics-design.md). All milestones below are planned, not implemented. The historical ledger above remains a dated record, not evidence of present feature or PR status. Use O0–O9 to avoid collision with existing D0–D5 interaction milestones.
+
+| Batch | Implementation and offline exit criteria |
+| --- | --- |
+| O0 | Pin main and audit event loop/thread ownership, message/service parser, existing reconciliation and MC retries, snapshot/observer capabilities, build/qualification, test infrastructure and privacy. Establish baseline overhead budgets and a check registry with applicability and deadlines. |
+| O1 | Recorder envelopes, monotonic IDs, bounded buffers, profile settings, quick mark, posthistory capture, local atomic incident storage/redaction. Test wrap, drops, deduplication, failure and resource caps. |
+| O2 | Immutable internal snapshots/revisions; structural checks and finite JSON diagnostic query/command API. Test malformed trees, groups, stale IDs, snapshots and parsing. |
+| O3 | Independent macOS observation adapters, lightweight/full schedules, coalescing, transition and convergence policy. Test missed events, inaccessible sources, stale snapshots, exemptions and overdue transitions. |
+| O4 | Event-specific postconditions, operation witnesses, geometry/anchor constraints, automatic incidents and metrics. Include Zen detach, MC transfer and min-size regression fixtures. |
+| O5 | Bounded streaming IPC, cursor/gap handling, watchdog, retention/export, statistical health and protocol integration tests. |
+| O6 | Separate Textual TUI: attach/launch presets, overview, window/Space/BSP inspection, timeline, check controls, profile changes, incidents, quick mark and annotation, export, disconnect/reconnect; fake server tests and CLI parity. |
+| O7 | Full historical checkpoint/delta reconstruction, comparison, gap display and offline incident viewer. |
+| O8 | Fake-adapter event replay, fault injection and regression-fixture extraction; preserve uncertainty and never replay against ordinary desktop. |
+| O9 | Optional richer local web/native graphical frontend only if TUI use establishes unmet needs. |
+
+### Qualification batching
+
+- O0 produces explicit baseline, numeric performance budgets, permission/capability matrix and integration map. Run source gates for each subsequent batch; develop on a narrow reversible branch with no changes to management policy.
+- Combine O1–O4 into one signed native checkpoint after offline tests. Verify normal/off vs enabled behavior, observer scheduling, real observations and known defect/negative-control evidence on disposable windows/Spaces. Do not claim unavailable AX/WindowServer observations succeeded.
+- Combine O5–O6 into a second native checkpoint: launch/attach to verified daemon, no second manager, attach/detach/reconnect, profile toggles, manual marker and incident export, independent hang/exit test, slow subscriber and measured overhead. Use scripted checks wherever feasible; reserve manual interaction for cases requiring macOS behavior or UI judgment.
+- Qualify O7–O8 together with representative captured fixtures, historical completeness, replay limitations and offline use; no extra desktop mutations for replay. O9 requires explicit justification and its own acceptance.
+- Extend existing just recipes and qualification scripts with proposed diagnostic status/check/mark/export and automated scripted acceptance after implementation; no existing command is claimed to support these yet. Preserve `just test-local`, signed `just build`, `just qualify-preflight` and `just qualify-running` provenance, inert startup and local-only qualification. Ordinary-use passive qualification is opt-in and complements controlled native acceptance.
+- Stop or revise if diagnostics alter management, hide original failures, block the event loop, create unbounded overhead or classify missing evidence as passes. Record measured overhead, coverage, false positives, known limitations, exact build and incident IDs before promotion.
+
+**Exit O6:** usable runtime qualification and dashboard with independent evidence, manual and automatic incidents, bounded overhead, read-only checker and no need to restart to attach or change profile. Historical reconstruction and replay are additional deliverables, not blockers for ordinary use. No automatic repair or automatic service/SIP/Dock changes.

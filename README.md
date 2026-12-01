@@ -39,6 +39,10 @@ Additional features of yabai include focus-follows-mouse, disabling animations f
 - Sample configuration files can be found in the [&nearr;&nbsp;examples][yabai-examples] directory. Refer to the [&nearr;&nbsp;documentation][yabai-docs] or the wiki for further information.
 - Keyboard shortcuts can be defined with [&nearr;&nbsp;skhd][gh-skhd] or any other suitable software you may prefer.
 
+## Fork development and diagnostics
+
+The fork's architecture and development sequence are documented in [DESIGN.md](DESIGN.md) and [PLAN.md](PLAN.md). The [runtime diagnostics and dashboard design](docs/runtime-diagnostics-design.md) specifies planned passive consistency checks, incident recording and a separate live console. These are planned capabilities, not currently supported commands. Existing local qualification workflows remain available through the repository's `justfile`.
+
 ## Requirements and Caveats
 
 Please read the below requirements carefully.
