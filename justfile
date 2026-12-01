@@ -27,9 +27,9 @@ test-c1-portable:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/portable/event_queue.c -o "$tmp/queue"
-    for i in {1..10}; do "$tmp/queue"; done
+    python3 -c 'import subprocess,sys; [subprocess.run([sys.argv[1]], timeout=20, check=True) for _ in range(10)]' "$tmp/queue"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -pthread -fsanitize=address,undefined tests/portable/event_queue.c -o "$tmp/queue-sanitized"
-    "$tmp/queue-sanitized"
+    python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/queue-sanitized"
 
 # Validate a patch without modifying files.
 check-patch file:

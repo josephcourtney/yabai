@@ -834,6 +834,7 @@ struct window_node *view_find_window_node_in_direction(struct view *view, struct
 
 struct window_node *view_find_window_node(struct view *view, uint32_t window_id)
 {
+    if (!view || !view->root) return NULL;
     for (struct window_node *node = window_node_find_first_leaf(view->root); node; node = window_node_find_next_leaf(node)) {
         if (window_node_contains_window(node, window_id)) return node;
     }

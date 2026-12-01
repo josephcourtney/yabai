@@ -2191,7 +2191,9 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
         if (type == DAEMON_MESSAGE) {
             static const char refusal[] = FAILURE_MESSAGE "event queue overloaded\n";
             // Best effort, never wait on a client from the accept thread.
-            send(param1, refusal, sizeof(refusal) - 1, MSG_DONTWAIT);
+            int no_sigpipe = 1;
+            if (setsockopt(param1, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) == 0)
+                send(param1, refusal, sizeof(refusal) - 1, MSG_DONTWAIT);
             socket_close(param1);
             __atomic_add_fetch(&event_loop->rejected_ipc, 1, __ATOMIC_RELAXED);
             return;

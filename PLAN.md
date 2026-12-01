@@ -44,6 +44,8 @@ Exit: reproducible source map, baseline artifact, resource budgets, tests and do
 
 ## 3. C1 — core safety (Q01–Q04, Q06, B01–B10)
 
+**Status (2026-12-01): implementation candidate on `feature/c1-core-safety-20261201`; portable queue gates pass, native source gate and outstanding failure-path coverage pending.** See [C1 implementation and qualification](docs/c1-implementation-2026-12-01.md). Do not merge or mark accepted until native build/tests and remaining blockers have been addressed. Critical overload fail-stops rather than silently losing lifecycle events; controlled recovery is not yet implemented.
+
 - [ ] Replace unsafe wrapping event allocation with bounded ownership/reclamation. Explicit admission, coalesce only within gesture/order boundaries, preserve or explicitly cancel termination, reject IPC and dispose contexts on admission failure, reserve/control lifecycle/completion loss, account for all drops. Separate recorder ring. Test wrap, multiple producers, publication order, saturation, shutdown, join/reentrant posting and context lifetime.
 - [ ] Private wake-up and correct accounting; no unnecessary wake-ups, owner-thread-only mutable table access, SLS length/target validation and idempotent registration. Preserve event-tap teardown, drag/click, local MC events and motion barriers.
 - [ ] Stack preflight before source untile or float change; capacity-safe fallback, traversal sizing, feedback node lifetime, 31/32/33 boundaries. Reject invalid operations without changes. Test leaf/stack and feedback freeing.
