@@ -50,3 +50,18 @@ def test_refuse_public_directory(tmp_path):
     d.mkdir(mode=0o755)
     with pytest.raises(PermissionError):
         m.private_write(d,{})
+
+
+def test_transition_not_comparable():
+    a=snapshot(1)
+    a["snapshot"]["gesture"]=True
+    assert m.compare(a,observation(),snapshot(2,4))["outcome"]=="unobservable"
+
+
+def test_stale_tmp_consumes_retention(tmp_path,monkeypatch):
+    d=tmp_path/"captures"
+    d.mkdir(mode=0o700)
+    (d/".abandoned.tmp").write_text("partial")
+    monkeypatch.setattr(m,"MAX_FILES",1)
+    with pytest.raises(ValueError):
+        m.private_write(d,{"schema":1})

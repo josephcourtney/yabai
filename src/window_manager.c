@@ -160,7 +160,7 @@ void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struc
     }
 
     if (effects->fullscreen == RULE_PROP_ON) {
-        AXUIElementSetAttributeValue(window->ref, kAXFullscreenAttribute, kCFBooleanTrue);
+        diag_ax_set(window->ref, kAXFullscreenAttribute, kCFBooleanTrue);
         window_set_rule_flag(window, WINDOW_RULE_FULLSCREEN);
     }
 
@@ -484,7 +484,7 @@ void window_manager_move_window(struct window *window, float x, float y)
     CFTypeRef position_ref = AXValueCreate(kAXValueTypeCGPoint, (void *) &position);
     if (!position_ref) return;
 
-    AXUIElementSetAttributeValue(window->ref, kAXPositionAttribute, position_ref);
+    diag_ax_set(window->ref, kAXPositionAttribute, position_ref);
     CFRelease(position_ref);
 }
 
@@ -494,7 +494,7 @@ void window_manager_resize_window(struct window *window, float width, float heig
     CFTypeRef size_ref = AXValueCreate(kAXValueTypeCGSize, (void *) &size);
     if (!size_ref) return;
 
-    AXUIElementSetAttributeValue(window->ref, kAXSizeAttribute, size_ref);
+    diag_ax_set(window->ref, kAXSizeAttribute, size_ref);
     CFRelease(size_ref);
 }
 
@@ -817,16 +817,16 @@ void window_manager_set_window_frame(struct window *window, float x, float y, fl
         CFTypeRef size_ref = AXValueCreate(kAXValueTypeCGSize, (void *) &size);
 
         // NOTE(asmvik): Due to macOS constraints (visible screen-area), we might need to resize the window *before* moving it.
-        if (size_ref) AXUIElementSetAttributeValue(window->ref, kAXSizeAttribute, size_ref);
+        if (size_ref) diag_ax_set(window->ref, kAXSizeAttribute, size_ref);
 
         if (position_ref) {
-            AXUIElementSetAttributeValue(window->ref, kAXPositionAttribute, position_ref);
+            diag_ax_set(window->ref, kAXPositionAttribute, position_ref);
             CFRelease(position_ref);
         }
 
         // NOTE(asmvik): Due to macOS constraints (visible screen-area), we might need to resize the window *after* moving it.
         if (size_ref) {
-            AXUIElementSetAttributeValue(window->ref, kAXSizeAttribute, size_ref);
+            diag_ax_set(window->ref, kAXSizeAttribute, size_ref);
             CFRelease(size_ref);
         }
     });
@@ -864,7 +864,7 @@ void window_manager_set_window_frame_live(struct window *window, CGRect previous
         window->live_resize_eui_known = true;
     }
     if (window->live_resize_eui_enabled) {
-        AXUIElementSetAttributeValue(window->application->ref, kAXEnhancedUserInterface, kCFBooleanFalse);
+        diag_ax_set(window->application->ref, kAXEnhancedUserInterface, kCFBooleanFalse);
     }
 
     if (plan.move_first) {
@@ -876,7 +876,7 @@ void window_manager_set_window_frame_live(struct window *window, CGRect previous
     }
 
     if (window->live_resize_eui_enabled) {
-        AXUIElementSetAttributeValue(window->application->ref, kAXEnhancedUserInterface, kCFBooleanTrue);
+        diag_ax_set(window->application->ref, kAXEnhancedUserInterface, kCFBooleanTrue);
     }
 
     uint64_t elapsed = read_os_timer() - start;
@@ -2194,7 +2194,7 @@ enum window_op_error window_manager_minimize_window(struct window *window)
     if (!window_can_minimize(window)) return WINDOW_OP_ERROR_CANT_MINIMIZE;
     if (window_check_flag(window, WINDOW_MINIMIZE)) return WINDOW_OP_ERROR_ALREADY_MINIMIZED;
 
-    AXError result = AXUIElementSetAttributeValue(window->ref, kAXMinimizedAttribute, kCFBooleanTrue);
+    AXError result = diag_ax_set(window->ref, kAXMinimizedAttribute, kCFBooleanTrue);
     return result == kAXErrorSuccess ? WINDOW_OP_ERROR_SUCCESS : WINDOW_OP_ERROR_MINIMIZE_FAILED;
 }
 
@@ -2204,7 +2204,7 @@ enum window_op_error window_manager_deminimize_window(struct window *window)
 
     if (!window_check_flag(window, WINDOW_MINIMIZE)) return WINDOW_OP_ERROR_NOT_MINIMIZED;
 
-    AXError result = AXUIElementSetAttributeValue(window->ref, kAXMinimizedAttribute, kCFBooleanFalse);
+    AXError result = diag_ax_set(window->ref, kAXMinimizedAttribute, kCFBooleanFalse);
     return result == kAXErrorSuccess ? WINDOW_OP_ERROR_SUCCESS : WINDOW_OP_ERROR_DEMINIMIZE_FAILED;
 }
 
@@ -2433,7 +2433,7 @@ bool window_manager_toggle_window_native_fullscreen(struct window *window)
         if (read_os_timer() - start >= FULLSCREEN_WAIT_NS) return false;
         usleep(100000);
     }
-    if (AXUIElementSetAttributeValue(window->ref, kAXFullscreenAttribute,
+    if (diag_ax_set(window->ref, kAXFullscreenAttribute,
                                     was_fullscreen ? kCFBooleanFalse : kCFBooleanTrue) != kAXErrorSuccess) return false;
     start = read_os_timer();
     do {

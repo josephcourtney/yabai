@@ -2,13 +2,14 @@
 #define DIAG_WINDOW_CAP 1024
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
-struct diag_window_row { uint32_t id; uint64_t generation,sid; int pid; unsigned flags; bool eligible; CGRect frame; };
-struct diag_node_row { uint64_t sid; int parent,left,right,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
-struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; };
+struct diag_window_row { uint32_t id; uint64_t generation,sid; int pid; unsigned flags; bool eligible,live_request; CGRect frame,requested; CGSize minimum; };
+struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
+struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
     uint64_t revision,epoch,ns;
     uint32_t focused;
     uint64_t active_space;
+    bool gesture,mission_control;
     unsigned windows,nodes,views,violations;
     bool truncated;
     struct diag_window_row w[DIAG_WINDOW_CAP];
@@ -26,7 +27,7 @@ static int diag_capture_node(struct diag_snapshot *s,const struct window_node *n
     int idx=(int)s->nodes++;
     diag_seen[idx]=n;
     struct diag_node_row *r=&s->n[idx];
-    *r=(struct diag_node_row){.sid=sid,.parent=parent_index,.left=-1,.right=-1,.count=n->window_count,.ratio=n->ratio,.area=n->area};
+    *r=(struct diag_node_row){.sid=sid,.parent=parent_index,.left=-1,.right=-1,.zoom=-1,.count=n->window_count,.ratio=n->ratio,.area=n->area};
     if (n->parent!=parent || (!!n->left != !!n->right) ||
         n->window_count<0 || n->window_count>NODE_MAX_WINDOW_COUNT ||
         ((n->left||n->right) && n->window_count!=0)) ++s->violations;
@@ -49,19 +50,27 @@ static void diag_capture(struct diag_snapshot *s)
     memset(s,0,sizeof *s);
     s->revision=diag_revision; s->epoch=diag_epoch; s->ns=diag_now();
     s->focused=g_window_manager.focused_window_id; s->active_space=g_space_manager.current_space_id;
+    s->gesture=g_mouse_state.current_action!=MOUSE_MODE_NONE || g_mouse_state.preview_resize_active;
+    s->mission_control=g_mission_control_mode!=0;
     table_for (struct window *w,g_window_manager.window,{
         if(s->windows>=DIAG_WINDOW_CAP) { s->truncated=true; break; }
         struct view *v=table_find(&g_window_manager.managed_window,&w->id);
         s->w[s->windows++]=((struct diag_window_row){.id=w->id,.generation=w->event_token,
             .sid=v?v->sid:0,.pid=w->application?w->application->pid:0,
-            .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame});
+            .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
+            .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum});
     })
     table_for (struct view *v,g_space_manager.view,{
         if(s->views>=DIAG_VIEW_CAP) { s->truncated=true; break; }
         struct diag_view_row *row=&s->v[s->views++];
-        *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags});
+        *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags,
+            .padding={v->top_padding,v->right_padding,v->bottom_padding,v->left_padding},.gap=v->window_gap});
         if(v->root) row->root=diag_capture_node(s,v->root,NULL,-1,v->sid,0);
     })
+    for(unsigned i=0;i<s->nodes;++i) if(diag_seen[i]->zoom) {
+        s->n[i].zoom=-2;
+        for(unsigned j=0;j<s->nodes;++j) if(diag_seen[i]->zoom==diag_seen[j]) { s->n[i].zoom=(int)j; break; }
+    }
     memset(diag_seen,0,sizeof diag_seen);
 }
 static void diag_print_record(FILE *rsp,const struct diag_record *r)
@@ -70,29 +79,41 @@ static void diag_print_record(FILE *rsp,const struct diag_record *r)
         (unsigned long long)r->seq,(unsigned long long)r->ns,(unsigned long long)r->revision,r->kind,r->code,
         (unsigned long long)r->wall_ns,(unsigned long long)r->cpu_ns,(unsigned long long)r->wait_ns,r->depth,r->result);
 }
+static void diag_print_frame(FILE *rsp,CGRect f)
+{
+    if(isfinite(f.origin.x)&&isfinite(f.origin.y)&&isfinite(f.size.width)&&isfinite(f.size.height))
+        fprintf(rsp,"[%.6f,%.6f,%.6f,%.6f]",f.origin.x,f.origin.y,f.size.width,f.size.height);
+    else fputs("null",rsp);
+}
 static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
 {
-    fprintf(rsp,"{\"revision\":%llu,\"epoch\":%llu,\"ns\":%llu,\"truncated\":%s,\"structural_violations\":%u,\"focused\":%u,\"active_space\":%llu,\"windows\":[",
-        (unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space);
+    fprintf(rsp,"{\"revision\":%llu,\"epoch\":%llu,\"ns\":%llu,\"truncated\":%s,\"structural_violations\":%u,\"focused\":%u,\"active_space\":%llu,\"gesture\":%s,\"mission_control\":%s,\"windows\":[",
+        (unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space,s->gesture?"true":"false",s->mission_control?"true":"false");
     for(unsigned i=0;i<s->windows;++i) {
-        const struct diag_window_row *w=&s->w[i]; CGRect f=w->frame;
-        bool valid=isfinite(f.origin.x)&&isfinite(f.origin.y)&&isfinite(f.size.width)&&isfinite(f.size.height);
+        const struct diag_window_row *w=&s->w[i];
         fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
             i?",":"",w->id,(unsigned long long)w->generation,w->pid,(unsigned long long)w->sid,w->flags,w->eligible?"true":"false");
-        if(valid) fprintf(rsp,"[%.6f,%.6f,%.6f,%.6f]",f.origin.x,f.origin.y,f.size.width,f.size.height);
+        diag_print_frame(rsp,w->frame);
+        fputs(",\"last_live_requested\":",rsp);
+        if(w->live_request) diag_print_frame(rsp,w->requested); else fputs("null",rsp);
+        fputs(",\"learned_minimum\":",rsp);
+        if(isfinite(w->minimum.width)&&isfinite(w->minimum.height))
+            fprintf(rsp,"[%.6f,%.6f]",w->minimum.width,w->minimum.height);
         else fputs("null",rsp);
         fputc('}',rsp);
     }
     fputs("],\"views\":[",rsp);
     for(unsigned i=0;i<s->views;++i) {
         const struct diag_view_row *v=&s->v[i];
-        fprintf(rsp,"%s{\"sid\":%llu,\"layout\":%d,\"root\":%d,\"flags\":%llu}",i?",":"",(unsigned long long)v->sid,v->layout,v->root,(unsigned long long)v->flags);
+        fprintf(rsp,"%s{\"sid\":%llu,\"layout\":%d,\"root\":%d,\"flags\":%llu,\"padding\":[%d,%d,%d,%d],\"gap\":%d}",i?",":"",(unsigned long long)v->sid,v->layout,v->root,(unsigned long long)v->flags,v->padding[0],v->padding[1],v->padding[2],v->padding[3],v->gap);
     }
     fputs("],\"nodes\":[",rsp);
     for(unsigned i=0;i<s->nodes;++i) {
         const struct diag_node_row *n=&s->n[i];
         fprintf(rsp,"%s{\"sid\":%llu,\"parent\":%d,\"left\":%d,\"right\":%d,\"count\":%d,\"ratio\":",i?",":"",(unsigned long long)n->sid,n->parent,n->left,n->right,n->count);
         if(isfinite(n->ratio)) fprintf(rsp,"%.6f",n->ratio); else fputs("null",rsp);
+        fprintf(rsp,",\"zoom\":%d,\"raw_area\":",n->zoom);
+        diag_print_frame(rsp,CGRectMake(n->area.x,n->area.y,n->area.w,n->area.h));
         fputs(",\"windows\":[",rsp);
         for(int j=0;j<n->count&&j<NODE_MAX_WINDOW_COUNT;++j) fprintf(rsp,"%s%u",j?",":"",n->ids[j]);
         fputs("]}",rsp);
@@ -106,13 +127,33 @@ static bool diag_mark(void)
     diag_record(DIAG_MARK,0,0,0,0,0,0);
     return diag_incident_start(&diag_incident,&diag_history,diag_now());
 }
+static uint64_t diag_last_check;
 static void diag_periodic(void)
 {
     diag_incident_tick(&diag_incident,diag_now());
     if(diag_level()<DIAG_STANDARD) return;
+    uint64_t start=diag_now(), cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
     diag_capture(&diag_snapshot);
-    diag_record(DIAG_CHECK,1,0,0,0,0,diag_snapshot.violations?1:diag_snapshot.truncated?-1:0);
+    diag_last_check=diag_now();
+    diag_record(DIAG_CHECK,1,diag_elapsed(start,diag_last_check),diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)),0,0,diag_snapshot.violations?1:diag_snapshot.truncated?-1:0);
     if(diag_snapshot.violations) diag_mark();
+}
+static void diag_trigger(unsigned type)
+{
+    // Cheap bounded check at a settled owner boundary; bursts coalesce into the
+    // next eligible event or periodic tick. This is structural only.
+    switch(type) {
+        case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
+        case APPLICATION_TERMINATED: case APPLICATION_LAUNCHED:
+        case SPACE_CHANGED: case SLS_SPACE_CREATED: case SLS_SPACE_DESTROYED:
+        case DISPLAY_ADDED: case DISPLAY_REMOVED: case DISPLAY_MOVED:
+        case DISPLAY_RESIZED: case MISSION_CONTROL_EXIT: case MISSION_CONTROL_RECONCILE:
+        case WINDOW_RECONCILE: case SYSTEM_WOKE:
+            if(diag_elapsed(diag_last_check,diag_now())>=UINT64_C(250000000) || !diag_last_check)
+                diag_periodic();
+            break;
+        default: break;
+    }
 }
 static void diag_init(void)
 {

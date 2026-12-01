@@ -130,7 +130,9 @@ static void update_window_notifications(void)
 
     // Do not subscribe with a truncated list after allocation failure.
     if (complete) {
+        struct diag_span diagnostic_span=diag_span_begin();
         CGError err = SLSRequestNotificationsForWindows(g_connection, window_list, window_count);
+        diag_span_end(diagnostic_span,DIAG_SUBSCRIPTION,err);
         if (err != kCGErrorSuccess) {
             fprintf(stderr, "yabai: window notification subscription failed (count=%d, error=%d)\n",
                     window_count, (int)err);
@@ -2160,6 +2162,7 @@ static void *event_loop_run(void *context)
                 if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_own_request && current.type!=DIAGNOSTIC_TICK && !diag_incident.id)
                     diag_mark();
             }
+            if (diag_level()>=DIAG_STANDARD) diag_trigger(current.type);
             diag_owner = false;
             profile_end_and_print();
             if (available) current = next;

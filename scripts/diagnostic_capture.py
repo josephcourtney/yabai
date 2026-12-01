@@ -4,6 +4,7 @@ The external process is the bounded observer/writer. It never calls a
 management command or automatically clears an incident.
 """
 import argparse
+import fcntl
 import json
 import math
 import os
@@ -45,6 +46,8 @@ def compare(before, observed, after):
                   and a["epoch"] == b["epoch"]
                   and b["revision"] == a["revision"] + 1
                   and not a["truncated"] and not b["truncated"]
+                  and not a.get("gesture") and not b.get("gesture")
+                  and not a.get("mission_control") and not b.get("mission_control")
                   and a["windows"] == b["windows"]
                   and a["views"] == b["views"] and a["nodes"] == b["nodes"]
                   and a["ns"] <= observed["start_ns"] <= observed["end_ns"] <= b["ns"])
@@ -82,30 +85,44 @@ def private_write(directory, record):
         st = os.fstat(fd)
         if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
             raise PermissionError("incident directory must be owner-only mode 0700")
-        entries = []
-        for name in os.listdir(fd):
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if name.endswith(".json") and stat.S_ISREG(info.st_mode):
-                entries.append(info.st_size)
-        raw = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode()
-        if len(entries) >= MAX_FILES or sum(entries) + len(raw) > MAX_TOTAL or len(raw) > MAX_CAPTURE:
-            raise ValueError("capture retention cap reached; archive files explicitly")
-        name = f"capture-{uuid.uuid4().hex}.json"
-        tmp = "." + name + ".tmp"
-        handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                         0o600, dir_fd=fd)
+        # Serialize writers; keep a private lock file separate from capture quota.
+        lock = os.open('.capture.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         try:
-            with os.fdopen(handle, "wb") as file:
-                file.write(raw)
-                file.flush()
-                os.fsync(file.fileno())
-            os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-            os.fsync(fd)
+            lock_info = os.fstat(lock)
+            if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != os.geteuid()
+                    or stat.S_IMODE(lock_info.st_mode) != 0o600 or lock_info.st_nlink != 1):
+                raise PermissionError('unsafe capture lock')
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return _write_locked(directory, fd, record)
         finally:
-            os.unlink(tmp, dir_fd=fd)
-        return directory / name
+            os.close(lock)
     finally:
         os.close(fd)
+
+
+def _write_locked(directory, fd, record):
+    entries = []
+    for name in os.listdir(fd):
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if (name.endswith('.json') or name.endswith('.tmp')) and stat.S_ISREG(info.st_mode):
+            entries.append(info.st_size)
+    raw = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode()
+    if len(entries) >= MAX_FILES or sum(entries) + len(raw) > MAX_TOTAL or len(raw) > MAX_CAPTURE:
+        raise ValueError("capture retention cap reached; archive files explicitly")
+    name = f"capture-{uuid.uuid4().hex}.json"
+    tmp = "." + name + ".tmp"
+    handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=fd)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(raw)
+            file.flush()
+            os.fsync(file.fileno())
+        os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.fsync(fd)
+    finally:
+        os.unlink(tmp, dir_fd=fd)
+    return directory / name
 
 
 def main():
@@ -114,29 +131,73 @@ def main():
     p.add_argument("--observer", type=Path)
     p.add_argument("--directory", type=Path, required=True)
     p.add_argument("--incident", action="store_true", help="export current retained incident only")
+    p.add_argument("--watch", action="store_true", help="foreground serial observer and incident exporter")
+    p.add_argument("--interval", type=float, default=5.0)
     args = p.parse_args()
     binary = str(args.binary.resolve())
     def query(*tokens):
         return invoke([binary, "-m", "diagnostics", *tokens])
-    if args.incident:
-        data = query("--incident")
-        record = {"schema": 1, "kind": "incident", "incident": data}
-    else:
+    if not 5 <= args.interval <= 60 or (args.watch and (args.incident or not args.observer)):
+        p.error("watch needs an observer, no --incident, and an interval of 5–60 seconds")
+
+    def observe(cg_only):
         before = query("--snapshot")
         try:
-            observed = invoke([str(args.observer.resolve())], timeout=6) if args.observer else None
+            command = [str(args.observer.resolve())] if args.observer else []
+            if cg_only and command:
+                command.append("--cg-only")
+            observed = invoke(command, timeout=6) if command else None
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             observed = None
             reason = type(exc).__name__
         else:
             reason = "observer_not_supplied" if observed is None else None
         after = query("--snapshot")
-        record = {"schema": 1, "kind": "observation", "before": before,
-                  "after": after, "observation": observed,
-                  "comparison": compare(before, observed, after) if observed is not None
-                  else {"outcome": "unobservable", "reason": reason}}
-    record["captured_at_unix"] = time.time()
-    print(private_write(args.directory, record))
+        try:
+            comparison = compare(before, observed, after) if observed is not None else {"outcome":"unobservable","reason":reason}
+        except (KeyError, TypeError, ValueError, IndexError):
+            comparison = {"outcome":"unobservable","reason":"invalid_observation"}
+        return {"schema":1,"kind":"observation","before":before,"after":after,
+                "observation":observed,"comparison":comparison}
+
+    def persist(record):
+        record["captured_at_unix"] = time.time()
+        print(private_write(args.directory, record), flush=True)
+
+    if args.watch:
+        last_full = float("-inf")
+        last_candidate = float("-inf")
+        last_incident = None
+        # One in-flight observation; no catch-up bursts; never clear or repair.
+        try:
+            while True:
+                started = time.monotonic()
+                status = query("--status")
+                identity = (status["session"], status["incident"])
+                if status["incident"] and status["incident_complete"] and identity != last_incident:
+                    data = query("--incident")
+                    if (data["session"], data["id"]) == identity and data["complete"]:
+                        persist({"schema":1,"kind":"incident","incident":data})
+                        last_incident = identity
+                full = started - last_full >= 60
+                record = observe(not full)
+                if full:
+                    persist(record)
+                    last_full = started
+                elif (record["comparison"]["outcome"] == "candidates"
+                      and started - last_candidate >= 60):
+                    persist(record)
+                    last_candidate = started
+                time.sleep(max(0, args.interval - (time.monotonic() - started)))
+        except KeyboardInterrupt:
+            return
+        return
+    if args.incident:
+        data = query("--incident")
+        record = {"schema": 1, "kind": "incident", "incident": data}
+    else:
+        record = observe(False)
+    persist(record)
 
 
 if __name__ == "__main__":

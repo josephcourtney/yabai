@@ -219,3 +219,8 @@ diagnostic-observe directory: qualify-running
 
 diagnostic-export directory: qualify-running
     python3 scripts/diagnostic_capture.py --binary bin/yabai --incident --directory {{quote(directory)}}
+
+
+# Optional separate foreground observer. Ctrl-C stops only this process.
+diagnostic-watch directory: qualify-running
+    python3 scripts/diagnostic_capture.py --binary bin/yabai --observer bin/diagnostic-observer --watch --directory {{quote(directory)}}

@@ -572,9 +572,9 @@ static inline bool ax_enhanced_userinterface(AXUIElementRef ref)
 #define AX_ENHANCED_UI_WORKAROUND(r, c) \
 {\
     bool eui = ax_enhanced_userinterface(r); \
-    if (eui) AXUIElementSetAttributeValue(r, kAXEnhancedUserInterface, kCFBooleanFalse); \
+    if (eui) diag_ax_set(r, kAXEnhancedUserInterface, kCFBooleanFalse); \
     c \
-    if (eui) AXUIElementSetAttributeValue(r, kAXEnhancedUserInterface, kCFBooleanTrue); \
+    if (eui) diag_ax_set(r, kAXEnhancedUserInterface, kCFBooleanTrue); \
 }
 
 #pragma clang diagnostic push

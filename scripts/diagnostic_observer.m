@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <math.h>
+#include <string.h>
 static uint64_t now_ns(void) {
     struct timespec t; if(clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
     return (uint64_t)t.tv_sec*1000000000ULL+t.tv_nsec;
@@ -15,7 +16,9 @@ static bool number(CFDictionaryRef d,CFStringRef k,int *out) {
     CFTypeRef n=CFDictionaryGetValue(d,k);
     return n && CFGetTypeID(n)==CFNumberGetTypeID() && CFNumberGetValue(n,kCFNumberIntType,out);
 }
-int main(void) {
+int main(int argc,char **argv) {
+    bool cg_only=argc==2 && !strcmp(argv[1],"--cg-only");
+    if(argc!=1&&!cg_only) return 2;
     @autoreleasepool {
         uint64_t start=now_ns();
         bool trusted=AXIsProcessTrusted(),screen=CGPreflightScreenCaptureAccess();
@@ -38,7 +41,7 @@ int main(void) {
         if(list) CFRelease(list);
         printf("],\"cg_incomplete\":%s,\"ax_trusted\":%s,\"ax_apps\":[",partial?"true":"false",trusted?"true":"false");
         uint64_t ax_start=now_ns(); unsigned eligible=0,attempted=0,success=0; comma=false;
-        for(NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if(!cg_only) for(NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
             if(app.activationPolicy!=NSApplicationActivationPolicyRegular||app.terminated) continue;
             ++eligible;
             if(!trusted||attempted>=8||now_ns()-ax_start>=2500000000ULL) continue;
@@ -54,8 +57,8 @@ int main(void) {
             printf("%s{\"pid\":%d,\"count\":%ld,\"status\":%d}",comma?",":"",app.processIdentifier,count,status);
             comma=true;
         }
-        printf("],\"ax_eligible\":%u,\"ax_attempted\":%u,\"ax_success\":%u,\"sls\":\"unobservable\",\"end_ns\":%llu}\n",
-            eligible,attempted,success,(unsigned long long)now_ns());
+        printf("],\"ax_skipped\":%s,\"ax_eligible\":%u,\"ax_attempted\":%u,\"ax_success\":%u,\"sls\":\"unobservable\",\"end_ns\":%llu}\n",
+            cg_only?"true":"false",eligible,attempted,success,(unsigned long long)now_ns());
     }
     return 0;
 }

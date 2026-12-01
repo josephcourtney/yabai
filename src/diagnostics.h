@@ -4,7 +4,7 @@
 #include <time.h>
 enum diag_profile { DIAG_OFF, DIAG_MINIMAL, DIAG_STANDARD, DIAG_TRACE };
 enum diag_api { DIAG_CG_DISPLAYS=1, DIAG_SLS_DISPLAY_SPACES, DIAG_SLS_WINDOW_LIST,
-                DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY };
+                DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY, DIAG_AX_SET, DIAG_SUBSCRIPTION };
 struct diag_span { uint64_t wall, cpu; };
 static unsigned diag_profile;
 static _Thread_local bool diag_owner, diag_own_request;
@@ -43,6 +43,7 @@ static inline void diag_span_end(struct diag_span s,unsigned code,int result)
 }
 static void diag_command(FILE *rsp,char *message);
 static void diag_periodic(void);
+static void diag_trigger(unsigned type);
 static bool diag_mark(void);
 static void diag_init(void);
 static inline AXError diag_ax_copy(AXUIElementRef ref, CFStringRef attr, CFTypeRef *value)
@@ -50,6 +51,13 @@ static inline AXError diag_ax_copy(AXUIElementRef ref, CFStringRef attr, CFTypeR
     struct diag_span s=diag_span_begin();
     AXError e=AXUIElementCopyAttributeValue(ref,attr,value);
     diag_span_end(s,DIAG_AX_COPY,e);
+    return e;
+}
+static inline AXError diag_ax_set(AXUIElementRef ref, CFStringRef attr, CFTypeRef value)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXUIElementSetAttributeValue(ref,attr,value);
+    diag_span_end(s,DIAG_AX_SET,e);
     return e;
 }
 #endif
