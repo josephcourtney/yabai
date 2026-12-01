@@ -238,7 +238,7 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
             @try {
                 NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
                 if (application && [application observationInfo]) {
-                    [application removeObserver:g_workspace_context forKeyPath:@"finishedLaunching" context:process];
+                    [application removeObserver:g_workspace_context forKeyPath:@"finishedLaunching" context:process_observer_token(process)];
                 }
             } @catch (NSException * __unused exception) {}
         } else { return; }
@@ -257,7 +257,7 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
             @try {
                 NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
                 if (application && [application observationInfo]) {
-                    [application removeObserver:g_workspace_context forKeyPath:@"activationPolicy" context:process];
+                    [application removeObserver:g_workspace_context forKeyPath:@"activationPolicy" context:process_observer_token(process)];
                 }
             } @catch (NSException * __unused exception) {}
         } else { return; }
@@ -483,6 +483,7 @@ out:
 static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
 {
     struct process *process = context;
+    if (__atomic_load_n(&process->terminated, __ATOMIC_ACQUIRE)) return;
     struct application *application = window_manager_find_application(&g_window_manager, process->pid);
 
     if (!application) {
@@ -735,14 +736,22 @@ static EVENT_HANDLER(WINDOW_CREATED)
     }
 }
 
+static struct window *event_window_for_token(void *context)
+{
+    uintptr_t token = (uintptr_t)context;
+    struct window *window = window_manager_find_window(&g_window_manager, (uint32_t)token);
+    return window && token && window->event_token == token ? window : NULL;
+}
+
 static EVENT_HANDLER(WINDOW_DESTROYED)
 {
-    struct window *window = context;
+    struct window *window = event_window_for_token(context);
     if (!window || window->id == 0) {
         debug("%s: window has already been destroyed, ignoring event..\n", __FUNCTION__);
         return;
     }
 
+    __atomic_store_n(&window->id_ptr, NULL, __ATOMIC_RELEASE);
     debug("%s: %s %d\n", __FUNCTION__, window->application ? window->application->name : "<unknown>", window->id);
 
     struct view *view = window_manager_find_managed_window(&g_window_manager, window);
@@ -1014,7 +1023,8 @@ static EVENT_HANDLER(WINDOW_RESIZED)
 
 static EVENT_HANDLER(WINDOW_MINIMIZED)
 {
-    struct window *window = context;
+    struct window *window = event_window_for_token(context);
+    if (!window) return;
 
     if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
         debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window->id);
@@ -1058,7 +1068,8 @@ static EVENT_HANDLER(WINDOW_MINIMIZED)
 
 static EVENT_HANDLER(WINDOW_DEMINIMIZED)
 {
-    struct window *window = context;
+    struct window *window = event_window_for_token(context);
+    if (!window) return;
 
     if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
         debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window->id);
@@ -1257,7 +1268,7 @@ static EVENT_HANDLER(SLS_WINDOW_DESTROYED)
         return;
     }
 
-    EVENT_HANDLER_WINDOW_DESTROYED(window, 0);
+    EVENT_HANDLER_WINDOW_DESTROYED((void *)window->event_token, 0);
 }
 
 static EVENT_HANDLER(SLS_SPACE_CREATED)
@@ -1439,9 +1450,9 @@ static EVENT_HANDLER(MOUSE_DOWN)
     int64_t button = CGEventGetIntegerValueField(context, kCGMouseEventButtonNumber);
     uint8_t mod = (uint8_t) param1;
 
-    if (button == kCGMouseButtonLeft && g_mouse_state.modifier == mod) {
+    if (button == kCGMouseButtonLeft && __atomic_load_n(&g_mouse_state.modifier, __ATOMIC_RELAXED) == mod) {
         g_mouse_state.current_action = g_mouse_state.action1;
-    } else if (button == kCGMouseButtonRight && g_mouse_state.modifier == mod) {
+    } else if (button == kCGMouseButtonRight && __atomic_load_n(&g_mouse_state.modifier, __ATOMIC_RELAXED) == mod) {
         g_mouse_state.current_action = g_mouse_state.action2;
     }
 
@@ -2115,6 +2126,11 @@ static inline bool event_loop_can_coalesce(enum event_type current, enum event_t
     return (current == MOUSE_DRAGGED || current == MOUSE_MOVED) && current == next;
 }
 
+static bool event_has_process(enum event_type type)
+{
+    return type == APPLICATION_LAUNCHED || type == APPLICATION_TERMINATED || type == APPLICATION_FRONT_SWITCHED;
+}
+
 static void *event_loop_run(void *context)
 {
     struct event_loop *event_loop = context;
@@ -2145,6 +2161,7 @@ static void *event_loop_run(void *context)
             }
 
             event_signal_flush();
+            if (event_has_process(current.type)) process_destroy(current.context);
             ts_reset();
             profile_end_and_print();
             if (available) current = next;
@@ -2163,6 +2180,7 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
     bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
+    if (event_has_process(type)) process_retain(context);
     struct event_queue_item item = { type, param1, context };
     if (!event_queue_push(&event_loop->queue, limit, item)) {
         if (type == MOUSE_MOVED) {

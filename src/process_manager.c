@@ -60,6 +60,7 @@ static struct process *process_create(ProcessSerialNumber psn, pid_t pid)
 
     struct process *process = malloc(sizeof(struct process));
     process->psn = psn;
+    process->references = 1;
     process->pid = pid;
     process->name = process_name;
     __atomic_store_n(&process->terminated, false, __ATOMIC_RELEASE);
@@ -257,8 +258,14 @@ struct process *process_manager_find_process(struct process_manager *pm, Process
     return table_find(&pm->process, psn);
 }
 
+void process_retain(struct process *process)
+{
+    __atomic_add_fetch(&process->references, 1, __ATOMIC_RELAXED);
+}
+
 void process_destroy(struct process *process)
 {
+    if (__atomic_sub_fetch(&process->references, 1, __ATOMIC_ACQ_REL)) return;
     workspace_application_destroy_running_ns_application(g_workspace_context, process);
     free(process->name);
     free(process);

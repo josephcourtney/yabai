@@ -90,6 +90,7 @@ struct window
     AXUIElementRef ref;
     uint32_t id;
     uint32_t *volatile id_ptr;
+    uintptr_t event_token;
     CFStringRef role;
     CFStringRef subrole;
     CFStringRef title;

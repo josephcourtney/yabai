@@ -12,6 +12,7 @@ struct process
     void *ns_application;
     int policy;
     bool volatile terminated;
+    uint32_t references;
 };
 
 struct process_manager
@@ -27,7 +28,15 @@ struct process_manager
     ProcessSerialNumber finder_psn;
 };
 
+void process_retain(struct process *process);
 void process_destroy(struct process *process);
+static inline void *process_observer_token(struct process *process)
+{
+    uintptr_t token = 0;
+    _Static_assert(sizeof(ProcessSerialNumber) <= sizeof(token), "PSN must fit observer token");
+    memcpy(&token, &process->psn, sizeof(process->psn));
+    return (void *)token;
+}
 struct process *process_manager_find_process(struct process_manager *pm, ProcessSerialNumber *psn);
 bool process_manager_begin(struct process_manager *pm);
 uint64_t process_manager_active_space_for_psn(int connection);

@@ -7,7 +7,7 @@ extern int g_connection;
 bool window_observe(struct window *window)
 {
     for (int i = 0; i < array_count(ax_window_notification); ++i) {
-        AXError result = AXObserverAddNotification(window->application->observer_ref, window->ref, ax_window_notification[i], window);
+        AXError result = AXObserverAddNotification(window->application->observer_ref, window->ref, ax_window_notification[i], (void *)window->event_token);
         if (result == kAXErrorSuccess || result == kAXErrorNotificationAlreadyRegistered) {
             window->notification |= 1 << i;
         } else {
@@ -1098,6 +1098,10 @@ struct window *window_create(struct application *application, AXUIElementRef win
     window->application = application;
     window->ref = window_ref;
     window->id = window_id;
+    static uint32_t next_generation;
+    uint32_t generation = __atomic_add_fetch(&next_generation, 1, __ATOMIC_RELAXED);
+    if (!generation) abort(); // Never alias a previous observer registration.
+    window->event_token = (uintptr_t)(((uint64_t)generation << 32) | window_id);
     window->id_ptr = &window->id;
     window->frame = window_ax_frame(window);
     window->role = window_ax_role(window);

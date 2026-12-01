@@ -1,3 +1,4 @@
+extern struct process_manager g_process_manager;
 bool workspace_event_handler_begin(void **context)
 {
     NSOperatingSystemVersion version = [[NSProcessInfo processInfo] operatingSystemVersion];
@@ -54,11 +55,11 @@ void workspace_application_destroy_running_ns_application(void *ws_context, stru
             //
 
             @try {
-                [application removeObserver:ws_context forKeyPath:@"activationPolicy" context:process];
+                [application removeObserver:ws_context forKeyPath:@"activationPolicy" context:process_observer_token(process)];
             } @catch (NSException * __unused exception) {}
 
             @try {
-                [application removeObserver:ws_context forKeyPath:@"finishedLaunching" context:process];
+                [application removeObserver:ws_context forKeyPath:@"finishedLaunching" context:process_observer_token(process)];
             } @catch (NSException * __unused exception) {}
         }
 
@@ -70,7 +71,7 @@ void workspace_application_observe_finished_launching(void *context, struct proc
 {
     NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
     if (application) {
-        [application addObserver:context forKeyPath:@"finishedLaunching" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:process];
+        [application addObserver:context forKeyPath:@"finishedLaunching" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:process_observer_token(process)];
     } else {
         debug("%s: could not subscribe to finished launching changes for %s (%d)\n", __FUNCTION__, process->name, process->pid);
     }
@@ -80,7 +81,7 @@ void workspace_application_observe_activation_policy(void *context, struct proce
 {
     NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
     if (application) {
-        [application addObserver:context forKeyPath:@"activationPolicy" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:process];
+        [application addObserver:context forKeyPath:@"activationPolicy" options:NSKeyValueObservingOptionInitial|NSKeyValueObservingOptionNew context:process_observer_token(process)];
     } else {
         debug("%s: could not subscribe to activation policy changes for %s (%d)\n", __FUNCTION__, process->name, process->pid);
     }
@@ -91,11 +92,11 @@ void workspace_application_unobserve(void *ws_context, struct process *process)
     NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
     if (application) {
         @try {
-            [application removeObserver:ws_context forKeyPath:@"activationPolicy" context:process];
+            [application removeObserver:ws_context forKeyPath:@"activationPolicy" context:process_observer_token(process)];
         } @catch (NSException * __unused exception) {}
 
         @try {
-            [application removeObserver:ws_context forKeyPath:@"finishedLaunching" context:process];
+            [application removeObserver:ws_context forKeyPath:@"finishedLaunching" context:process_observer_token(process)];
         } @catch (NSException * __unused exception) {}
     }
 }
@@ -104,10 +105,11 @@ bool workspace_application_is_observable(struct process *process)
 {
     NSRunningApplication *application = __atomic_load_n(&process->ns_application, __ATOMIC_RELAXED);
     if (application) {
-        process->policy = [application activationPolicy];
-        return process->policy == NSApplicationActivationPolicyRegular;
+        int policy = [application activationPolicy];
+        __atomic_store_n(&process->policy, policy, __ATOMIC_RELEASE);
+        return policy == NSApplicationActivationPolicyRegular;
     } else {
-        process->policy = NSApplicationActivationPolicyProhibited;
+        __atomic_store_n(&process->policy, NSApplicationActivationPolicyProhibited, __ATOMIC_RELEASE);
         return false;
     }
 }
@@ -208,54 +210,30 @@ extern struct event_loop g_event_loop;
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
-    if ([keyPath isEqualToString:@"activationPolicy"]) {
-        struct process *process = context;
-        if (process->terminated) return;
-
+    // Resolve the immutable PSN on the process-table owner (main queue).
+    // Copied blocks retain the Objective-C objects, not a raw process pointer.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        uintptr_t token = (uintptr_t)context;
+        ProcessSerialNumber psn;
+        memcpy(&psn, &token, sizeof(psn));
+        struct process *process = process_manager_find_process(&g_process_manager, &psn);
+        if (!process || __atomic_load_n(&process->terminated, __ATOMIC_ACQUIRE) ||
+            object != (id)__atomic_load_n(&process->ns_application, __ATOMIC_ACQUIRE)) return;
         id result = [change objectForKey:NSKeyValueChangeNewKey];
-        if ([result intValue] != process->policy) {
-            //
-            // :WorstApiEverMade
-            //
-            // NOTE(asmvik): For some stupid reason it is possible to get notified by the system
-            // about a change, and NOT being able to remove ourselves from observation because
-            // it claims that we are not observing the key-path, but we clearly are, as we would
-            // otherwise not be here in the first place..
-            //
-
+        bool changed = false;
+        if ([keyPath isEqualToString:@"activationPolicy"]) {
+            int policy = [result intValue];
+            changed = policy != __atomic_exchange_n(&process->policy, policy, __ATOMIC_ACQ_REL);
+        } else if ([keyPath isEqualToString:@"finishedLaunching"]) {
+            changed = [result intValue] == 1;
+        }
+        if (changed) {
             @try {
-                [object removeObserver:self forKeyPath:@"activationPolicy" context:process];
+                [object removeObserver:self forKeyPath:keyPath context:context];
             } @catch (NSException * __unused exception) {}
-
-            process->policy = [result intValue];
-            debug("%s: activation policy changed for %s (%d)\n", __FUNCTION__, process->name, process->pid);
             event_loop_post(&g_event_loop, APPLICATION_LAUNCHED, process, 0);
         }
-    }
-
-    if ([keyPath isEqualToString:@"finishedLaunching"]) {
-        struct process *process = context;
-        if (process->terminated) return;
-
-        id result = [change objectForKey:NSKeyValueChangeNewKey];
-        if ([result intValue] == 1) {
-            //
-            // :WorstApiEverMade
-            //
-            // NOTE(asmvik): For some stupid reason it is possible to get notified by the system
-            // about a change, and NOT being able to remove ourselves from observation because
-            // it claims that we are not observing the key-path, but we clearly are, as we would
-            // otherwise not be here in the first place..
-            //
-
-            @try {
-                [object removeObserver:self forKeyPath:@"finishedLaunching" context:process];
-            } @catch (NSException * __unused exception) {}
-
-            debug("%s: %s (%d) finished launching\n", __FUNCTION__, process->name, process->pid);
-            event_loop_post(&g_event_loop, APPLICATION_LAUNCHED, process, 0);
-        }
-    }
+    });
 }
 
 - (void)didWake:(NSNotification *)notification
