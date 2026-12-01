@@ -186,3 +186,7 @@ c0-native-cases output:
 # Four exact signed revisions, forward/reverse quiet read-only attribution.
 c2-attribution workspace output:
     python3 scripts/measure_c2_attribution.py --workspace {{quote(workspace)}} --output {{quote(output)}}
+
+# Resume incomplete attribution with original signed binaries and a fresh report.
+c2-attribution-resume workspace prior output:
+    python3 scripts/measure_c2_attribution.py --workspace {{quote(workspace)}} --resume {{quote(prior)}} --output {{quote(output)}}

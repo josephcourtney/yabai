@@ -295,10 +295,49 @@ def run_block(name, root, round_index, args, report, output):
     inspect_idle()
 
 
+def completed_prefix(report, protocol, host):
+    """Validate completed balanced blocks; never pool interrupted observations."""
+    if (report.get("schema") != 1 or report.get("status") != "incomplete"
+            or report.get("protocol") != protocol or report.get("host") != host
+            or set(report.get("builds", {})) != set(VARIANTS)):
+        raise ValueError("resume report schema, host, protocol or builds mismatch")
+    for name, (ref, _) in VARIANTS.items():
+        if report["builds"][name]["checkout"] != ref:
+            raise ValueError("resume revision mismatch")
+    expected = [(i+1, name) for i in range(2) for name in order_for(i)]
+    complete, interrupted = [], []
+    for block in report["blocks"]:
+        if block["status"] == "incomplete":
+            interrupted.append(block)
+            continue
+        if (interrupted or block["status"] != "measured" or len(complete) >= len(expected)
+                or (block["round"], block["variant"]) != expected[len(complete)]):
+            raise ValueError("invalid completed block order")
+        modes = VARIANTS[block["variant"]][1]
+        rows = block["rows"]
+        order = schedule(modes, protocol["samples_per_round"], protocol["seed"]+block["round"]-1)
+        if [(r["mode"], r["domain"]) for r in rows] != order:
+            raise ValueError("resume block is not a complete scheduled block")
+        if block["counts"] != report["counts"] or block["config"] != report["config"]:
+            raise ValueError("resume block workload mismatch")
+        if any(r["mode"] != "version" and r["measurements"]["count"] != report["counts"][r["domain"]]
+               for r in rows):
+            raise ValueError("resume query count mismatch")
+        if summarize(rows) != block["summary"]:
+            raise ValueError("resume summary does not match observations")
+        complete.append(block)
+    if interrupted:
+        if len(interrupted) != 1 or len(complete) >= len(expected) or (
+                interrupted[0]["round"], interrupted[0]["variant"]) != expected[len(complete)]:
+            raise ValueError("unexpected interrupted block")
+    return complete, interrupted
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--resume", type=Path, help="retain completed blocks from an incomplete report; reuse verified builds")
     parser.add_argument("--samples", type=int, default=100, help="per mode/domain per round; two rounds")
     parser.add_argument("--gap", type=float, default=.03, help="minimum seconds between requests")
     parser.add_argument("--seed", type=int, default=20261201)
@@ -306,10 +345,13 @@ def main():
     if sys.platform != "darwin" or not 50 <= args.samples <= 500 or not .02 <= args.gap <= 1:
         parser.error("macOS required; 50–500 samples, 0.02–1 s gap")
     workspace, output = args.workspace.expanduser().resolve(), args.output.expanduser().resolve()
-    if workspace.exists() or output.exists() or workspace == ROOT or ROOT in workspace.parents:
-        parser.error("use a new workspace outside the source worktree and a new output path")
+    if output.exists() or workspace == ROOT or ROOT in workspace.parents:
+        parser.error("use a workspace outside the source worktree and a new output path")
+    if bool(args.resume) != workspace.is_dir() or (not args.resume and workspace.exists()):
+        parser.error("new runs require a new workspace; resume requires the existing workspace")
     inspect_idle()
-    workspace.mkdir(mode=0o700, parents=True)
+    if not args.resume:
+        workspace.mkdir(mode=0o700, parents=True)
     report = {"schema": 1, "status": "incomplete", "builds": {}, "blocks": [],
               "host": {"macos": platform.mac_ver()[0], "arch": platform.machine(),
                        "build": command(["sw_vers", "-buildVersion"]).stdout.strip(),
@@ -319,11 +361,33 @@ def main():
                            "seed": args.seed, "order": [order_for(i) for i in range(2)],
                            "logging": "quiet", "warmups": 3, "sa_mutations": False},
               "counts": None, "config": None}
-    write_private(output, report)
     try:
-        roots = prepare(workspace, report, output)
+        if args.resume:
+            prior_path = args.resume.expanduser().resolve()
+            prior = json.loads(prior_path.read_text())
+            complete, interrupted = completed_prefix(prior, report["protocol"], report["host"])
+            roots = {name: workspace/name for name in VARIANTS}
+            for name, (ref, _) in VARIANTS.items():
+                if verify(roots[name], ref) != prior["builds"][name]["binary_sha256"]:
+                    raise ValueError("resume binary bytes differ from original build")
+            report.update(prior)
+            report["blocks"] = complete
+            report["interrupted_blocks"] = prior.get("interrupted_blocks", []) + interrupted
+            report["resume_history"] = prior.get("resume_history", []) + [{
+                "source_sha256": digest(prior_path), "retained_blocks": len(complete),
+                "previous_error": prior.get("error"), "resumed_at_unix": time.time()}]
+            report.pop("error", None)
+            report.pop("summary", None)
+            print(f"Retaining {len(complete)} complete blocks; reusing four verified binaries", flush=True)
+        else:
+            write_private(output, report)
+            roots = prepare(workspace, report, output)
+        write_private(output, report)
+        done = {(b["round"], b["variant"]) for b in report["blocks"]}
         for round_index in range(2):
             for name in order_for(round_index):
+                if (round_index+1, name) in done:
+                    continue
                 print(f"Measuring round {round_index+1}/2: {name}", flush=True)
                 run_block(name, roots[name], round_index, args, report, output)
         report["summary"] = {name: summarize([row for block in report["blocks"]

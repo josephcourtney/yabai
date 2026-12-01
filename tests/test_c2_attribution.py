@@ -61,3 +61,25 @@ def test_summary_and_count_match():
     assert m.summarize(rows)["cli/windows"]["total_ms"]["p99"] == 198
     with pytest.raises(RuntimeError):
         m.check_counts({"windows":8}, {"windows":7})
+
+
+def test_resume_retains_complete_block_and_archives_interrupted():
+    protocol = {"samples_per_round": 2, "seed": 123}
+    host = {"model":"test"}
+    counts = {"displays":3,"spaces":5,"windows":7}
+    config = {"manage":"on"}
+    rows = [{"mode": mode, "domain": domain, "measurements":
+             {"total_ms": 1.0, **({"count":counts[domain]} if mode!="version" else {})}}
+            for mode, domain in m.schedule(m.VARIANTS["c0"][1], 2, 123)]
+    block = {"round":1,"variant":"c0","status":"measured","counts":counts,
+             "config":config,"rows":rows,"summary":m.summarize(rows)}
+    partial = {"round":1,"variant":"c1","status":"incomplete","rows":[]}
+    report = {"schema":1,"status":"incomplete","host":host,"protocol":protocol,
+              "builds":{name:{"checkout":ref} for name,(ref,_) in m.VARIANTS.items()},
+              "counts":counts,"config":config,"blocks":[block,partial]}
+    assert m.completed_prefix(report, protocol, host) == ([block],[partial])
+    with pytest.raises(ValueError):
+        m.completed_prefix(report, protocol, {"model":"different"})
+    block["rows"] = rows[:-1]
+    with pytest.raises(ValueError):
+        m.completed_prefix(report, protocol, host)
