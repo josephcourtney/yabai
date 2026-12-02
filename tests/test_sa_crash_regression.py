@@ -28,4 +28,13 @@ def test_focus_runs_on_dock_main_queue_and_drains_before_ack():
 def test_unconfirmed_sa_focus_never_falls_back():
     focus=SPACE.split("enum space_op_error space_manager_focus_space(uint64_t sid)",1)[1].split("enum space_op_error space_manager_switch_space",1)[0]
     assert focus.index("SA_RESULT_UNCONFIRMED")<focus.index("space_manager_focus_space_using_gesture")
-    assert re.search(r"SA_RESULT_UNCONFIRMED\)\s*return SPACE_OP_ERROR_SCRIPTING_ADDITION;",focus)
+    # Allow logging inside the guard, but require an unconditional return
+    # before the block closes, not merely a return elsewhere in the function.
+    guard=re.search(
+        r"if\s*\(\s*scripting_addition_last_result\(\)\s*==\s*SA_RESULT_UNCONFIRMED\s*\)\s*"
+        r"(?:return SPACE_OP_ERROR_SCRIPTING_ADDITION;|"
+        r"\{\s*(?:debug\(\"[^\"\n]*\"\);\s*)*return SPACE_OP_ERROR_SCRIPTING_ADDITION;\s*\})",
+        focus,
+    )
+    assert guard is not None
+    assert guard.end()<focus.index("space_manager_focus_space_using_gesture")
