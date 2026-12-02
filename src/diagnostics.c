@@ -93,6 +93,15 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_AX_COPY: return "AXUIElementCopyAttributeValue";
             case DIAG_AX_SET: return "AXUIElementSetAttributeValue";
             case DIAG_SUBSCRIPTION: return "SLSRequestNotificationsForWindows";
+            case DIAG_AX_ID: return "_AXUIElementGetWindow";
+            case DIAG_AX_PID: return "AXUIElementGetPid";
+            case DIAG_AX_SETTABLE: return "AXUIElementIsAttributeSettable";
+            case DIAG_AX_OBSERVE_ADD: return "AXObserverAddNotification";
+            case DIAG_AX_OBSERVE_REMOVE: return "AXObserverRemoveNotification";
+            case DIAG_RECONCILE_LIST: return "reconcile_worker_list";
+            case DIAG_RECONCILE_IDS: return "reconcile_worker_ids";
+            case DIAG_RECONCILE_WORKER: return "reconcile_worker_total";
+            case DIAG_RECONCILE_REGISTER: return "reconcile_owner_register";
             default: return "unknown_api";
         }
     }
@@ -175,7 +184,7 @@ static void diag_trigger(unsigned type)
         case SPACE_CHANGED: case SLS_SPACE_CREATED: case SLS_SPACE_DESTROYED:
         case DISPLAY_ADDED: case DISPLAY_REMOVED: case DISPLAY_MOVED:
         case DISPLAY_RESIZED: case MISSION_CONTROL_EXIT: case MISSION_CONTROL_RECONCILE:
-        case WINDOW_RECONCILE: case SYSTEM_WOKE:
+        case WINDOW_RECONCILE: case WINDOW_RECONCILE_RESULT: case SYSTEM_WOKE:
             if(diag_elapsed(diag_last_check,diag_now())>=UINT64_C(250000000) || !diag_last_check)
                 diag_periodic();
             break;

@@ -689,7 +689,7 @@ static EVENT_HANDLER(APPLICATION_HIDDEN)
 static EVENT_HANDLER(WINDOW_CREATED)
 {
     uint32_t window_id = ax_window_id(context);
-    if (!window_id) { CFRelease(context); return; }
+    if (!window_id || (param1 && window_id != (uint32_t)param1)) { CFRelease(context); return; }
 
     struct window *existing_window = window_manager_find_window(&g_window_manager, window_id);
     if (existing_window) { CFRelease(context); return; }
@@ -2086,6 +2086,11 @@ static EVENT_HANDLER(SYSTEM_WOKE)
 static EVENT_HANDLER(WINDOW_RECONCILE)
 {
     window_reconciliation_tick();
+}
+
+static EVENT_HANDLER(WINDOW_RECONCILE_RESULT)
+{
+    window_reconciliation_result(context);
 }
 
 static EVENT_HANDLER(DIAGNOSTIC_TICK)

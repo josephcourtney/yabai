@@ -4,7 +4,9 @@
 #include <time.h>
 enum diag_profile { DIAG_OFF, DIAG_MINIMAL, DIAG_STANDARD, DIAG_TRACE };
 enum diag_api { DIAG_CG_DISPLAYS=1, DIAG_SLS_DISPLAY_SPACES, DIAG_SLS_WINDOW_LIST,
-                DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY, DIAG_AX_SET, DIAG_SUBSCRIPTION };
+                DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY, DIAG_AX_SET, DIAG_SUBSCRIPTION,
+                DIAG_AX_ID, DIAG_AX_PID, DIAG_AX_SETTABLE, DIAG_AX_OBSERVE_ADD, DIAG_AX_OBSERVE_REMOVE,
+                DIAG_RECONCILE_LIST, DIAG_RECONCILE_IDS, DIAG_RECONCILE_WORKER, DIAG_RECONCILE_REGISTER };
 struct diag_span { uint64_t wall, cpu; };
 static unsigned diag_profile;
 static _Thread_local bool diag_owner, diag_own_request;
@@ -60,4 +62,48 @@ static inline AXError diag_ax_set(AXUIElementRef ref, CFStringRef attr, CFTypeRe
     diag_span_end(s,DIAG_AX_SET,e);
     return e;
 }
+// Interpose only within the unity translation unit, after system declarations.
+// The wrapper bodies precede these macros, so each invokes the actual API.
+static inline AXError diag_ax_id(AXUIElementRef ref,uint32_t *id)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=_AXUIElementGetWindow(ref,id);
+    diag_span_end(s,DIAG_AX_ID,e);
+    return e;
+}
+static inline AXError diag_ax_pid(AXUIElementRef ref,pid_t *pid)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXUIElementGetPid(ref,pid);
+    diag_span_end(s,DIAG_AX_PID,e);
+    return e;
+}
+static inline AXError diag_ax_settable(AXUIElementRef ref,CFStringRef attr,Boolean *value)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXUIElementIsAttributeSettable(ref,attr,value);
+    diag_span_end(s,DIAG_AX_SETTABLE,e);
+    return e;
+}
+static inline AXError diag_ax_observe_add(AXObserverRef observer,AXUIElementRef ref,CFStringRef notification,void *context)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXObserverAddNotification(observer,ref,notification,context);
+    diag_span_end(s,DIAG_AX_OBSERVE_ADD,e);
+    return e;
+}
+static inline AXError diag_ax_observe_remove(AXObserverRef observer,AXUIElementRef ref,CFStringRef notification)
+{
+    struct diag_span s=diag_span_begin();
+    AXError e=AXObserverRemoveNotification(observer,ref,notification);
+    diag_span_end(s,DIAG_AX_OBSERVE_REMOVE,e);
+    return e;
+}
+#define AXUIElementCopyAttributeValue diag_ax_copy
+#define AXUIElementSetAttributeValue diag_ax_set
+#define _AXUIElementGetWindow diag_ax_id
+#define AXUIElementGetPid diag_ax_pid
+#define AXUIElementIsAttributeSettable diag_ax_settable
+#define AXObserverAddNotification diag_ax_observe_add
+#define AXObserverRemoveNotification diag_ax_observe_remove
 #endif

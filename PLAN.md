@@ -67,6 +67,8 @@ Exit: reproducible source map, baseline artifact, resource budgets, tests and do
 
 Implement the [runtime diagnostic specification](docs/runtime-diagnostics-design.md), without changing production policy.
 
+Native smoke at 9b43fee passed; full Q2 remains open. P0 responsiveness source increment moves periodic Zen enumeration off-owner with bounded single-flight observation and stale-result rejection; owner registration, other synchronous AX paths and native validation remain outstanding.
+
 Initial candidate increment: [implementation and limits](docs/o1-o4-implementation-2026-12-01.md). Source only; O1–O4 and Q2 remain open.
 
 | Batch | Deliverable and offline exit |

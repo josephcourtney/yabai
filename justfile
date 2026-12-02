@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -229,3 +229,13 @@ diagnostic-watch directory: qualify-running
 # Single disposable foreground-daemon diagnostic smoke, no service/SA changes.
 diagnostic-native-qual output: qualify-preflight
     python3 scripts/qualify_diagnostics.py --output {{quote(output)}}
+
+test-p0-portable:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/reconcile_observation.c -o "$tmp/reconcile"
+    "$tmp/reconcile"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/reconcile_observation.c -o "$tmp/reconcile-sanitized"
+    "$tmp/reconcile-sanitized"

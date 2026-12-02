@@ -1,6 +1,7 @@
 #include <limits.h>
 #include <errno.h>
 #include <math.h>
+#include "misc/reconcile_observation.h"
 static struct {
     int sockfd;
     pthread_t threads[4];
@@ -1202,6 +1203,11 @@ static bool g_window_reconciliation_enabled = true;
 static int g_window_reconciliation_interval_ms = 750;
 static dispatch_source_t g_window_reconciliation_timer;
 static bool g_window_reconciliation_pending;
+static uint64_t g_reconcile_config_generation;
+static pid_t g_reconcile_last_pid;
+static pid_t g_reconcile_page_pid;
+static CFIndex g_reconcile_page;
+static dispatch_queue_t g_reconcile_worker;
 
 static void window_reconciliation_update_timer(void)
 {
@@ -1257,6 +1263,7 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
                 fprintf(rsp, "%s\n", bool_str[g_window_reconciliation_enabled]);
             } else if (token_equals(value, ARGUMENT_COMMON_VAL_ON) ||
                        token_equals(value, ARGUMENT_COMMON_VAL_OFF)) {
+                ++g_reconcile_config_generation;
                 g_window_reconciliation_enabled = token_equals(value, ARGUMENT_COMMON_VAL_ON);
                 window_reconciliation_update_timer();
             } else {
@@ -1272,6 +1279,7 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
                     interval < 250 || interval > 10000) {
                     daemon_fail(rsp, "window_reconciliation_interval must be 250..10000 ms.\n");
                 } else {
+                    ++g_reconcile_config_generation;
                     g_window_reconciliation_interval_ms = interval;
                     window_reconciliation_update_timer();
                 }
@@ -2261,22 +2269,155 @@ static void queue_missing_application_windows(struct application *application, i
     CFRelease(window_list);
 }
 
-// Runs on the yabai event loop, never on the timer/main queue.
+// One owner-issued job, one serial worker, one completion. No mutable model
+// pointer crosses the boundary. The identity ref is retained solely as a
+// lifetime witness and is never messaged by the worker.
+struct reconcile_candidate { AXUIElementRef ref; uint32_t id; };
+struct reconcile_job {
+    pid_t pid;
+    AXUIElementRef identity;
+    uint64_t config, epoch, started, wall, cpu, list_wall, list_cpu, id_wall, id_cpu;
+    CFIndex offset, next_offset;
+    unsigned count;
+    int outcome, ax_error;
+    struct reconcile_candidate items[RECONCILE_PAGE_CAP];
+};
+
+static void reconcile_job_dispose(struct reconcile_job *job)
+{
+    for (unsigned i=0; i<job->count; ++i) CFRelease(job->items[i].ref);
+    CFRelease(job->identity);
+    free(job);
+}
+
+static void reconcile_observe(struct reconcile_job *job)
+{
+    uint64_t started=diag_now(), cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    AXUIElementRef app=NULL;
+    CFArrayRef list=NULL;
+    CFIndex total=0;
+    AXError err=kAXErrorSuccess;
+    job->outcome=RECONCILE_AX_ERROR;
+    if (!reconcile_before(started,job->started,RECONCILE_BUDGET_NS)) goto expired;
+    // A fresh element has its own messaging timeout; never modify the
+    // observer-owned application/window elements or the system-wide timeout.
+    app=AXUIElementCreateApplication(job->pid);
+    if (!app) goto done;
+    err=AXUIElementSetMessagingTimeout(app,0.15f);
+    if (err!=kAXErrorSuccess) goto done;
+    uint64_t list_started=diag_now(), list_cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    err=AXUIElementGetAttributeValueCount(app,kAXWindowsAttribute,&total);
+    if (err==kAXErrorSuccess && total>=0 &&
+        reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) {
+        if (job->offset>=total) job->offset=0;
+        CFIndex n=total-job->offset;
+        if (n>RECONCILE_PAGE_CAP) n=RECONCILE_PAGE_CAP;
+        if (n>0) err=AXUIElementCopyAttributeValues(app,kAXWindowsAttribute,job->offset,n,&list);
+    }
+    job->list_wall=diag_elapsed(list_started,diag_now());
+    job->list_cpu=diag_elapsed(list_cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) goto expired;
+    if (err!=kAXErrorSuccess || total<0 || (total>0 && !list)) goto done;
+    if (list && CFGetTypeID(list)!=CFArrayGetTypeID()) goto done;
+    CFIndex n=list?CFArrayGetCount(list):0;
+    if (n>RECONCILE_PAGE_CAP || n>total-job->offset) goto done;
+    uint64_t id_started=diag_now(), id_cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    for (CFIndex i=0; i<n; ++i) {
+        if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) break;
+        AXUIElementRef ref=(AXUIElementRef)CFArrayGetValueAtIndex(list,i);
+        if (!ref || CFGetTypeID(ref)!=AXUIElementGetTypeID()) continue;
+        uint32_t id=0;
+        if (_AXUIElementGetWindow(ref,&id)==kAXErrorSuccess && id) {
+            job->items[job->count].ref=(AXUIElementRef)CFRetain(ref);
+            job->items[job->count++].id=id;
+        }
+    }
+    job->id_wall=diag_elapsed(id_started,diag_now());
+    job->id_cpu=diag_elapsed(id_cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) goto expired;
+    job->next_offset=job->offset+n<total?job->offset+n:0;
+    job->outcome=(job->offset || job->next_offset || n<total)?RECONCILE_PARTIAL:RECONCILE_OK;
+    goto done;
+expired:
+    job->outcome=RECONCILE_DEADLINE;
+done:
+    job->ax_error=err;
+    if (list) CFRelease(list);
+    if (app) CFRelease(app);
+    job->wall=diag_elapsed(started,diag_now());
+    job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    event_loop_post(&g_event_loop,WINDOW_RECONCILE_RESULT,job,0);
+}
+
+// Owner only: select a visible Zen application fairly and submit a bounded
+// observation. The timer pending bit remains set until completion, so neither
+// repeated timer ticks nor a stalled AX call can create an unbounded backlog.
 void window_reconciliation_tick(void)
 {
-    if (g_window_reconciliation_enabled) {
-        int queued = 0;
-        table_for (struct application *application, g_window_manager.application, {
-            // Initial scope is intentionally limited to Zen (Firefox-derived).
-            if (!application->is_hidden && application->name &&
-                string_equals(application->name, "Zen")) {
-                queue_missing_application_windows(application, &queued);
+    struct application *first=NULL,*next=NULL;
+    if (g_window_reconciliation_enabled && !g_mission_control_mode) {
+        table_for (struct application *application,g_window_manager.application,{
+            if (!application->is_hidden && application->name && application->ref &&
+                string_equals(application->name,"Zen")) {
+                if (!first || application->pid<first->pid) first=application;
+                if (application->pid>g_reconcile_last_pid &&
+                    (!next || application->pid<next->pid)) next=application;
             }
         })
-        if (queued) debug("window_reconciliation: queued %d Zen window(s)\n", queued);
     }
+    struct application *app=next?next:first;
+    if (app) {
+        if (!g_reconcile_worker) g_reconcile_worker=dispatch_queue_create("yabai.reconcile.observe",DISPATCH_QUEUE_SERIAL);
+        struct reconcile_job *job=g_reconcile_worker?calloc(1,sizeof(*job)):NULL;
+        if (job) {
+            job->pid=app->pid;
+            job->identity=(AXUIElementRef)CFRetain(app->ref);
+            job->config=g_reconcile_config_generation;
+            job->epoch=diag_epoch;
+            job->started=diag_now();
+            job->offset=g_reconcile_page_pid==app->pid?g_reconcile_page:0;
+            g_reconcile_last_pid=app->pid;
+            dispatch_async(g_reconcile_worker,^{ reconcile_observe(job); });
+            return;
+        }
+        if (diag_level()) diag_record(DIAG_API,DIAG_RECONCILE_WORKER,0,0,0,0,RECONCILE_ALLOC_FAILED);
+    }
+    __atomic_store_n(&g_window_reconciliation_pending,false,__ATOMIC_RELEASE);
+}
 
-    __atomic_store_n(&g_window_reconciliation_pending, false, __ATOMIC_RELEASE);
+void window_reconciliation_result(void *context)
+{
+    struct reconcile_job *job=context;
+    struct application *app=window_manager_find_application(&g_window_manager,job->pid);
+    bool same=app && app->ref==job->identity;
+    bool visible=same && !app->is_hidden && app->name && string_equals(app->name,"Zen");
+    bool valid=reconcile_accept(diag_now(),job->started,job->config,g_reconcile_config_generation,
+        job->epoch,diag_epoch,g_window_reconciliation_enabled,same,visible,g_mission_control_mode!=0);
+    int outcome=valid?job->outcome:RECONCILE_STALE;
+    if (diag_level()) {
+        diag_record(DIAG_API,DIAG_RECONCILE_LIST,job->list_wall,job->list_cpu,0,0,job->ax_error);
+        diag_record(DIAG_API,DIAG_RECONCILE_IDS,job->id_wall,job->id_cpu,0,0,job->outcome);
+        diag_record(DIAG_API,DIAG_RECONCILE_WORKER,job->wall,job->cpu,
+            diag_elapsed(job->started,diag_now()),0,outcome);
+    }
+    if (valid && (job->outcome==RECONCILE_OK || job->outcome==RECONCILE_PARTIAL)) {
+        // At most one new registration per dispatch. Do not move the page
+        // cursor until all observed missing IDs have had a chance to register.
+        bool attempted=false;
+        for (unsigned i=0;i<job->count;++i) {
+            if (!window_manager_find_window(&g_window_manager,job->items[i].id)) {
+                struct diag_span span=diag_span_begin();
+                EVENT_HANDLER_WINDOW_CREATED((void *)CFRetain(job->items[i].ref),(int)job->items[i].id);
+                diag_span_end(span,DIAG_RECONCILE_REGISTER,0);
+                attempted=true;
+                break;
+            }
+        }
+        g_reconcile_page_pid=job->pid;
+        g_reconcile_page=attempted?job->offset:job->next_offset;
+    }
+    reconcile_job_dispose(job);
+    __atomic_store_n(&g_window_reconciliation_pending,false,__ATOMIC_RELEASE);
 }
 
 static void refresh_untracked_windows(FILE *rsp)
