@@ -58,22 +58,75 @@ static bool cgrect(NSDictionary *d,CGRect *r) {
     id b=d[(__bridge NSString *)kCGWindowBounds];
     return b && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)b,r);
 }
+static bool dock_overlay(int owner,int layer) {
+    if(owner<=0 || layer!=20) return false;
+    NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+    return running && !running.terminated &&
+        [running.bundleIdentifier isEqualToString:@"com.apple.dock"] &&
+        [running.executableURL.path isEqualToString:@"/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"];
+}
+// Require the top ordinary window to be the fixture. Only the observed
+// layer-20 Dock rectangle can be considered a potential noninteractive
+// compositor overlay, and only with the separate system-wide AX hit below.
 static bool point_owned(CGPoint p,pid_t pid,uint32_t wid) {
+    unsigned overlays=0;
     for(NSDictionary *d in cglist()) {
         CGRect r;
         if(!cgrect(d,&r)||!CGRectContainsPoint(r,p)) continue;
-        // Do not click through overlays, including same-process overlays.
         int owner=[d[(__bridge NSString *)kCGWindowOwnerPID] intValue];
         unsigned number=[d[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
         int layer=[d[(__bridge NSString *)kCGWindowLayer] intValue];
-        bool ok=owner==pid && number==wid && layer==0;
-        if(!ok)
-            fprintf(stderr,"hit refused: point=(%.1f,%.1f) expected=%d/%u top=%d/%u layer=%d alpha=%.3f\n",
-                    p.x,p.y,pid,wid,owner,number,layer,
-                    [d[(__bridge NSString *)kCGWindowAlpha] doubleValue]);
-        return ok;
+        if(owner==pid && number==wid && layer==0) return true;
+        if(overlays<8 && dock_overlay(owner,layer)) {
+            ++overlays;
+            fprintf(stderr,"potential Dock overlay: point=(%.1f,%.1f) owner=%d/%u layer=%d frame=(%.1f,%.1f,%.1f,%.1f)\n",
+                    p.x,p.y,owner,number,layer,r.origin.x,r.origin.y,r.size.width,r.size.height);
+            continue;
+        }
+        fprintf(stderr,"hit refused: point=(%.1f,%.1f) expected=%d/%u top=%d/%u layer=%d alpha=%.3f\n",
+                p.x,p.y,pid,wid,owner,number,layer,
+                [d[(__bridge NSString *)kCGWindowAlpha] doubleValue]);
+        return false;
     }
-    fprintf(stderr,"hit refused: no onscreen CG window at (%.1f,%.1f)\n",p.x,p.y);
+    fprintf(stderr,"hit refused: no matching onscreen CG window at (%.1f,%.1f)\n",p.x,p.y);
+    return false;
+}
+// System-wide, not application-scoped: do not ask Zen what is at a point
+// while ignoring other applications. Require the exact target AX ancestor,
+// every traversed element owned by the fixture PID, and the exact AX window.
+static bool ax_hit_matches(CGPoint p,pid_t pid,uint32_t wid,AXUIElementRef target) {
+    AXUIElementRef system=AXUIElementCreateSystemWide(),hit=NULL;
+    if(!system) return false;
+    AXUIElementSetMessagingTimeout(system,.20f);
+    AXError status=AXUIElementCopyElementAtPosition(system,(float)p.x,(float)p.y,&hit);
+    CFRelease(system);
+    if(status!=kAXErrorSuccess || !hit) {
+        if(hit) CFRelease(hit);
+        fprintf(stderr,"AX hit refused: point=(%.1f,%.1f) status=%d\n",p.x,p.y,(int)status);
+        return false;
+    }
+    id v=CFBridgingRelease(hit);
+    bool matched=false;
+    NSMutableSet *seen=[NSMutableSet set];
+    for(unsigned depth=0;depth<24 && !interrupted && axelement(v);++depth) {
+        if([seen containsObject:v]) break;
+        [seen addObject:v];
+        AXUIElementRef e=(__bridge AXUIElementRef)v;
+        pid_t owner=0;
+        if(AXUIElementGetPid(e,&owner)!=kAXErrorSuccess || owner!=pid) {
+            fprintf(stderr,"AX hit refused: point=(%.1f,%.1f) owner=%d expected=%d\n",p.x,p.y,owner,pid);
+            return false;
+        }
+        if(CFEqual(e,target)) matched=true;
+        if([strattr(e,kAXRoleAttribute) isEqualToString:@"AXWindow"]) {
+            bool ok=matched && axid(e)==wid;
+            fprintf(stderr,"AX hit: point=(%.1f,%.1f) exact_ancestor=%d window=%u expected=%u accepted=%d\n",
+                    p.x,p.y,(int)matched,axid(e),wid,(int)ok);
+            return ok;
+        }
+        v=attr(e,kAXParentAttribute);
+    }
+    fprintf(stderr,"AX hit refused: exact target/window ancestry not established\n");
     return false;
 }
 static int printjson(id obj) {
@@ -249,7 +302,7 @@ static bool mouse(CGEventType type,CGPoint p) {
     CGEventRef e=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
     if(!e) return false; CGEventPost(kCGHIDEventTap,e); CFRelease(e); return true;
 }
-static bool drag(pid_t pid,uint32_t wid,CGRect tab,CGRect win) {
+static bool drag(pid_t pid,uint32_t wid,AXUIElementRef app,AXUIElementRef tab_element,AXUIElementRef win_element,CGRect tab,CGRect win) {
     CGPoint a=CGPointMake(CGRectGetMidX(tab),CGRectGetMidY(tab));
     // Leave the tab strip, but stay in the verified fixture's own window.
     // Browser-specific tear-off semantics are qualified by the runner.
@@ -261,8 +314,13 @@ static bool drag(pid_t pid,uint32_t wid,CGRect tab,CGRect win) {
         fprintf(stderr,"drag refused: distance, foreground or interruption\n");
         return false;
     }
-    if(!point_owned(a,pid,wid)||!point_owned(b,pid,wid)) return false;
-    if(!mouse(kCGEventMouseMoved,a)||!mouse(kCGEventLeftMouseDown,a)) return false;
+    if(!point_owned(a,pid,wid)||!point_owned(b,pid,wid) ||
+       !ax_hit_matches(a,pid,wid,tab_element)||!ax_hit_matches(b,pid,wid,win_element)) return false;
+    if(!mouse(kCGEventMouseMoved,a)) return false;
+    // Hover may reveal a different overlay or change the focused element.
+    if(interrupted || !front(pid) || focused(app)!=wid ||
+       !point_owned(a,pid,wid)||!ax_hit_matches(a,pid,wid,tab_element)) return false;
+    if(!mouse(kCGEventLeftMouseDown,a)) return false;
     CGPoint last=a; bool ok=true;
     for(int i=1;i<=32;++i) {
         if(interrupted||!front(pid)) { ok=false; break; }
@@ -367,7 +425,7 @@ int main(int argc,char **argv) {
                         strattr((__bridge AXUIElementRef)tab,kAXRoleAttribute).UTF8String,
                         tr.origin.x,tr.origin.y,tr.size.width,tr.size.height);
                 if([action isEqualToString:@"detach"]) {
-                    ok=drag(pid,wid,tr,wr);
+                    ok=drag(pid,wid,app,(__bridge AXUIElementRef)tab,win,tr,wr);
                     if(!ok) fprintf(stderr,"guarded drag refused or interrupted\n");
                 }
                 else {
@@ -380,8 +438,9 @@ int main(int argc,char **argv) {
                         if(!attempted && !interrupted && front(pid) && focused(app)==wid) {
                             CGPoint p=CGPointMake(CGRectGetMidX(tr),CGRectGetMidY(tr));
                             fprintf(stderr,"select: guarded mouse fallback\n");
-                            ok=point_owned(p,pid,wid)&&mouse(kCGEventMouseMoved,p)&&
-                               !interrupted&&front(pid)&&focused(app)==wid&&point_owned(p,pid,wid)&&
+                            ok=point_owned(p,pid,wid)&&ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)&&
+                               mouse(kCGEventMouseMoved,p)&&!interrupted&&front(pid)&&focused(app)==wid&&
+                               point_owned(p,pid,wid)&&ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)&&
                                mouse(kCGEventLeftMouseDown,p);
                             if(ok) ok=mouse(kCGEventLeftMouseUp,p);
                         }

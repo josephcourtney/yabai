@@ -253,3 +253,22 @@ def test_display_focus_does_not_synthesize_desktop_click():
     assert "CGPostMouseEvent" not in focus and "CGPostMouseEvent" not in gesture
     assert "return observed;" in focus
     assert "return display_manager_focus_display(new_did, new_sid);" in gesture
+
+
+def test_drag_and_mouse_fallback_require_independent_system_wide_ax_hit():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    cg=c.split("static bool point_owned(",1)[1].split("static bool ax_hit_matches(",1)[0]
+    ax=c.split("static bool ax_hit_matches(",1)[1].split("static int printjson(",1)[0]
+    overlay=c.split("static bool dock_overlay(",1)[1].split("static bool point_owned(",1)[0]
+    drag=c.split("static bool drag(",1)[1].split("static int space_step(",1)[0]
+    select=c.split("bool attempted=false;",1)[1].split('isEqualToString:@"close"',1)[0]
+    assert "layer!=20" in overlay and 'isEqualToString:@"com.apple.dock"' in overlay
+    assert "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock" in overlay
+    assert "overlays<8" in cg and "owner==pid && number==wid && layer==0" in cg
+    assert "AXUIElementCreateSystemWide()" in ax and "AXUIElementCopyElementAtPosition(system" in ax
+    assert "owner!=pid" in ax and "CFEqual(e,target)" in ax and "matched && axid(e)==wid" in ax
+    assert "depth<24" in ax
+    assert "ax_hit_matches(b,pid,wid,win_element)" in drag
+    assert drag.count("ax_hit_matches(a,pid,wid,tab_element)") == 2
+    assert drag.rindex("ax_hit_matches(a,pid,wid,tab_element)")<drag.index("mouse(kCGEventLeftMouseDown,a)")
+    assert select.count("ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)") == 2
