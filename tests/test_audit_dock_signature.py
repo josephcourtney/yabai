@@ -12,7 +12,7 @@ spec.loader.exec_module(q)
 
 
 def test_wildcard_semantics_and_ambiguity():
-    exact=bytes.fromhex("08 00 00 90 08 00 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
+    exact=bytes.fromhex("08 00 00 90 08 01 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
     old_only=bytes([0x09])+exact[1:]
     data=exact+b"\0"*3+old_only+b"\0"*3+exact
     info={"base":0,"addr":q.START}
@@ -20,11 +20,12 @@ def test_wildcard_semantics_and_ambiguity():
     old=q.census(data,info,[],legacy=True)
     assert current["count"]==2 and current["status"]=="ambiguous"
     assert old["count"]==3
-    assert current["matches"][0]["decode"]=="valid"
+    assert all(m["decode"]=="valid" for m in current["matches"])
+    assert [m["decode"] for m in old["matches"]]==["valid","invalid_adrp_add","valid"]
 
 
 def test_scan_bounds_and_alignment():
-    exact=bytes.fromhex("08 00 00 90 08 00 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
+    exact=bytes.fromhex("08 00 00 90 08 01 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
     info={"base":0,"addr":q.START}
     assert q.census(b"\0"+exact,info,[])["count"]==0
     assert q.census(b"\0"+exact,info,[],legacy=True)["count"]==1
@@ -37,6 +38,9 @@ def test_decode_slot_guard():
     assert q.decode_slot(code,0,0x1000,[good])["current_slot_guard"]
     assert not q.decode_slot(code,0,0x1000,[])["current_slot_guard"]
     assert q.decode_slot(b"\0"*8,0,0x1000,[])["decode"]=="invalid_adrp_add"
+    # ADD x8, x0, #0 is not a valid continuation of ADRP x8.
+    mismatched=struct.pack("<II",0x90000008,0x91000008)
+    assert q.decode_slot(mismatched,0,0x1000,[good])["decode"]=="invalid_adrp_add"
 
 
 def test_signature_stays_in_sync_with_source():
@@ -53,7 +57,7 @@ def test_malformed_macho_rejected():
 
 
 def test_minimal_macho_text_census():
-    code=bytes.fromhex("08 00 00 90 08 00 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
+    code=bytes.fromhex("08 00 00 90 08 01 00 91 00 01 40 F9 E2 03 13 AA 00 00 00 94 00 00 00 00 08")
     base=0x100000000
     off=q.START
     length=off+len(code)
@@ -63,4 +67,5 @@ def test_minimal_macho_text_census():
     image=(header+segment+section).ljust(off,b"\0")+code
     result=q.analyze(image)
     assert result["slices"][0]["current"]["count"]==1
+    assert result["slices"][0]["current"]["matches"][0]["decode"]=="valid"
     assert result["slices"][0]["current"]["matches"][0]["image_offset"]==hex(off)
