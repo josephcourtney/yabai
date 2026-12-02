@@ -959,8 +959,7 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
 
     int count = abs(new_index - cur_index);
     if (count == 0) {
-        display_manager_focus_display(new_did, new_sid);
-        return true;
+        return display_manager_focus_display(new_did, new_sid);
     }
 
     CGPoint point = display_center(new_did);
@@ -1000,10 +999,10 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
 
     if (focus_display) {
         display_manager_set_active_display_id(new_did);
-        if (space_manager_active_space() != new_sid) {
-            CGPostMouseEvent(point, false, 1, true);
-            CGPostMouseEvent(point, false, 1, false);
-        }
+        // Gesture transitions settle asynchronously. Never synthesize a
+        // desktop click as a second, unrelated focus stimulus.
+        debug("Space focus: cross-display gesture submitted did=%u sid=%llu (no desktop click)\n",
+              new_did,(unsigned long long)new_sid);
     }
 
     return true;
@@ -1025,16 +1024,21 @@ enum space_op_error space_manager_focus_space(uint64_t sid)
     bool is_animating = display_manager_display_is_animating(new_did);
     if (is_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
 
+    debug("Space focus: source=%llu destination=%llu source_display=%u destination_display=%u\n",
+          (unsigned long long)cur_sid,(unsigned long long)sid,cur_did,new_did);
     if (scripting_addition_focus_space(sid)) {
+        debug("Space focus: scripting addition accepted\n");
         if (display_space_id(new_did)!=sid) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
-        if (focus_display) {
-            display_manager_focus_display(new_did, sid);
-        }
+        if (focus_display && !display_manager_focus_display(new_did, sid))
+            return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     } else {
         // A disconnected or timed-out payload may already have applied a
         // mutation. Never compound it with a gesture or desktop click.
-        if (scripting_addition_last_result()==SA_RESULT_UNCONFIRMED)
+        if (scripting_addition_last_result()==SA_RESULT_UNCONFIRMED) {
+            debug("Space focus: scripting addition unconfirmed; no fallback\n");
             return SPACE_OP_ERROR_SCRIPTING_ADDITION;
+        }
+        debug("Space focus: scripting addition refused; gesture backend\n");
         if (!space_manager_focus_space_using_gesture(new_did, sid))
             return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     }
@@ -1061,7 +1065,8 @@ enum space_op_error space_manager_switch_space(uint64_t sid)
 
     if (cur_did != did) {
         space_manager_swap_space_with_space_on_display(cur_did, cur_sid, did, sid);
-        display_manager_focus_display(cur_did, cur_sid);
+        if (!display_manager_focus_display(cur_did, cur_sid))
+            return SPACE_OP_ERROR_SCRIPTING_ADDITION;
         return SPACE_OP_ERROR_SUCCESS;
     }
 

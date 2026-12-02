@@ -107,6 +107,52 @@ static bool focuswindow(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t
             pid,wid,(int)front(pid),focused(app),(int)raised);
     return false;
 }
+// Resolve the exact English File > New Window command in this isolated
+// process. Do not synthesize Cmd-N or retry an ambiguous menu invocation.
+static bool new_window_menu(pid_t pid,AXUIElementRef app,uint32_t wid) {
+    id bar=attr(app,kAXMenuBarAttribute);
+    if(!axelement(bar)) { fprintf(stderr,"new-window: AX menu bar unavailable\n"); return false; }
+    NSArray *items=arrattr((__bridge AXUIElementRef)bar,kAXChildrenAttribute);
+    if(!items || items.count>64) { fprintf(stderr,"new-window: menu bar inventory unavailable or exceeds cap\n"); return false; }
+    NSMutableArray *files=[NSMutableArray array];
+    for(id v in items) if(axelement(v)) {
+        AXUIElementRef e=(__bridge AXUIElementRef)v;
+        if([strattr(e,kAXRoleAttribute) isEqualToString:@"AXMenuBarItem"] &&
+           [strattr(e,kAXTitleAttribute) isEqualToString:@"File"]) [files addObject:v];
+    }
+    if(files.count!=1) { fprintf(stderr,"new-window: File menu matches=%lu\n",(unsigned long)files.count); return false; }
+    NSArray *menus=arrattr((__bridge AXUIElementRef)files[0],kAXChildrenAttribute);
+    if(menus.count!=1 || !axelement(menus[0])) { fprintf(stderr,"new-window: File menu not uniquely resolved\n"); return false; }
+    AXUIElementRef menu=(__bridge AXUIElementRef)menus[0];
+    if(![strattr(menu,kAXRoleAttribute) isEqualToString:@"AXMenu"]) return false;
+    NSArray *commands=arrattr(menu,kAXChildrenAttribute);
+    if(!commands || commands.count>128) { fprintf(stderr,"new-window: File command inventory unavailable or exceeds cap\n"); return false; }
+    NSMutableArray *matches=[NSMutableArray array];
+    for(id v in commands) if(axelement(v)) {
+        AXUIElementRef e=(__bridge AXUIElementRef)v;
+        if([strattr(e,kAXRoleAttribute) isEqualToString:@"AXMenuItem"] &&
+           [strattr(e,kAXTitleAttribute) isEqualToString:@"New Window"]) [matches addObject:v];
+    }
+    if(matches.count!=1) { fprintf(stderr,"new-window: New Window matches=%lu\n",(unsigned long)matches.count); return false; }
+    AXUIElementRef item=(__bridge AXUIElementRef)matches[0];
+    id enabled=attr(item,kAXEnabledAttribute);
+    if(![enabled isKindOfClass:[NSNumber class]] || ![enabled boolValue] ||
+       interrupted || !front(pid) || focused(app)!=wid) {
+        fprintf(stderr,"new-window: disabled command or focus changed\n"); return false;
+    }
+    CFArrayRef actions=NULL;
+    AXError listed=AXUIElementCopyActionNames(item,&actions);
+    bool press=listed==kAXErrorSuccess && actions &&
+        CFArrayContainsValue(actions,CFRangeMake(0,CFArrayGetCount(actions)),kAXPressAction);
+    if(actions) CFRelease(actions);
+    if(!press || interrupted || !front(pid) || focused(app)!=wid) {
+        fprintf(stderr,"new-window: AXPress unavailable or focus changed (%d)\n",(int)listed);
+        return false;
+    }
+    AXError result=AXUIElementPerformAction(item,kAXPressAction);
+    fprintf(stderr,"new-window: File > New Window AXPress=%d\n",(int)result);
+    return result==kAXErrorSuccess;
+}
 static bool key(pid_t pid,CGKeyCode code,CGEventFlags flags) {
     if(interrupted||!front(pid)) return false;
     CGEventRef down=CGEventCreateKeyboardEvent(NULL,code,true),up=CGEventCreateKeyboardEvent(NULL,code,false);
@@ -300,7 +346,7 @@ int main(int argc,char **argv) {
         if(!v) { CFRelease(app);return fail("fixture AX window not uniquely found"); }
         AXUIElementRef win=(__bridge AXUIElementRef)v;
         bool ok=focuswindow(pid,app,win,wid);
-        if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=key(pid,45,kCGEventFlagMaskCommand);
+        if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
         else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
         else if(ok&&[action isEqualToString:@"new-tab"]&&argc==5) {
             ok=key(pid,17,kCGEventFlagMaskCommand); usleep(150000);

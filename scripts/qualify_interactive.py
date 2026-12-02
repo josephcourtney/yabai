@@ -580,6 +580,13 @@ class Session:
                 observed=json_run(DRIVER,"inspect",self.browser.pid)
             except (Refused,subprocess.TimeoutExpired) as exc:
                 raise Pending("fixture native inventory unavailable") from exc
+            self.report["last_inventory_observation"]={
+                "phase":self.report.get("active_phase"),"expected_count":count,
+                "expected_ids":sorted(ids) if ids is not None else None,
+                "cached_ids":sorted(ws),"ax_ids":sorted(w["id"] for w in observed.get("ax",[])),
+                "cg_ids":sorted(w["id"] for w in observed.get("cg",[])),
+                "native_complete":observed.get("complete"),"native_front":observed.get("front"),
+                "native_focused":observed.get("focused")}
             return verify_observations(s,ws,snap["snapshot"],observed,count,ids,titles)
         return converge(read,timeout=timeout)
 

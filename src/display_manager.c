@@ -462,27 +462,26 @@ void display_manager_set_active_display_id(uint32_t did)
     CFRelease(uuid);
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-void display_manager_focus_display(uint32_t did, uint64_t sid)
+// Never synthesize a desktop click: on current macOS it can invoke Show Desktop.
+// A windowless destination may not be able to acquire real window focus.
+bool display_manager_focus_display(uint32_t did, uint64_t sid)
 {
     struct window *window = window_manager_find_window_on_space_by_rank_filtering_window(&g_window_manager, sid, 1, 0);
     if (window) {
         window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
         window_manager_center_mouse(&g_window_manager, window);
         display_manager_set_active_display_id(did);
-    } else {
-        CGPoint point = display_center(did);
-        CGWarpMouseCursorPosition(point);
-        display_manager_set_active_display_id(did);
-
-        if (space_manager_active_space() != display_space_id(did)) {
-            CGPostMouseEvent(point, false, 1, true);
-            CGPostMouseEvent(point, false, 1, false);
-        }
+        debug("display focus: window target did=%u sid=%llu wid=%u\n",did,(unsigned long long)sid,window->id);
+        return true; // request submitted; notifications settle focus asynchronously
     }
+    CGPoint point = display_center(did);
+    CGWarpMouseCursorPosition(point);
+    display_manager_set_active_display_id(did);
+    bool observed=space_manager_active_space()==sid && display_space_id(did)==sid;
+    debug("display focus: windowless did=%u sid=%llu observed=%d (no desktop click)\n",
+          did,(unsigned long long)sid,observed);
+    return observed;
 }
-#pragma clang diagnostic pop
 
 enum space_op_error display_manager_focus_space(uint32_t did, uint64_t sid)
 {

@@ -231,3 +231,25 @@ def test_scope_evidence_bounds_rows_without_losing_counts():
     assert len(evidence["foreign"])==64
     assert len(evidence["members"])==128
     assert evidence["truncated"]
+
+
+def test_new_window_is_exact_menu_action_without_keyboard_retry():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    menu=c.split("static bool new_window_menu(",1)[1].split("static bool key(",1)[0]
+    assert 'isEqualToString:@"File"' in menu and 'isEqualToString:@"New Window"' in menu
+    assert "matches.count!=1" in menu and "kAXEnabledAttribute" in menu
+    assert "focused(app)!=wid" in menu and "AXUIElementCopyActionNames" in menu
+    assert menu.count("AXUIElementPerformAction(")==1
+    assert "CGEventPost" not in menu
+    assert "ok=new_window_menu(pid,app,wid)" in c
+    assert "ok=key(pid,45,kCGEventFlagMaskCommand)" not in c
+
+
+def test_display_focus_does_not_synthesize_desktop_click():
+    d=(ROOT/"src/display_manager.c").read_text()
+    s=(ROOT/"src/space_manager.c").read_text()
+    focus=d.split("bool display_manager_focus_display(",1)[1].split("enum space_op_error display_manager_focus_space",1)[0]
+    gesture=s.split("bool space_manager_focus_space_using_gesture(",1)[1].split("enum space_op_error space_manager_focus_space(",1)[0]
+    assert "CGPostMouseEvent" not in focus and "CGPostMouseEvent" not in gesture
+    assert "return observed;" in focus
+    assert "return display_manager_focus_display(new_did, new_sid);" in gesture
