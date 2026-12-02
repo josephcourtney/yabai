@@ -83,7 +83,7 @@ def converge(read, timeout=15, *, stable=2, clock=time.monotonic, sleep=time.sle
         else:
             consecutive = consecutive + 1 if key == previous else 1
             previous = key
-            if consecutive >= stable:
+            if consecutive >= stable and clock() < end:
                 return value, {"attempts": attempts, "stable_samples": consecutive}
             last = "awaiting consecutive matching observations"
         sleep(.2)
@@ -359,10 +359,15 @@ class Session:
         self.fixture_root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-"))
         profile,self.pages=create_profile(self.fixture_root,uuid.uuid4().hex[:12])
         # No remote forwarding, no existing profile, no killall or name-based cleanup.
+        self.identity()
+        source=self.source(self.spaces())
+        if source["windows"] or not source.get("has-focus"):
+            raise Refused("fixture Space changed before browser launch")
         self.browser=subprocess.Popen([str(self.browser_exe),"-no-remote","-profile",
             str(profile),"-new-window",self.pages["base"]["url"]],
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.report["fixture_pid"]=self.browser.pid
+        self.report["fixture_root"]=str(self.fixture_root)
         self.checkpoint()
 
     def focus_space(self,index,sid,label):
@@ -412,8 +417,12 @@ class Session:
         if not ws[wid].get("has-ax-reference"):
             raise Refused("action target is not AX registered")
         self.check_session(self.query("diagnostics","--status"))
+        native=json_run(DRIVER,"inspect",self.browser.pid)
+        if not native.get("complete") or native.get("pid")!=self.browser.pid or wid not in {w["id"] for w in native["ax"]} or wid not in {w["id"] for w in native["cg"]}:
+            raise Refused("action target is not independently visible and AX-resolved")
         self.report["last_action"]={"name":name,"id":wid}
         self.checkpoint()
+        self.identity()
         json_run(DRIVER,name,self.browser.pid,wid,*args,timeout=20)
 
     def save_phase(self,name,result,timing):
@@ -562,13 +571,13 @@ class Session:
                 if find_scroot() or yabai_pids()!=[self.daemon_pid] or process_executable(self.daemon_pid)!=BINARY.resolve():
                     raise Refused("daemon identity changed before cleanup")
                 spaces=self.spaces()
-                source=space_for(spaces,self.args.space_index,self.args.space_id)
-                if source["windows"] and self.browser is not None:
-                    # Give asynchronous destruction notifications time to settle.
+                if self.browser is not None:
+                    # Require stable empty membership and no tracked fixture PID
+                    # anywhere, rather than assuming one empty Space query proves cleanup.
                     def empty():
                         s=space_for(self.spaces(),self.args.space_index,self.args.space_id)
-                        if s["windows"]:
-                            raise Pending("test Space not empty")
+                        if s["windows"] or any(w.get("pid")==self.browser.pid for w in self.query("query","--windows")):
+                            raise Pending("fixture window cleanup not converged")
                         return s["id"],s
                     converge(empty,timeout=10)
                 # Restore provisioned layout and label only if the exact

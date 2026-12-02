@@ -162,6 +162,9 @@ static id findtab(AXUIElementRef win,NSString *title,bool *complete) {
         if(children.count>512 || todo.count+children.count>1024) { *complete=false; break; }
         for(id child in children.reverseObjectEnumerator) [todo addObject:@[child,@(depth+1)]];
     }
+    if(!*complete||matches.count!=1)
+        fprintf(stderr,"AX chrome traversal: visited=%u complete=%d matching_tabs=%lu\n",
+            n,(int)*complete,(unsigned long)matches.count);
     return *complete&&matches.count==1?matches[0]:nil;
 }
 static bool mouse(CGEventType type,CGPoint p) {

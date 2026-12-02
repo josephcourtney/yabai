@@ -124,3 +124,11 @@ def test_native_driver_is_guarded_and_bounded():
     assert "focused(app)==wid" in c
     assert "n>512" in c
     assert "kCGEventLeftMouseUp" in c
+
+def test_poll_cannot_accept_observation_after_deadline():
+    t=[0.]
+    def read():
+        t[0]+=2.
+        return 1,1
+    with pytest.raises(q.Refused,match="deadline"):
+        q.converge(read,timeout=1.,stable=1,clock=lambda:t[0],sleep=lambda n:t.__setitem__(0,t[0]+n))
