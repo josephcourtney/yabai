@@ -17,6 +17,12 @@ int main(void)
     assert(!reconcile_accept(start+1,start,1,1,2,2,true,false,true,false));
     assert(!reconcile_accept(start+1,start,1,1,2,2,true,true,false,false));
     assert(!reconcile_accept(start+1,start,1,1,2,2,true,true,true,true));
-    puts("reconciliation: deadline, config, epoch, application identity and transition guards passed");
+    assert(reconcile_next_offset(0,128,400)==128);
+    assert(reconcile_next_offset(128,1,400)==129);
+    assert(reconcile_next_offset(399,1,400)==0);
+    assert(reconcile_next_offset(500,128,400)==0);
+    assert(reconcile_next_offset(UINT64_MAX-1,128,UINT64_MAX)==0);
+    assert(reconcile_next_offset(0,0,0)==0);
+    puts("reconciliation: deadline, config, epoch, identity, transition and pagination guards passed");
     return 0;
 }

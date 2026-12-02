@@ -75,6 +75,8 @@ struct application
     AXObserverRef observer_ref;
     uint8_t notification;
     uint32_t open_menus;
+    uint64_t reconcile_generation;
+    CFIndex reconcile_offset;
     bool is_observing;
     bool is_hidden;
     bool ax_retry;

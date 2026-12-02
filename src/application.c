@@ -121,6 +121,9 @@ struct application *application_create(struct process *process)
     struct application *application = malloc(sizeof(struct application));
     memset(application, 0, sizeof(struct application));
 
+    static uint64_t next_reconcile_generation;
+    application->reconcile_generation = __atomic_add_fetch(&next_reconcile_generation,1,__ATOMIC_RELAXED);
+    if (!application->reconcile_generation) abort();
     application->ref = AXUIElementCreateApplication(process->pid);
     application->psn = process->psn;
     application->pid = process->pid;
