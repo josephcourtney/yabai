@@ -190,8 +190,12 @@ def verify_observations(space, windows, snapshot, observed, expected_count,
            or w["pid"] != observed["pid"] for w in internal.values()):
         raise Pending("internal eligibility or managed Space not converged")
     for wid, token in (titles or {}).items():
-        if wid not in ids or token not in windows[wid].get("title", "") or token not in ax[wid]["title"]:
-            raise Pending("cached and native window titles have not converged")
+        if wid not in ids:
+            raise Pending("expected title target not present")
+        if token not in ax[wid]["title"]:
+            raise Pending("native fixture window title has not converged")
+        if token not in windows[wid].get("title", ""):
+            raise Pending("cached window title has not converged despite matching native title")
     differences = {}
     for wid in sorted(ids):
         frames = [ax[wid]["frame"], cg[wid]["frame"], internal[wid]["cached_frame"]]
@@ -234,6 +238,8 @@ def create_profile(root, nonce):
     prefs={
         "browser.shell.checkDefaultBrowser":False,
         "browser.aboutwelcome.enabled":False,
+        # Zen has a separate first-run wizard, independent of Firefox AboutWelcome.
+        "zen.welcome-screen.seen":True,
         "browser.startup.homepage_override.mstone":"ignore",
         "browser.startup.page":0,
         "browser.sessionstore.resume_from_crash":False,
@@ -406,6 +412,8 @@ class Session:
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.report["fixture_pid"]=self.browser.pid
         self.report["fixture_root"]=str(self.fixture_root)
+        self.report["fixture_profile_policy"]={"zen.welcome-screen.seen":True,
+                                               "browser.aboutwelcome.enabled":False}
         self.checkpoint()
 
     def focus_space(self,index,sid,label,*,cleanup=False):
@@ -507,10 +515,29 @@ class Session:
         native=json_run(DRIVER,"inspect",self.browser.pid)
         if not native.get("complete") or native.get("pid")!=self.browser.pid or wid not in {w["id"] for w in native["ax"]} or wid not in {w["id"] for w in native["cg"]}:
             raise Refused("action target is not independently visible and AX-resolved")
-        self.report["last_action"]={"name":name,"id":wid}
+        action={"name":name,"id":wid,"result":"pending"}
+        if args:
+            action["fixture_argument"]=args[0]
+        self.report["last_action"]=action
+        self.report.setdefault("actions",[]).append(action)
         self.checkpoint()
         self.identity()
-        json_run(DRIVER,name,self.browser.pid,wid,*args,timeout=20)
+        # Preserve the native adapter's stage-level evidence even on success.
+        try:
+            result=subprocess.run([str(DRIVER),name,str(self.browser.pid),str(wid),*args],
+                                  capture_output=True,text=True,timeout=20)
+            action["driver_stderr"]=result.stderr.strip()[:1000]
+            action["returncode"]=result.returncode
+            if result.returncode:
+                raise Refused(f"native {name} failed: {action['driver_stderr']}")
+            if json.loads(result.stdout).get("submitted") is not True:
+                raise Refused("native action submission not confirmed")
+            action["result"]="submitted"
+        except (Refused,OSError,ValueError,subprocess.SubprocessError) as exc:
+            action.update(result="failed",error=str(exc))
+            raise
+        finally:
+            self.checkpoint()
 
     def save_phase(self,name,result,timing):
         for wid,generation in result["generations"].items():
@@ -546,8 +573,12 @@ class Session:
         ids=self.phase("baseline",1,{base},{base:self.pages["base"]["title"]})
         # Use deterministic local pages; no external network or real browsing data.
         for name in ("detach1","detach2"):
+            self.report["active_phase"]="prepare-"+name
+            self.checkpoint()
             self.action("new-tab",base,self.pages[name]["url"])
             self.sample(1,ids,{base:self.pages[name]["title"]})
+        self.report["active_phase"]="ordinary"
+        self.checkpoint()
         self.action("new-window",base)
         result,_=self.sample(2)
         new=set(result["ids"])-ids
@@ -571,6 +602,8 @@ class Session:
             ids=self.phase(name,len(ids)+1,ids|{wid},{wid:self.pages[name]["title"]})
             detached.append(wid)
         # Exercise title changes on an existing window and prove cache convergence.
+        self.report["active_phase"]="titles"
+        self.checkpoint()
         initial=self.query("diagnostics","--status")["title_observations"]["applied"]
         for name in ("base","title-final"):
             self.action("navigate",ordinary,self.pages[name]["url"])
@@ -620,6 +653,13 @@ class Session:
             if self.browser is not None and self.browser.poll() is None and process_executable(self.browser.pid)==self.browser_exe:
                 try:
                     self.report["failure_fixture_native"]=json_run(DRIVER,"inspect",self.browser.pid)
+                except (Refused,OSError,ValueError,subprocess.SubprocessError):
+                    pass
+                try:
+                    self.report["failure_fixture_cached"]=[
+                        {"id":w["id"],"title":w.get("title"),"space":w.get("space"),
+                         "has-ax-reference":w.get("has-ax-reference"),"is-floating":w.get("is-floating")}
+                        for w in self.query("query","--windows") if w.get("pid")==self.browser.pid]
                 except (Refused,OSError,ValueError,subprocess.SubprocessError):
                     pass
         except (Refused,OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError):

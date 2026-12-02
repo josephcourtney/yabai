@@ -174,3 +174,20 @@ def test_keyboard_route_rejects_nonconsecutive_indexes():
     ss[1]["index"]=4
     with pytest.raises(q.Refused,match="nonconsecutive"):
         q.keyboard_route(ss,ss[2])
+
+def test_native_title_failure_distinct_from_cache_failure():
+    s,w,d,o=observation()
+    o["ax"][0]["title"]="Zen Browser"
+    with pytest.raises(q.Pending,match="native fixture window title"):
+        q.verify_observations(s,w,d,o,1,{11},{11:"test-base"})
+    o["ax"][0]["title"]="yabai-qual-test-base"
+    w[11]["title"]="Zen Browser"
+    with pytest.raises(q.Pending,match="cached window title.*matching native"):
+        q.verify_observations(s,w,d,o,1,{11},{11:"test-base"})
+
+
+def test_fixture_profile_disables_zen_specific_onboarding(tmp_path):
+    profile,_=q.create_profile(tmp_path,"nonce")
+    prefs=(profile/"user.js").read_text()
+    assert 'user_pref("zen.welcome-screen.seen", true);' in prefs
+    assert 'user_pref("browser.aboutwelcome.enabled", false);' in prefs
