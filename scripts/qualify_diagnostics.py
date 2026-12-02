@@ -20,6 +20,45 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
+def desktop_counts():
+    return {d: socket_query(d,"legacy")["count"] for d in DOMAINS}
+
+
+def settle_counts(read_counts, *, samples=10, consecutive=3, interval=.75):
+    """Bounded count stabilization, not a proof of identical window identity."""
+    observations = []
+    streak = 0
+    for i in range(samples):
+        current = read_counts()
+        streak = streak + 1 if observations and current == observations[-1] else 1
+        observations.append(current)
+        if streak >= consecutive:
+            return {"stable":True,"observations":observations,"counts":current}
+        if i+1 < samples:
+            time.sleep(interval)
+    return {"stable":False,"observations":observations,"counts":observations[-1]}
+
+
+def record_sample(block, domain, mode, result, expected):
+    row = {"domain":domain,"mode":mode,"measurements":result,
+           "expected_count":expected,"count_matched":result["count"]==expected}
+    block["rows"].append(row)
+    if not row["count_matched"]:
+        block["count_mismatches"] += 1
+    return row["count_matched"]
+
+
+def finish_profile(block, initial_stable, expected, end_counts):
+    block["end_counts"] = end_counts
+    matched = (initial_stable and not block["count_mismatches"]
+               and block["start_counts"] == expected and end_counts == expected)
+    block["workload_matched"] = matched
+    block["summary"] = ({d:{mode:distribution([r["measurements"]["total_ms"] for r in block["rows"]
+                       if r["domain"]==d and r["mode"]==mode]) for mode in ("cli","framed")}
+                       for d in DOMAINS} if matched else None)
+    block["outcome"] = "measured" if matched else "unmatched_workload"
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", required=True, type=Path)
@@ -48,8 +87,7 @@ def main():
             return invoke([str(binary),"-m","diagnostics",*tokens])
         config = config_snapshot(binary)
         report["config"] = config
-        counts = {d: socket_query(d,"legacy")["count"] for d in DOMAINS}
-        report["counts"] = counts
+        report["initial_counts"] = desktop_counts()
         start = query("--status")
         check(start["profile"]==0 and bool(start["session"]), "default profile or session invalid")
         report["cases"]["default_off"] = start
@@ -62,25 +100,33 @@ def main():
         expect_failure("--snapshot","extra")
         expect_failure("--mark")
         report["cases"]["invalid_commands"] = "passed"
+        settlement = report["count_settlement"] = settle_counts(desktop_counts)
+        counts = report["counts"] = settlement["counts"]
+        write_private(output,report)
         for name,value in (("off",0),("minimal",1),("standard",2),("trace",3)):
             status = query("--profile",name)
             check(status["profile"]==value and status["session"]==start["session"],"profile change failed")
-            rows = []
-            # Screening only, not the strict performance gate.
+            block = report["profiles"][name] = {
+                "outcome":"incomplete","rows":[],"count_mismatches":0,
+                "start_counts":desktop_counts(),"start_status":status,"summary":None}
+            # Screening only. Retain unmatched samples as evidence, never
+            # mix them into comparative distributions or silently rebaseline.
             for _ in range(20):
                 for domain in DOMAINS:
                     check_identity(child,binary)
                     for mode in ("cli","framed"):
                         result = cli_query(binary,domain) if mode=="cli" else socket_query(domain,mode)
-                        check(result["count"]==counts[domain],"desktop count changed during profile comparison")
-                        rows.append({"domain":domain,"mode":mode,"measurements":result})
+                        matched = record_sample(block,domain,mode,result,counts[domain])
+                        if not matched and "first_mismatch_status" not in block:
+                            block["first_mismatch_status"] = query("--status")
+                            write_private(output,report)
                         time.sleep(.03)
-            report["profiles"][name] = {
-                "rows":rows,
-                "summary":{d:{mode:distribution([r["measurements"]["total_ms"] for r in rows
-                    if r["domain"]==d and r["mode"]==mode]) for mode in ("cli","framed")} for d in DOMAINS},
-                "status":query("--status")}
+            finish_profile(block,settlement["stable"],counts,desktop_counts())
+            block["status"] = query("--status")
             write_private(output,report)
+        report["profile_comparison"] = ("matched_screening" if
+            all(b["workload_matched"] for b in report["profiles"].values())
+            else "unmatched_workload")
         query("--profile","standard")
         snapshot = query("--snapshot")
         check(snapshot["session"]==start["session"] and not snapshot["snapshot"]["truncated"],"snapshot invalid or capped")
@@ -134,16 +180,21 @@ def main():
             "comparison":compare(before,observed,after) if observed else {"outcome":"unobservable"}}
         cli = subprocess.run([str(binary),"--ipc-profile","-m","query","--windows","id"],
             capture_output=True,text=True,check=True,timeout=12)
-        check(count_reply(cli.stdout)==counts["windows"],"profiled CLI output differs")
+        # Validate response shape, but a changed desktop is not a malformed reply.
+        report["cases"]["cli_profile_window_count"] = count_reply(cli.stdout)
         lines = [s.removeprefix("YABAI_IPC_PROFILE ") for s in cli.stderr.splitlines()
                  if s.startswith("YABAI_IPC_PROFILE ")]
         check(len(lines)==1,"missing CLI profile")
         report["cases"]["cli_phases"] = json.loads(lines[0])
         query("--disable")
         check(config_snapshot(binary)==config,"diagnostic commands changed production configuration")
-        check({d:socket_query(d,"legacy")["count"] for d in DOMAINS}==counts,"desktop count changed")
         report["cases"]["configuration_unchanged"] = True
-        report["status"] = "measured"
+        report["final_counts"] = desktop_counts()
+        if report["final_counts"] != counts:
+            report["profile_comparison"] = "unmatched_workload"
+        report["functional_smoke"] = "completed"
+        report["status"] = ("measured" if report["profile_comparison"]=="matched_screening"
+                            else "functional_measured_unmatched")
     except (Exception,KeyboardInterrupt) as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
         print(f"FAIL: {report['error']}",file=sys.stderr)
@@ -152,6 +203,9 @@ def main():
         stop_child(child)
         startup["daemon_stderr"] = capture.finish()
         write_private(output,report)
+    if report["status"]=="functional_measured_unmatched":
+        print(f"Functional smoke completed; performance comparison unmatched: {output}",file=sys.stderr)
+        return 1
     print(f"Diagnostic foundation smoke measured: {output}")
     return 0
 
