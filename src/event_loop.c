@@ -159,6 +159,26 @@ static void update_window_notifications(void)
     if (heap_allocated) free(window_list);
 }
 
+// Recover a missing/stale display or Space notification only when live
+// menu-bar display, visible Space and actual front-window identity agree.
+// Use the normal event handlers so layout, signals and epoch remain coherent.
+static bool focus_reconcile_pending;
+static void focus_reconcile_window(struct window *window)
+{
+    if(focus_reconcile_pending || g_mission_control_mode ||
+       !window->is_eligible || window_check_flag(window,WINDOW_MINIMIZE)) return;
+    uint32_t did=window_display_id(window->id);
+    if(!did) return;
+    uint64_t sid=display_space_id(did);
+    if(!sid || (did==g_display_manager.current_display_id && sid==g_space_manager.current_space_id)) return;
+    if(display_manager_active_display_id()!=did || space_display_id(sid)!=did ||
+       window_space(window->id)!=sid || !space_is_visible(sid) ||
+       !application_is_frontmost(window->application) ||
+       application_focused_window(window->application)!=window->id) return;
+    focus_reconcile_pending=true;
+    event_loop_post(&g_event_loop,did==g_display_manager.current_display_id?SPACE_CHANGED:DISPLAY_CHANGED,NULL,0);
+}
+
 static void window_did_receive_focus(struct window_manager *wm, struct mouse_state *ms, struct window *window)
 {
     struct window *focused_window = window_manager_find_window(wm, wm->focused_window_id);
@@ -183,6 +203,7 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta
     wm->focused_window_id = window->id;
     wm->focused_window_psn = window->application->psn;
     ms->ffm_window_id = 0;
+    focus_reconcile_window(window);
 
     struct view *view = window_manager_find_managed_window(&g_window_manager, window);
     if (!view) return;
@@ -535,7 +556,9 @@ static void application_admit(struct process *process,struct application *applic
     struct application_observer_job *job)
 {
     if (window_manager_find_lost_front_switched_event(&g_window_manager, process->pid)) {
-        event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, 0);
+        // A delayed admission may outlive the original activation.
+        if(application_is_frontmost(application))
+            event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, 1);
         window_manager_remove_lost_front_switched_event(&g_window_manager, process->pid);
     }
 
@@ -754,6 +777,8 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         window_manager_add_lost_front_switched_event(&g_window_manager, process->pid);
         return;
     }
+    if(!psn_equals(&process->psn,&application->psn) ||
+       (param1==1 && !application_is_frontmost(application))) return;
 
     if (g_space_manager.skip_window_focus_animation) {
         uint64_t psn_sid = process_manager_active_space_for_psn(application->connection);
@@ -1866,9 +1891,19 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)
 static EVENT_HANDLER(SPACE_CHANGED)
 {
     // Preview overlays must not outlive the Space on which they were drawn.
+    focus_reconcile_pending=false;
+    uint64_t sid=space_manager_active_space();
+    uint32_t did=sid?space_display_id(sid):0;
+    if(!sid || !did || display_space_id(did)!=sid) return;
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
-    g_space_manager.last_space_id = g_space_manager.current_space_id;
-    g_space_manager.current_space_id = space_manager_active_space();
+    if(g_display_manager.current_display_id!=did) {
+        g_display_manager.last_display_id=g_display_manager.current_display_id;
+        g_display_manager.current_display_id=did;
+    }
+    if(g_space_manager.current_space_id!=sid) {
+        g_space_manager.last_space_id=g_space_manager.current_space_id;
+        g_space_manager.current_space_id=sid;
+    }
 
     if (g_window_manager.menubar_opacity != 1.0f) {
         float alpha = space_is_fullscreen(g_space_manager.current_space_id) ? 1.0f : g_window_manager.menubar_opacity;
@@ -1904,23 +1939,20 @@ static EVENT_HANDLER(SPACE_CHANGED)
 
 static EVENT_HANDLER(DISPLAY_CHANGED)
 {
+    focus_reconcile_pending=false;
+    uint32_t new_did=display_manager_active_display_id();
+    uint64_t new_sid=new_did?display_space_id(new_did):0;
+    // Validate the pair before publishing either cached field.
+    if(!new_did || !new_sid || space_display_id(new_sid)!=new_did) return;
+    if(g_display_manager.current_display_id==new_did && g_space_manager.current_space_id==new_sid) return;
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
-    uint32_t new_did = display_manager_active_display_id();
-    if (g_display_manager.current_display_id == new_did) {
-        debug("%s: newly activated display %d was already active (%d)! ignoring event..\n", __FUNCTION__, g_display_manager.current_display_id, new_did);
-        return;
+    if(g_display_manager.current_display_id!=new_did) {
+        g_display_manager.last_display_id=g_display_manager.current_display_id;
+        g_display_manager.current_display_id=new_did;
     }
-
-    g_display_manager.last_display_id = g_display_manager.current_display_id;
-    g_display_manager.current_display_id = new_did;
-
-    g_space_manager.last_space_id = g_space_manager.current_space_id;
-    g_space_manager.current_space_id = display_space_id(g_display_manager.current_display_id);
-
-    uint32_t expected_display_id = space_display_id(g_space_manager.current_space_id);
-    if (g_display_manager.current_display_id != expected_display_id) {
-        debug("%s: %d %lld did not match %d! ignoring event..\n", __FUNCTION__, g_display_manager.current_display_id, g_space_manager.current_space_id, expected_display_id);
-        return;
+    if(g_space_manager.current_space_id!=new_sid) {
+        g_space_manager.last_space_id=g_space_manager.current_space_id;
+        g_space_manager.current_space_id=new_sid;
     }
 
     if (g_window_manager.menubar_opacity != 1.0f) {

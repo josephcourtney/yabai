@@ -70,3 +70,15 @@ def test_initial_discovery_uses_bounded_complete_inventory_and_legacy_fallback()
     assert "hits!=1" in accept and "creation_server_owner" in accept
     assert "WINDOW_CREATION_INITIAL_PREPARED" in admit
     assert "window_manager_add_application_windows" in admit
+
+def test_focus_reconciliation_requires_live_agreement_and_validates_pair_before_cache_write():
+    focus=EV.split("static void focus_reconcile_window(",1)[1].split("static void window_did_receive_focus(",1)[0]
+    display=EV.split("static EVENT_HANDLER(DISPLAY_CHANGED)",1)[1].split("static EVENT_HANDLER(",1)[0]
+    assert "application_focused_window(window->application)!=window->id" in focus
+    assert "display_manager_active_display_id()!=did" in focus
+    assert "window_space(window->id)!=sid" in focus
+    assert "focus_reconcile_pending=true" in focus
+    assert "event_loop_post" in focus and "CGPostMouseEvent" not in focus
+    assert display.index("space_display_id(new_sid)!=new_did")<display.index("g_display_manager.current_display_id=new_did")
+    assert "g_space_manager.current_space_id==new_sid" in display
+    assert "param1==1 && !application_is_frontmost(application)" in EV

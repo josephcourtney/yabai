@@ -144,3 +144,5 @@ Record completed milestones only with reproducible evidence; source presence, bu
 - [ ] Separate test-only missed-notification injection, worker lifecycle faults, automated Mission Control transfers, repeated/stress and resize fixtures. See docs/interactive-qualification.md.
 
 - [ ] P0.4: qualify bounded initial inventory preparation, off-owner ordinary AX identity resolution and scoped title invalidation; preserve exact missed-notification recovery witness. Individual window observer subscriptions, AX layout effects, focus convergence and repeated lifecycle race qualification remain separately gated.
+
+- [ ] P0.4 focus cache correction and explicit focus-authority diagnostics source implemented; native cross-display and same-display qualification pending. No forced windowless focus or synthetic desktop click.

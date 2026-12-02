@@ -230,7 +230,30 @@ static void diag_command(FILE *rsp,char *message)
     diag_own_request=true;
     struct token cmd=get_token(&message), arg=get_token(&message), extra=get_token(&message);
     if(token_is_valid(extra)) { daemon_fail(rsp,"too many diagnostic arguments\n"); return; }
-    if(token_equals(cmd,"--qualification-arm-recovery")) {
+    if(token_equals(cmd,"--focus-state")) {
+        if(token_is_valid(arg)) { daemon_fail(rsp,"unexpected diagnostic argument\n"); return; }
+        // Explicit observation, not a structural snapshot or focus mutation.
+        uint32_t menu=display_manager_active_display_id();
+        uint64_t menu_sid=menu?display_space_id(menu):0;
+        struct application *front=window_manager_focused_application(&g_window_manager);
+        uint32_t actual=front?application_focused_window(front):0;
+        struct window *window=actual?window_manager_find_window(&g_window_manager,actual):NULL;
+        bool tracked=window && window->application==front;
+        uint32_t did=actual?window_display_id(actual):0;
+        uint64_t sid=did?display_space_id(did):0;
+        uint64_t member=actual?window_space(actual):0;
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"revision\":%llu,\"epoch\":%llu,"
+            "\"cached_display\":%u,\"cached_space\":%llu,\"cached_front_pid\":%d,\"cached_window\":%u,"
+            "\"menu_display\":%u,\"menu_space\":%llu,\"front_application_pid\":%d,"
+            "\"ax_focused_window\":%u,\"ax_window_tracked\":%s,\"ax_window_display\":%u,"
+            "\"ax_display_space\":%llu,\"ax_window_membership\":%llu,\"reconcile_pending\":%s}\n",
+            diag_session,(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
+            g_display_manager.current_display_id,(unsigned long long)g_space_manager.current_space_id,
+            g_process_manager.front_pid,g_window_manager.focused_window_id,menu,(unsigned long long)menu_sid,
+            front?front->pid:0,actual,tracked?"true":"false",did,(unsigned long long)sid,
+            (unsigned long long)member,focus_reconcile_pending?"true":"false");
+        return;
+    } else if(token_equals(cmd,"--qualification-arm-recovery")) {
         int pid=0;
         uint64_t sid=g_space_manager.current_space_id;
         struct space_label *label=space_manager_get_label_for_space(&g_space_manager,sid);

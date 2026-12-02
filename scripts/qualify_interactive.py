@@ -784,6 +784,12 @@ class Session:
             if self.session is not None and status["session"]!=self.session:
                 return
             self.report["failure_status"]=status
+            try:
+                focus=self.query("diagnostics","--focus-state")
+                if focus["session"]==status["session"]:
+                    self.report["failure_focus_state"]=focus
+            except (Refused,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                self.report["failure_focus_state_error"]=str(exc)
             history=self.query("diagnostics","--history")
             if history["session"]==status["session"]:
                 write_json(self.out/"failure-history.json",history)
@@ -905,6 +911,14 @@ class Session:
                     self.report["diagnostics_cleanup"]=status
                 except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
                     errors.append(f"observer retirement qualification: {exc}")
+            try:
+                self.identity(check_browser=False)
+                history=self.query("diagnostics","--history")
+                if history["session"]!=self.session:
+                    raise Refused("cleanup history session changed")
+                write_json(self.out/"cleanup-history.json",history)
+            except (Refused,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                self.report["cleanup_history_error"]=str(exc)
             try:
                 stop_child(self.daemon)
             except (OSError,subprocess.SubprocessError) as exc:

@@ -96,7 +96,7 @@ CFStringRef display_manager_active_display_uuid(void)
 uint32_t display_manager_active_display_id(void)
 {
     CFStringRef uuid = display_manager_active_display_uuid();
-    assert(uuid);
+    if (!uuid) return 0;
 
     uint32_t result = display_id(uuid);
     CFRelease(uuid);
