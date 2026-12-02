@@ -205,3 +205,29 @@ def test_tab_selection_uses_one_semantic_or_guarded_mouse_stimulus():
     assert "CGRectContainsRect(wr,tr)" in c
     assert "hit refused:" in c
     assert "focus refused:" in c
+
+def test_scope_evidence_captures_exact_foreign_member_and_no_foreign_title():
+    s=space(windows=[11,12,99],display=1)
+    owned=window()
+    foreign=window(id=12,pid=456,app="Other",title="private",**{"is-sticky":True})
+    unrelated=window(id=13,pid=789)
+    evidence=q.scope_evidence(s,[owned,foreign,unrelated],123)
+    assert evidence["members"]==[11,12,99]
+    assert evidence["foreign_count"]==1
+    assert evidence["foreign"][0]["id"]==12
+    assert evidence["foreign"][0]["pid"]==456
+    assert evidence["foreign"][0]["app"]=="Other"
+    assert evidence["foreign"][0]["is-sticky"] is True
+    assert "title" not in evidence["foreign"][0]
+    assert evidence["unresolved"]==[99]
+    assert evidence["owned_count"]==1
+    assert not evidence["truncated"]
+
+
+def test_scope_evidence_bounds_rows_without_losing_counts():
+    windows=[window(id=i,pid=456) for i in range(1,201)]
+    evidence=q.scope_evidence(space(windows=list(range(1,201))),windows,123)
+    assert evidence["foreign_count"]==200
+    assert len(evidence["foreign"])==64
+    assert len(evidence["members"])==128
+    assert evidence["truncated"]

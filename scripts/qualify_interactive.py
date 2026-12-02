@@ -144,6 +144,28 @@ def keyboard_route(spaces,target):
     return route
 
 
+def scope_evidence(space, windows, pid):
+    """Preserve the exact membership sample, not a later re-query.
+    
+    Bound retained rows and omit unrelated window titles.
+    """
+    members=set(space["windows"])
+    relevant=[w for w in windows if w["id"] in members or w.get("pid")==pid]
+    foreign=[w for w in relevant if w["id"] in members and w.get("pid")!=pid]
+    owned=[w for w in relevant if w.get("pid")==pid]
+    keys=("id","pid","app","space","display","role","subrole","frame","layer",
+          "sub-layer","level","is-floating","is-sticky","is-visible","has-ax-reference")
+    def rows(items):
+        return [{k:w.get(k) for k in keys} for w in items[:64]]
+    unresolved=sorted(members-{w["id"] for w in relevant})
+    return {"space":{k:space.get(k) for k in ("id","index","display","type","label","has-focus","is-visible")},
+            "member_count":len(members),"members":sorted(members)[:128],
+            "foreign_count":len(foreign),"foreign":rows(foreign),
+            "owned_count":len(owned),"owned":rows(owned),
+            "unresolved_count":len(unresolved),"unresolved":unresolved[:128],
+            "truncated":len(members)>128 or len(foreign)>64 or len(owned)>64}
+
+
 def scope(space, windows, pid):
     """Require every visible membership ID to belong to our isolated process."""
     members = set(space["windows"])
@@ -537,7 +559,14 @@ class Session:
         s=self.source(self.spaces())
         if s.get("has-focus") is not True or s.get("is-visible") is not True:
             raise Refused("fixture Space is not focused and visible")
-        ws=scope(s,self.query("query","--windows"),self.browser.pid)
+        inventory=self.query("query","--windows")
+        try:
+            ws=scope(s,inventory,self.browser.pid)
+        except Refused as exc:
+            self.report["scope_refusal"]={"reason":str(exc),"phase":self.report.get("active_phase"),
+                                          **scope_evidence(s,inventory,self.browser.pid)}
+            self.checkpoint()
+            raise
         return s,ws
 
     def sample(self,count,ids=None,titles=None,*,timeout=15):
@@ -756,10 +785,20 @@ class Session:
                     # anywhere, rather than assuming one empty Space query proves cleanup.
                     def empty():
                         s=space_for(self.spaces(),self.args.space_index,self.args.space_id)
-                        if s["windows"] or any(w.get("pid")==self.browser.pid for w in self.query("query","--windows")):
-                            raise Pending("fixture window cleanup not converged")
+                        inventory=self.query("query","--windows")
+                        evidence=scope_evidence(s,inventory,self.browser.pid)
+                        self.report["cleanup_last_scope"]=evidence
+                        if evidence["owned_count"]:
+                            raise Pending("fixture PID still present in window inventory")
+                        if evidence["foreign_count"]:
+                            raise Pending("foreign window remains in disposable Space")
+                        if evidence["member_count"]:
+                            raise Pending("unresolved window membership remains in disposable Space")
                         return s["id"],s
-                    converge(empty,timeout=10)
+                    try:
+                        converge(empty,timeout=10)
+                    finally:
+                        self.checkpoint()
                 # Restore provisioned layout and label only if the exact
                 # Space is empty and its current properties are ours/original.
                 for record in reversed(self.provisioned):
