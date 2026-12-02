@@ -284,6 +284,97 @@ static bool verify_os_version(NSOperatingSystemVersion os_version)
     return false;
 }
 
+#if __arm64__
+// On 26A434 the generic signature also matches a mouse-event handler.
+// Require an independently identified Objective-C method IMP and the exact
+// observed command-dispatch context, not first-match order. Never invoke IMPs.
+static uint64_t dock_binding_imp(uint64_t base)
+{
+    const char *image=_dyld_get_image_name(0);
+    if(!image) return 0;
+    unsigned count=0;
+    const char **names=objc_copyClassNamesForImage(image,&count);
+    if(!names || count>4096) { free(names); return 0; }
+    SEL target=sel_registerName("doBindingCommand:display:");
+    uint64_t result=0;
+    unsigned matches=0;
+    for(unsigned i=0;i<count;++i) {
+        Class cls=objc_lookUpClass(names[i]);
+        if(!cls) continue;
+        unsigned n=0;
+        Method *methods=class_copyMethodList(cls,&n);
+        if(n>16384) { free(methods); free(names); return 0; }
+        for(unsigned j=0;j<n;++j) {
+            if(!sel_isEqual(method_getName(methods[j]),target)) continue;
+            IMP imp=method_getImplementation(methods[j]);
+            uint64_t addr=(uint64_t)(uintptr_t)ptrauth_strip(imp,ptrauth_key_function_pointer);
+            if(addr<text_start || addr>=text_end || (addr&3)) continue;
+            NSLog(@"[yabai-sa] binding method %s IMP image offset 0x%llx",
+                  names[i],(unsigned long long)(addr-base));
+            ++matches;
+            result=addr;
+        }
+        free(methods);
+    }
+    free(names);
+    if(matches!=1) {
+        NSLog(@"[yabai-sa] binding method IMP count %u; refusing ambiguity",matches);
+        return 0;
+    }
+    return result;
+}
+
+static uint64_t dock_spaces_signature(uint64_t base,NSOperatingSystemVersion version)
+{
+    const struct mach_header *header=_dyld_get_image_header(0);
+    // Only the inspected slice is admitted. The other ARM64 slice has not
+    // been semantically qualified; do not accept its different first match.
+    if(!header || ((uint32_t)header->cpusubtype&UINT32_C(0x00ffffff))!=2 ||
+       version.majorVersion!=27 || version.minorVersion!=0) {
+        NSLog(@"[yabai-sa] dock.spaces slice/version not qualified");
+        return 0;
+    }
+    uint64_t imp=dock_binding_imp(base);
+    if(!imp || imp-base!=UINT64_C(0x30a2c) || text_end-imp<0x6c+25) {
+        NSLog(@"[yabai-sa] dock.spaces binding IMP not at qualified location");
+        return 0;
+    }
+    uint64_t candidate=imp+0x6c;
+    const char *pattern=get_dock_spaces_pattern(version);
+    // Check the entire admitted signature at the exact instruction boundary,
+    // including the preceding discriminating command-dispatch instructions.
+    size_t matched=0;
+    if(!sa_dock_spaces_context((const unsigned char *)(uintptr_t)(candidate-12),12) ||
+       !sa_unique_pattern((const unsigned char *)(uintptr_t)candidate,25,pattern,4,&matched) ||
+       matched!=0) {
+        NSLog(@"[yabai-sa] dock.spaces binding context/signature rejected");
+        return 0;
+    }
+    uint64_t slot=decode_adrp_add(candidate);
+    if(!slot || slot-base!=UINT64_C(0x409bb0) || !readable_image_slot(slot)) {
+        NSLog(@"[yabai-sa] dock.spaces decoded slot rejected");
+        return 0;
+    }
+    NSLog(@"[yabai-sa] dock.spaces binding-method witness admitted at image offset 0x%llx",
+          (unsigned long long)(candidate-base));
+    return candidate;
+}
+
+static bool dock_spaces_object_valid(id object)
+{
+    if(!object) return false;
+    Class cls=object_getClass(object);
+    if(!cls || !class_getInstanceVariable(cls,"_displaySpaces") ||
+       !class_getInstanceMethod(cls,@selector(spacesForDisplay:)) ||
+       !class_getInstanceMethod(cls,@selector(currentSpaceForDisplayUUID:))) {
+        NSLog(@"[yabai-sa] dock.spaces object lacks required class metadata");
+        return false;
+    }
+    NSLog(@"[yabai-sa] dock.spaces object class %s validated",class_getName(cls));
+    return true;
+}
+#endif
+
 static void init_instances()
 {
     NSOperatingSystemVersion os_version = [[NSProcessInfo processInfo] operatingSystemVersion];
@@ -296,7 +387,11 @@ static void init_instances()
     if(!init_text_range(&baseaddr)) return;
     platform_admitted=true;
 
+#if __arm64__
+    uint64_t dock_spaces_addr = dock_spaces_signature(baseaddr,os_version);
+#else
     uint64_t dock_spaces_addr = hex_find_seq(baseaddr + get_dock_spaces_offset(os_version), get_dock_spaces_pattern(os_version));
+#endif
     if (dock_spaces_addr == 0) {
         dock_spaces = nil;
         NSLog(@"[yabai-sa] could not locate pointer to dock.spaces! spaces functionality will not work!");
@@ -309,6 +404,10 @@ static void init_instances()
         uint64_t dock_spaces_offset = decode_adrp_add(dock_spaces_addr);
         NSLog(@"[yabai-sa] (0x%llx) dock.spaces found at address 0x%llX (0x%llx)", baseaddr, dock_spaces_offset, dock_spaces_offset - baseaddr);
         dock_spaces = read_image_object(dock_spaces_offset);
+        if(!dock_spaces_object_valid(dock_spaces)) {
+            [dock_spaces release];
+            dock_spaces=nil;
+        }
 #endif
     }
 

@@ -296,7 +296,7 @@ static int scripting_addition_perform_validation(void)
         notify("scripting-addition","payload version mismatch; no automatic replacement");
         return 1;
     }
-    if ((attrib&OSAX_ATTRIB_ALL)!=OSAX_ATTRIB_ALL) {
+    if ((attrib&OSAX_ATTRIB_REQUIRED)!=OSAX_ATTRIB_REQUIRED) {
         notify("scripting-addition","partial capabilities (0x%X); full support not qualified",attrib);
         return 1;
     }
@@ -469,8 +469,23 @@ int scripting_addition_status(void)
         return 1;
     }
 
-    if ((attrib & OSAX_ATTRIB_ALL) != OSAX_ATTRIB_ALL) {
-        fprintf(stdout, "scripting-addition: loaded v%s but capabilities incomplete (attrib 0x%X; full 0x%X required)\n", version, attrib, OSAX_ATTRIB_ALL);
+    fprintf(stdout,"scripting-addition: payload v%s capabilities 0x%02X (required 0x%02X)\n",
+            version,attrib,OSAX_ATTRIB_REQUIRED);
+    const struct { uint32_t bit; const char *name; } capabilities[]={
+        {OSAX_ATTRIB_DOCK_SPACES,"Dock Spaces controller"},
+        {OSAX_ATTRIB_DPPM,"desktop picture manager"},
+        {OSAX_ATTRIB_ADD_SPACE,"add Space"},
+        {OSAX_ATTRIB_REM_SPACE,"remove Space"},
+        {OSAX_ATTRIB_MOV_SPACE,"move Space"},
+        {OSAX_ATTRIB_SET_WINDOW,"front window"},
+        {OSAX_ATTRIB_ANIM_TIME,"animation patch (intentionally disabled)"},
+        {OSAX_ATTRIB_PLATFORM,"exact platform admission"}
+    };
+    for(size_t i=0;i<sizeof capabilities/sizeof capabilities[0];++i)
+        fprintf(stdout,"  %s: %s\n",capabilities[i].name,
+                (attrib&capabilities[i].bit)?"available":"unavailable");
+    if ((attrib & OSAX_ATTRIB_REQUIRED) != OSAX_ATTRIB_REQUIRED) {
+        fprintf(stdout, "scripting-addition: loaded v%s but capabilities incomplete (attrib 0x%X; 0x%X required)\n", version, attrib, OSAX_ATTRIB_REQUIRED);
         return 1;
     }
 

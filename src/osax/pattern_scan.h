@@ -52,4 +52,15 @@ static inline bool sa_unique_pattern(const unsigned char *data,size_t size,
     }
     return found;
 }
+/* Exact 26A434 ARM64e command-dispatch witness, preceding the existing
+ * signature by three instructions: mov w8,#0x2329; cmp w21,w8; b.ne.
+ * A branch target is not used for admission. */
+static inline bool sa_dock_spaces_context(const unsigned char *data,size_t size)
+{
+    if(!data || size<12) return false;
+    uint32_t mov,cmp,branch;
+    memcpy(&mov,data,4); memcpy(&cmp,data+4,4); memcpy(&branch,data+8,4);
+    return mov==UINT32_C(0x52846528) && cmp==UINT32_C(0x6b0802bf) &&
+           (branch&UINT32_C(0xff00001f))==UINT32_C(0x54000001);
+}
 #endif

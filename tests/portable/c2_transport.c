@@ -139,7 +139,7 @@ static void protocol(void)
     b[0]=255;assert(!sa_command_valid(b,17));
 
     char version[32];uint32_t attrs=0;
-    unsigned char hs[12]={'2','.','1','.','3','2',0,0x80,0,0,0,'\n'};
+    unsigned char hs[12]={'2','.','1','.','3','3',0,0x80,0,0,0,'\n'};
     assert(sa_handshake_parse(hs,sizeof hs,version,sizeof version,&attrs));
     assert(strcmp(version,OSAX_VERSION)==0 && attrs==OSAX_ATTRIB_PLATFORM);
     for(size_t i=0;i<sizeof hs;++i) assert(!sa_handshake_parse(hs,i,version,sizeof version,&attrs));
@@ -165,6 +165,16 @@ static void patterns(void)
     assert(!sa_unique_pattern(data,1,"A8 22",1,&match));
     assert(!sa_unique_pattern(data,sizeof data,"??",1,&match));
     assert(!sa_unique_pattern(data,sizeof data,"G8 22",1,&match));
+    const uint32_t context[]={0x52846528,0x6b0802bf,0x54000641};
+    assert(sa_dock_spaces_context((const unsigned char *)context,sizeof context));
+    assert(!sa_dock_spaces_context((const unsigned char *)context,8));
+    uint32_t wrong[]={0x52846528,0x6b0802bf,0x54000640};
+    assert(!sa_dock_spaces_context((const unsigned char *)wrong,sizeof wrong));
+    wrong[2]=context[2]; wrong[0]^=32;
+    assert(!sa_dock_spaces_context((const unsigned char *)wrong,sizeof wrong));
+    assert(OSAX_ATTRIB_REQUIRED==0xBF);
+    assert((0xBE & OSAX_ATTRIB_REQUIRED)!=OSAX_ATTRIB_REQUIRED);
+    assert((0xBF & OSAX_ATTRIB_REQUIRED)==OSAX_ATTRIB_REQUIRED);
     assert(sa_platform_candidate("26A434",true));
     assert(!sa_platform_candidate("26A434",false));
     assert(!sa_platform_candidate("26A435",true));
