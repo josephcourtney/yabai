@@ -190,11 +190,39 @@ static bool drag(pid_t pid,uint32_t wid,CGRect tab,CGRect win) {
     bool released=mouse(kCGEventLeftMouseUp,last);
     return ok&&released;
 }
+// Independent navigation stimulus: one standard macOS Mission Control shortcut.
+// Do not use the candidate's private gesture path or post multiple transitions.
+static int space_step(const char *direction) {
+    if(!AXIsProcessTrusted()||!CGPreflightPostEventAccess()||interrupted)
+        return fail("Space shortcut permission unavailable");
+    uint32_t count=0;
+    if(CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess||count!=1)
+        return fail("keyboard Space navigation requires one active display");
+    CGKeyCode code;
+    if(!strcmp(direction,"left")) code=123;
+    else if(!strcmp(direction,"right")) code=124;
+    else return fail("invalid Space direction");
+    CGEventRef down=CGEventCreateKeyboardEvent(NULL,code,true);
+    CGEventRef up=CGEventCreateKeyboardEvent(NULL,code,false);
+    if(!down||!up) {
+        if(down) CFRelease(down);
+        if(up) CFRelease(up);
+        return fail("Space shortcut allocation failed");
+    }
+    CGEventSetFlags(down,kCGEventFlagMaskControl);
+    CGEventSetFlags(up,kCGEventFlagMaskControl);
+    CGEventPost(kCGHIDEventTap,down);
+    CGEventPost(kCGHIDEventTap,up);
+    CFRelease(down); CFRelease(up);
+    return printjson(@{@"submitted":@YES});
+}
 int main(int argc,char **argv) {
     @autoreleasepool {
         signal(SIGINT,interrupt_handler); signal(SIGTERM,interrupt_handler);
         if(argc==2&&!strcmp(argv[1],"probe"))
             return printjson(@{@"ax_trusted":@(AXIsProcessTrusted()),@"event_post_allowed":@(CGPreflightPostEventAccess())});
+        if(argc==3&&!strcmp(argv[1],"space-step"))
+            return space_step(argv[2]);
         uint32_t rawpid=0,wid=0;
         if(argc<3||!parse_positive(argv[2],&rawpid)||rawpid>INT32_MAX) return fail("invalid pid");
         pid_t pid=(pid_t)rawpid;

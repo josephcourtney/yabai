@@ -102,6 +102,38 @@ def space_for(spaces, index, sid, label=None):
     return s
 
 
+def focus_sample(spaces, target):
+    """Distinguish actual visible Space (SLS) from cached daemon focus."""
+    focused=[s["id"] for s in spaces if s.get("has-focus") is True]
+    visible=[s["id"] for s in spaces if s.get("display")==target["display"] and s.get("is-visible") is True]
+    return {"focused":focused,"visible_on_display":visible,"target":target["id"],
+            "target_index":target["index"],"display":target["display"]}
+
+
+def keyboard_route(spaces,target):
+    """Plan adjacent steps on one display; reject topology ambiguity."""
+    if len({s.get("display") for s in spaces})!=1 or target.get("display") is None:
+        raise Refused("keyboard navigation requires a single display; choose an explicit alternative")
+    sample=focus_sample(spaces,target)
+    if len(sample["focused"])!=1 or sample["focused"]!=sample["visible_on_display"]:
+        raise Pending("cached focus and visible Space disagree")
+    ordered=sorted(spaces,key=lambda s:s["index"])
+    if len({s["index"] for s in ordered})!=len(ordered) or len({s["id"] for s in ordered})!=len(ordered):
+        raise Refused("ambiguous Space ordering")
+    start=next(i for i,s in enumerate(ordered) if s["id"]==sample["focused"][0])
+    end=next(i for i,s in enumerate(ordered) if s["id"]==target["id"])
+    direction=1 if end>start else -1
+    route=[]
+    for i in range(start+direction,end+direction,direction):
+        s=ordered[i]
+        if s.get("is-native-fullscreen") or s.get("type") not in ("float","bsp"):
+            raise Refused("keyboard navigation crosses unsupported Space")
+        if s["index"]!=ordered[i-direction]["index"]+direction:
+            raise Refused("nonconsecutive Space indexes")
+        route.append(("right" if direction>0 else "left",s["index"],s["id"]))
+    return route
+
+
 def scope(space, windows, pid):
     """Require every visible membership ID to belong to our isolated process."""
     members = set(space["windows"])
@@ -240,11 +272,11 @@ class Session:
     def checkpoint(self):
         write_json(self.out/"report.json",self.report)
 
-    def identity(self):
+    def identity(self, *, check_browser=True):
         if (self.daemon_pid is None or find_scroot() or yabai_pids()!=[self.daemon_pid]
             or process_executable(self.daemon_pid)!=BINARY.resolve()):
             raise Refused("candidate daemon identity or isolation changed")
-        if self.browser is not None:
+        if check_browser and self.browser is not None:
             if self.browser.poll() is not None or process_executable(self.browser.pid)!=self.browser_exe:
                 raise Refused("isolated Zen process identity changed or exited")
 
@@ -335,6 +367,12 @@ class Session:
             raise Refused("cannot establish original focused Space")
         self.original_space=(focused[0]["index"],focused[0]["id"])
         space_for(spaces,*self.original_space)
+        # Reject unsupported navigation before provisioning.
+        target=space_for(spaces,self.args.space_index,self.args.space_id)
+        if self.args.focus_backend=="keyboard":
+            keyboard_route(spaces,target)
+        elif self.args.focus_backend=="preselected" and (not target.get("has-focus") or not target.get("is-visible")):
+            raise Refused("select the empty fixture Space before starting preselected mode")
         # Check all preconditions before any Space mutation. The caller must
         # authorize provisioning explicitly and provide both persistent IDs.
         self.browser_exe=validate_executable(self.args.zen_app)
@@ -361,7 +399,7 @@ class Session:
         # No remote forwarding, no existing profile, no killall or name-based cleanup.
         self.identity()
         source=self.source(self.spaces())
-        if source["windows"] or not source.get("has-focus"):
+        if source["windows"] or not source.get("has-focus") or not source.get("is-visible"):
             raise Refused("fixture Space changed before browser launch")
         self.browser=subprocess.Popen([str(self.browser_exe),"-no-remote","-profile",
             str(profile),"-new-window",self.pages["base"]["url"]],
@@ -370,26 +408,75 @@ class Session:
         self.report["fixture_root"]=str(self.fixture_root)
         self.checkpoint()
 
-    def focus_space(self,index,sid,label):
-        self.identity()
-        s=space_for(self.spaces(),index,sid,label)
-        if not s.get("has-focus"):
+    def focus_space(self,index,sid,label,*,cleanup=False):
+        backend=self.args.focus_backend
+        self.identity(check_browser=not cleanup)
+        spaces=self.spaces()
+        target=space_for(spaces,index,sid,label)
+        record={"backend":backend,"target":sid,"initial":focus_sample(spaces,target),"steps":[]}
+        self.report.setdefault("navigation",[]).append(record)
+        self.checkpoint()
+
+        def observe(step_index,step_sid,step_label,step_record):
+            def read():
+                self.identity(check_browser=not cleanup)
+                current=self.spaces()
+                step=space_for(current,step_index,step_sid,step_label)
+                sample=focus_sample(current,step)
+                step_record["last"]=sample
+                if sample["focused"]!=[step_sid] or sample["visible_on_display"]!=[step_sid]:
+                    raise Pending("Space visibility/focus not settled")
+                return (step_sid,step["display"]),sample
+            try:
+                _,stats=converge(read,timeout=12)
+                step_record.update(result="passed",polling=stats)
+            except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                step_record.update(result="failed",error=str(exc))
+                raise
+            finally:
+                self.checkpoint()
+
+        initial=record["initial"]
+        if initial["focused"]==[sid] and initial["visible_on_display"]==[sid]:
+            step={"requested":False,"expected":sid}
+            record["steps"].append(step)
+            observe(index,sid,label,step)
+            return
+        if backend=="preselected":
+            raise Refused("preselected backend requires target Space already focused and visible")
+        if backend=="keyboard":
+            route=keyboard_route(spaces,target)
+            expected=initial["focused"][0]
+            topology=[(s["index"],s["id"],s["display"]) for s in sorted(spaces,key=lambda s:s["index"])]
+            for direction,next_index,next_sid in route:
+                self.identity(check_browser=not cleanup)
+                current=self.spaces()
+                if [(s["index"],s["id"],s["display"]) for s in sorted(current,key=lambda s:s["index"])]!=topology:
+                    raise Refused("Space topology changed during navigation")
+                step_target=space_for(current,next_index,next_sid,label if next_sid==sid else None)
+                sample=focus_sample(current,step_target)
+                if sample["focused"]!=[expected] or sample["visible_on_display"]!=[expected]:
+                    raise Refused("unexpected Space before shortcut; refusing further input")
+                step={"direction":direction,"from":expected,"expected":next_sid,"before":sample}
+                record["steps"].append(step)
+                self.focus_requested=True
+                self.checkpoint()
+                json_run(DRIVER,"space-step",direction)
+                observe(next_index,next_sid,label if next_sid==sid else None,step)
+                expected=next_sid
+        else:
+            step={"requested":True,"expected":sid}
+            record["steps"].append(step)
             self.focus_requested=True
-            # One focus request only. Do not retry an ambiguous private API action.
+            self.checkpoint()
             run(BINARY,"-m","space","--focus",index)
-        def read():
-            self.identity()
-            s=space_for(self.spaces(),index,sid,label)
-            if s.get("has-focus") is not True:
-                raise Pending("Space focus has not settled")
-            return sid,s
-        converge(read,timeout=12)
+            observe(index,sid,label,step)
 
     def fixture_scope(self):
         self.identity()
         s=self.source(self.spaces())
-        if s.get("has-focus") is not True:
-            raise Refused("fixture Space is not focused")
+        if s.get("has-focus") is not True or s.get("is-visible") is not True:
+            raise Refused("fixture Space is not focused and visible")
         ws=scope(s,self.query("query","--windows"),self.browser.pid)
         return s,ws
 
@@ -603,13 +690,9 @@ class Session:
                 original=space_for(self.spaces(),*self.original_space)
                 focused=[s for s in self.spaces() if s.get("has-focus")]
                 if len(focused)==1 and focused[0]["id"] in {self.args.space_id,self.args.return_id} and not original.get("has-focus"):
-                    run(BINARY,"-m","space","--focus",original["index"])
-                    def restored():
-                        s=space_for(self.spaces(),*self.original_space)
-                        if not s.get("has-focus"):
-                            raise Pending("original focus not restored")
-                        return s["id"],s
-                    converge(restored,timeout=10)
+                    self.focus_space(*self.original_space,None,cleanup=True)
+                elif not original.get("has-focus") or not original.get("is-visible"):
+                    raise Refused("original focus not restored; unexpected active Space, no further input")
             except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
                 errors.append(f"desktop cleanup: {exc}")
         if self.daemon is not None:
@@ -628,6 +711,8 @@ def main():
     p.add_argument("--return-id",type=int)
     p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
     p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
+    p.add_argument("--focus-backend",choices=("keyboard","yabai","preselected"),default="keyboard",
+                   help="keyboard: adjacent Ctrl-arrow shortcuts on one display; yabai: explicit candidate focus test; preselected: no navigation")
     p.add_argument("--allow-ui",action="store_true",help="explicitly permit fixture UI actions")
     p.add_argument("--provision-empty",action="store_true",help="temporarily label and set layout of explicitly selected empty Spaces; restore afterwards")
     a=p.parse_args()
@@ -638,6 +723,8 @@ def main():
     if a.return_index is not None and (min(a.return_index,a.return_id)<1 or
         a.return_index==a.space_index or a.return_id==a.space_id):
         p.error("return Space must be distinct and positive")
+    if a.focus_backend=="preselected" and a.return_index is not None:
+        p.error("preselected backend cannot exercise a Space round trip")
     if not DRIVER.is_file():
         p.error("run just build-qualification-ui-driver")
     os.umask(0o077)
@@ -649,7 +736,7 @@ def main():
     report={"schema":1,"result":"incomplete","phases":{},"active_phase":"preflight",
             "source":{"index":a.space_index,"id":a.space_id},
             "return":{"index":a.return_index,"id":a.return_id},
-            "geometry_tolerance_points":8}
+            "geometry_tolerance_points":8,"focus_backend":a.focus_backend}
     s=Session(a,out,report)
     def on_term(signum,frame):
         raise KeyboardInterrupt

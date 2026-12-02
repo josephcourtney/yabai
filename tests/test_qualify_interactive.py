@@ -132,3 +132,45 @@ def test_poll_cannot_accept_observation_after_deadline():
         return 1,1
     with pytest.raises(q.Refused,match="deadline"):
         q.converge(read,timeout=1.,stable=1,clock=lambda:t[0],sleep=lambda n:t.__setitem__(0,t[0]+n))
+
+def nav_spaces():
+    return [space(index=1,id=101,display=1,windows=[],label="",type="float",**{"has-focus":True,"is-visible":True}),
+            space(index=2,id=102,display=1,windows=[],label="",type="float",**{"has-focus":False,"is-visible":False}),
+            space(index=3,id=2475,display=1,windows=[],**{"has-focus":False,"is-visible":False})]
+
+
+def test_keyboard_route_is_adjacent_and_directional():
+    ss=nav_spaces()
+    assert q.keyboard_route(ss,ss[2])==[("right",2,102),("right",3,2475)]
+    ss[0].update({"has-focus":False,"is-visible":False})
+    ss[2].update({"has-focus":True,"is-visible":True})
+    assert q.keyboard_route(ss,ss[0])==[("left",2,102),("left",1,101)]
+    assert q.keyboard_route(ss,ss[2])==[]
+
+
+def test_focus_sample_distinguishes_visibility_and_cache():
+    ss=nav_spaces()
+    ss[0]["is-visible"]=False
+    ss[2]["is-visible"]=True
+    sample=q.focus_sample(ss,ss[2])
+    assert sample["focused"]==[101] and sample["visible_on_display"]==[2475]
+    with pytest.raises(q.Pending,match="disagree"):
+        q.keyboard_route(ss,ss[2])
+
+
+def test_keyboard_route_rejects_multidisplay_and_fullscreen():
+    ss=nav_spaces()
+    ss[1]["display"]=2
+    with pytest.raises(q.Refused,match="single display"):
+        q.keyboard_route(ss,ss[2])
+    ss=nav_spaces()
+    ss[1]["is-native-fullscreen"]=True
+    with pytest.raises(q.Refused,match="unsupported"):
+        q.keyboard_route(ss,ss[2])
+
+
+def test_keyboard_route_rejects_nonconsecutive_indexes():
+    ss=nav_spaces()
+    ss[1]["index"]=4
+    with pytest.raises(q.Refused,match="nonconsecutive"):
+        q.keyboard_route(ss,ss[2])
