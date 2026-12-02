@@ -39,6 +39,8 @@ extern enum mission_control_mode g_mission_control_mode;
 // A new Mission Control session invalidates callbacks from an earlier one.
 static uint32_t g_mission_control_reconcile_generation;
 static uint64_t g_reconcile_metadata_revision;
+#include "misc/creation_revision.h"
+static struct creation_title_history creation_titles;
 
 static bool mission_control_mode_needs_space_reconcile(enum mission_control_mode mode)
 {
@@ -825,9 +827,10 @@ struct window_creation_job {
     AXUIElementRef ref,identity;
     pid_t pid;
     uint32_t id;
-    uint64_t generation,revision,epoch,started,wall,cpu;
+    uint64_t generation,revision,epoch,started,wall,cpu,title_sequence;
     uint32_t mission_generation;
     bool prepared;
+    bool resolved;
     struct window_ax_observation observation;
 };
 static dispatch_queue_t window_creation_worker;
@@ -835,6 +838,8 @@ static struct window_creation_job *window_creation_pending;
 static uint64_t window_creation_submitted,window_creation_completed,
     window_creation_applied,window_creation_fallback,window_creation_discarded,
     window_creation_inline,window_creation_registration_failed;
+static uint64_t window_creation_collection_failed,window_creation_revision_stale,
+    window_creation_context_stale,window_creation_identity_failed,window_creation_identity_inline;
 
 static bool creation_server_owner(uint32_t id,pid_t expected)
 {
@@ -897,14 +902,24 @@ static bool window_creation_submit(struct application *app,AXUIElementRef ref,ui
     job->identity=(AXUIElementRef)CFRetain(app->ref);
     job->pid=app->pid; job->id=id; job->generation=app->reconcile_generation;
     job->revision=g_reconcile_metadata_revision; job->epoch=diag_epoch;
+    job->title_sequence=creation_titles.sequence;
     job->mission_generation=g_mission_control_reconcile_generation;
     job->started=diag_now();
     window_creation_pending=job;
     ++window_creation_submitted;
     dispatch_async(window_creation_worker,^{
         uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
-        job->prepared=window_ax_observation_collect(job->ref,job->identity,
-            job->id,job->pid,job->started,&job->observation);
+        uint32_t id=0;
+        pid_t pid=0;
+        job->resolved=reconcile_before(started,job->started,RECONCILE_BUDGET_NS) &&
+            _AXUIElementGetWindow(job->ref,&id)==kAXErrorSuccess && id &&
+            (!job->id || job->id==id) &&
+            AXUIElementGetPid(job->ref,&pid)==kAXErrorSuccess && pid==job->pid;
+        if(job->resolved) {
+            job->id=id;
+            job->prepared=window_ax_observation_collect(job->ref,job->identity,
+                job->id,job->pid,job->started,&job->observation);
+        }
         job->wall=diag_elapsed(started,diag_now());
         job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
         event_loop_post(&g_event_loop,WINDOW_CREATION_RESULT,job,0);
@@ -919,17 +934,31 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     window_creation_pending=NULL;
     ++window_creation_completed;
     struct application *app=window_manager_find_application(&g_window_manager,job->pid);
-    bool current=app && app->ref==job->identity && app->reconcile_generation==job->generation &&
-        !window_manager_find_window(&g_window_manager,job->id) &&
+    bool same=app && app->ref==job->identity && app->reconcile_generation==job->generation;
+    // Preserve legacy handling on a failed identity query; never use an
+    // unresolved worker ID. Recheck only on the owner fallback path.
+    if(same && !job->resolved) {
+        ++window_creation_identity_failed;
+        job->id=ax_window_id(job->ref);
+        job->resolved=job->id && ax_window_pid(job->ref)==job->pid;
+    }
+    bool current=same && job->resolved && !window_manager_find_window(&g_window_manager,job->id) &&
         creation_server_owner(job->id,job->pid);
-    bool prepared=current && reconcile_prepare_accept(
-        job->epoch==diag_epoch && !g_mission_control_mode &&
-        job->mission_generation==g_mission_control_reconcile_generation,
-        job->prepared,job->revision,g_reconcile_metadata_revision,true,diag_now(),job->started) &&
-        !buf_len(g_window_manager.rules) &&
-        g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT;
+    bool revision_ok=creation_revision_accept(&creation_titles,job->revision,
+        g_reconcile_metadata_revision,job->title_sequence,job->id);
+    bool context_ok=job->epoch==diag_epoch && !g_mission_control_mode &&
+        job->mission_generation==g_mission_control_reconcile_generation &&
+        !buf_len(g_window_manager.rules) && g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT;
+    bool prepared=current && revision_ok && reconcile_prepare_accept(context_ok,
+        job->prepared,job->revision,job->revision,true,diag_now(),job->started);
+    // Mutually exclusive outcome labels: 0 prepared, 1 collector failure,
+    // 2 gone/identity, 3 revision, 4 epoch/config/age.
+    int reason=!current?2:!job->prepared?1:!revision_ok?3:!prepared?4:0;
+    if(reason==1) ++window_creation_collection_failed;
+    if(reason==3) ++window_creation_revision_stale;
+    if(reason==4) ++window_creation_context_stale;
     if(diag_level()) diag_record(DIAG_API,DIAG_WINDOW_CREATION_WORKER,job->wall,job->cpu,
-        diag_elapsed(job->started,diag_now()),0,!current?2:prepared?0:1);
+        diag_elapsed(job->started,diag_now()),0,reason);
     if(prepared) {
         ++g_reconcile_metadata_revision;
         struct window *window=window_create_with_observation(app,(AXUIElementRef)CFRetain(job->ref),
@@ -960,15 +989,28 @@ static EVENT_HANDLER(WINDOW_AX_CREATED)
     AXUIElementRef ref=event->element;
     AXObserverRef observer=event->observer;
     free(event);
-    uint32_t id=ax_window_id(ref);
-    pid_t pid=ax_window_pid(ref);
-    struct application *app=pid?window_manager_find_application(&g_window_manager,pid):NULL;
-    bool valid=id && app && app->observer_ref==observer &&
-        !window_manager_find_window(&g_window_manager,id);
+    // Match the retained observer locally. Do not make a remote AX ID
+    // request on the owner for the usual single-flight path.
+    struct application *app=NULL;
+    table_for (struct application *candidate,g_window_manager.application,{
+        if(candidate->observer_ref==observer) { app=candidate; break; }
+    })
+    bool valid=app && app->observer_ref==observer;
     CFRelease(observer);
-    if(!valid || qualification_recovery_suppress(app,id)) { CFRelease(ref); return; }
-    if(window_creation_pending && window_creation_pending->id==id &&
+    if(!valid) { CFRelease(ref); return; }
+    bool armed=qualification_recovery_enabled() && qualification_recovery.pid==app->pid &&
+        qualification_recovery.generation==app->reconcile_generation &&
+        !qualification_recovery.recovered_id &&
+        reconcile_before(diag_now(),qualification_recovery.armed_ns,QUALIFICATION_RECOVERY_LEASE_NS);
+    if(window_creation_pending && CFEqual(window_creation_pending->ref,ref) &&
        window_creation_pending->generation==app->reconcile_generation) { CFRelease(ref); return; }
+    // Preserve deterministic suppression ordering: the explicitly armed
+    // fixture alone resolves creation identity before the recovery worker.
+    if(!armed && window_creation_submit(app,ref,0)) return;
+    ++window_creation_identity_inline;
+    uint32_t id=ax_window_id(ref);
+    if(!id || ax_window_pid(ref)!=app->pid || window_manager_find_window(&g_window_manager,id) ||
+        qualification_recovery_suppress(app,id)) { CFRelease(ref); return; }
     if(window_creation_submit(app,ref,id)) return;
     ++window_creation_inline;
     struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
@@ -2539,8 +2581,11 @@ static void *event_loop_run(void *context)
             // to any observed lifecycle/geometry/title can invalidate a
             // not-yet-registered window, so retry rather than commit stale data.
             switch (current.type) {
+                case WINDOW_TITLE_CHANGED:
+                    creation_title_record(&creation_titles,(uint32_t)current.param1);
+                    ++g_reconcile_metadata_revision; break;
                 case WINDOW_CREATED: case WINDOW_AX_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
-                case WINDOW_MOVED: case WINDOW_RESIZED: case WINDOW_TITLE_CHANGED:
+                case WINDOW_MOVED: case WINDOW_RESIZED:
                 case WINDOW_MINIMIZED: case WINDOW_DEMINIMIZED:
                 case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT: case APPLICATION_TERMINATED:
                 case APPLICATION_VISIBLE: case APPLICATION_HIDDEN:
