@@ -18,3 +18,12 @@ def test_legacy_writer_retains_order_and_reports_each_outcome():
     assert writer.index("layout_effect_write(window,1,")<writer.index("layout_effect_write(window,2,")<writer.index("layout_effect_write(window,3,")
     assert "layout_effect_write(window,0," in writer and "layout_effect_write(window,4," in writer
     assert "layout_effect_begin" in writer and "layout_effect_end" in writer
+
+def test_reconciliation_yields_only_on_bounded_exact_ordinary_claim():
+    claim=EV.split("static bool window_creation_claims(",1)[1].split("static bool creation_server_owner(",1)[0]
+    msg=(ROOT/"src/message.c").read_text()
+    assert "CFEqual(job->ref,ref)" in claim
+    assert "RECONCILE_BUDGET_NS" in claim and "job->generation==app->reconcile_generation" in claim
+    assert "job->id" not in claim
+    assert "window_creation_claims(app,job->items[i].ref)" in msg
+    assert "bool current=!claimed && reconcile_prepare_accept" in msg

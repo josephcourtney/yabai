@@ -2359,7 +2359,7 @@ done:
 }
 
 static uint64_t g_reconcile_prepared,g_reconcile_prepare_failed,g_reconcile_prepare_stale,
-                g_reconcile_registered,g_reconcile_registration_failed;
+                g_reconcile_registered,g_reconcile_registration_failed,g_reconcile_ordinary_deferred;
 static void reconcile_prepare(struct reconcile_job *job)
 {
     uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
@@ -2432,6 +2432,10 @@ void window_reconciliation_result(void *context)
             app->reconcile_offset=job->next_offset;
             for (unsigned i=0;i<job->count;++i) {
                 if (!window_manager_find_window(&g_window_manager,job->items[i].id)) {
+                    if(window_creation_claims(app,job->items[i].ref)) {
+                        ++g_reconcile_ordinary_deferred;
+                        continue;
+                    }
                     app->reconcile_offset=(CFIndex)reconcile_next_offset(
                         (uint64_t)job->items[i].index,1,(uint64_t)job->total);
                     job->selected=i;
@@ -2445,7 +2449,9 @@ void window_reconciliation_result(void *context)
         }
     } else {
         struct reconcile_candidate *candidate=&job->items[job->selected];
-        bool current=reconcile_prepare_accept(valid,job->prepared,
+        bool claimed=valid && window_creation_claims(app,candidate->ref);
+        if(claimed) ++g_reconcile_ordinary_deferred;
+        bool current=!claimed && reconcile_prepare_accept(valid,job->prepared,
             job->prepare_revision,g_reconcile_metadata_revision,
             !window_manager_find_window(&g_window_manager,candidate->id),
             diag_now(),job->prepare_started);
@@ -2458,8 +2464,8 @@ void window_reconciliation_result(void *context)
                 SLSConnectionGetPID(connection,&pid)==kCGErrorSuccess && pid==job->pid;
         }
         if (!job->prepared) ++g_reconcile_prepare_failed;
-        else if (!current) ++g_reconcile_prepare_stale;
-        else ++g_reconcile_prepared;
+        else if (!current && !claimed) ++g_reconcile_prepare_stale;
+        else if(current) ++g_reconcile_prepared;
         if (diag_level()) diag_record(DIAG_API,DIAG_RECONCILE_PREPARE,job->prepare_wall,
             job->prepare_cpu,diag_elapsed(job->prepare_started,diag_now()),0,
             current?RECONCILE_OK:job->prepared?RECONCILE_STALE:RECONCILE_AX_ERROR);

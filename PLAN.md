@@ -149,3 +149,5 @@ Record completed milestones only with reproducible evidence; source presence, bu
 
 - [x] P0.4 functional baseline 0472a81 (six fixture phases, exact recovery and initial prepared metadata; ordinary prepared path and performance not accepted).
 - [ ] P0.5a typed frame-write results and bounded read-only settlement worker: source implemented, native verification pending. Async write arbitration remains pending.
+
+- [ ] P0.5b independent geometry fit and overlap/known-minimum qualification; exact bounded arbitration of ordinary creation versus reconciliation: source implemented, native tests pending. Subsequent coordinator work must arbitrate all geometry writes and handle infeasible layouts explicitly; no production async writer enabled.

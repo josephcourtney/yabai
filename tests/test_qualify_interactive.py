@@ -301,3 +301,27 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert "key(pid,17,kCGEventFlagMaskCommand)" not in c
     assert "focused(app)!=wid" in nav and "focus changed during URL input" in nav
     assert "Return submitted" in nav
+
+def test_layout_geometry_separates_independent_agreement_from_fit():
+    snap={"nodes":[{"sid":2475,"windows":[11],"raw_area":[0,31,420,495],"zoom":-1},
+                   {"sid":2475,"windows":[12],"raw_area":[420,31,420,495],"zoom":-1}],
+          "windows":[{"id":11,"learned_minimum":[0,0]},{"id":12,"learned_minimum":[0,0]}]}
+    ax={11:{"frame":[0,31,500,495]},12:{"frame":[420,31,500,495]}}
+    evidence=q.layout_geometry_evidence(2475,snap,ax)
+    assert evidence["result"]=="overlap"
+    assert evidence["overlaps"]==[{"ids":[11,12],"width":80,"height":495,"area":39600}]
+    assert evidence["windows"]["11"]["target_delta"]==80
+    snap["windows"][0]["learned_minimum"]=[500,0]
+    assert q.layout_geometry_evidence(2475,snap,ax)["result"]=="known_minimum_conflict"
+    snap["windows"][0]["learned_minimum"]=[0,0]
+    ax[11]["frame"]=[0,31,420,495]
+    ax[12]["frame"]=[420,31,420,495]
+    assert q.layout_geometry_evidence(2475,snap,ax)["result"]=="observed_fit"
+    ax[12]["frame"]=[421,31,419,470]
+    assert q.layout_geometry_evidence(2475,snap,ax)["result"]=="target_mismatch"
+    snap["nodes"][0]["zoom"]=1
+    assert q.layout_geometry_evidence(2475,snap,ax)["result"]=="unobservable"
+
+def test_layout_geometry_missing_area_is_unobservable():
+    assert q.layout_geometry_evidence(2475,{"nodes":[{"sid":2475,"windows":[11]}]},
+                                      {11:{"frame":[0,0,10,10]}})["result"]=="unobservable"

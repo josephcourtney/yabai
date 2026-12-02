@@ -1000,6 +1000,13 @@ static uint64_t window_creation_submitted,window_creation_completed,
 static uint64_t window_creation_collection_failed,window_creation_revision_stale,
     window_creation_context_stale,window_creation_identity_failed,window_creation_identity_inline;
 
+static bool window_creation_claims(struct application *app,AXUIElementRef ref)
+{
+    struct window_creation_job *job=window_creation_pending;
+    return app && job && job->pid==app->pid && job->generation==app->reconcile_generation &&
+        reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS) && CFEqual(job->ref,ref);
+}
+
 static bool creation_server_owner(uint32_t id,pid_t expected)
 {
     int connection=0;
@@ -2750,7 +2757,7 @@ static bool layout_effect_scope(struct window *w,struct view **out)
        g_mission_control_mode || g_mouse_state.current_action!=MOUSE_MODE_NONE ||
        g_mouse_state.preview_resize_active || g_window_manager.window_animation_duration) return false;
     struct view *v=window_manager_find_managed_window(&g_window_manager,w);
-    if(!v || v->layout!=VIEW_BSP || !space_is_visible(v->sid)) return false;
+    if(!v || v->layout!=VIEW_BSP || !space_is_visible(v->sid) || window_space(w->id)!=v->sid) return false;
     struct window_node *n=view_find_window_node(v,w->id);
     if(!n || n->zoom || n->window_count!=1) return false;
     struct layout_effect_frame target={n->area.x,n->area.y,n->area.w,n->area.h};
@@ -2823,13 +2830,15 @@ static void layout_effect_pump(void)
         }
         if(now-e->started<LAYOUT_EFFECT_SETTLE_NS ||
            (e->last_ns && now-e->last_ns<LAYOUT_EFFECT_SETTLE_NS)) continue;
-        struct view *v=NULL;
-        if(e->epoch!=diag_epoch || !layout_effect_scope(w,&v)) {
+        if(e->epoch!=diag_epoch) {
             e->state=LAYOUT_EFFECT_SUPERSEDED; ++layout_effect_stale; continue;
         }
-        if(!candidate || e->serial<candidate->layout_effect.serial) { candidate=w; candidate_view=v; }
+        if(!candidate || e->serial<candidate->layout_effect.serial) candidate=w;
     })
     if(!candidate) return;
+    if(!layout_effect_scope(candidate,&candidate_view)) {
+        candidate->layout_effect.state=LAYOUT_EFFECT_SUPERSEDED; ++layout_effect_stale; return;
+    }
     if(!layout_effect_worker) layout_effect_worker=dispatch_queue_create("yabai.layout.readback",DISPATCH_QUEUE_SERIAL);
     struct layout_effect_job *job=layout_effect_worker?calloc(1,sizeof(*job)):NULL;
     if(!job) return;
@@ -2856,9 +2865,11 @@ static EVENT_HANDLER(LAYOUT_EFFECT_RESULT)
             job->epoch,diag_epoch,job->sid,v->sid)) {
         struct window_layout_effect *e=&w->layout_effect;
         uint64_t now=diag_now();
-        result=layout_effect_classify(layout_effect_rect(e->target),layout_effect_rect(job->ax),
-            layout_effect_rect(job->cg),layout_effect_rect(e->last),job->observed,e->previous_valid,
-            now,e->started,e->last_ns);
+        result=now<e->started || now-e->started>=LAYOUT_EFFECT_DEADLINE_NS?
+            LAYOUT_EFFECT_UNOBSERVABLE:
+            layout_effect_classify(layout_effect_rect(e->target),layout_effect_rect(job->ax),
+                layout_effect_rect(job->cg),layout_effect_rect(e->last),job->observed,e->previous_valid,
+                job->sampled,e->started,e->last_ns);
         e->previous_valid=job->observed&&layout_effect_equal(layout_effect_rect(job->ax),layout_effect_rect(job->cg));
         e->last=job->ax; e->last_ns=job->sampled; e->state=result;
         if(result==LAYOUT_EFFECT_MATCH) ++layout_effect_matched;
