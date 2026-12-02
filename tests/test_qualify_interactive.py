@@ -235,7 +235,7 @@ def test_scope_evidence_bounds_rows_without_losing_counts():
 
 def test_new_window_is_exact_menu_action_without_keyboard_retry():
     c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
-    menu=c.split("static bool new_window_menu(",1)[1].split("static bool key(",1)[0]
+    menu=c.split("static bool fixture_file_command(",1)[1].split("static bool key(",1)[0]
     assert 'isEqualToString:@"File"' in menu and 'isEqualToString:@"New Window"' in menu
     assert "matches.count!=1" in menu and "kAXEnabledAttribute" in menu
     assert "focused(app)!=wid" in menu and "AXUIElementCopyActionNames" in menu
@@ -286,3 +286,18 @@ def test_recovery_witness_matches_exact_fixture_and_periodic_path():
                     {"recovered_ns":20_000_000_100}]:
         with pytest.raises(q.Refused):
             q.verify_recovery_witness({**w,**changes},123,101,2475,55,3)
+
+def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    menu=c.split("static bool fixture_file_command(",1)[1].split("static bool new_window_menu(",1)[0]
+    tab=c.split("static bool new_tab_menu(",1)[1].split("static bool tabrole(",1)[0]
+    nav=c.split("static bool navigate(",1)[1].split("static bool new_tab_menu(",1)[0]
+    assert '[command isEqualToString:@"New Tab"]' in menu
+    assert 'isEqualToString:command' in menu
+    assert menu.count("AXUIElementPerformAction(")==1
+    assert tab.count('fixture_file_command(pid,app,wid,@"New Tab")')==1
+    assert "if(observed)" in tab and "i<12" in tab
+    assert "ok=new_tab_menu(pid,app,wid," in c
+    assert "key(pid,17,kCGEventFlagMaskCommand)" not in c
+    assert "focused(app)!=wid" in nav and "focus changed during URL input" in nav
+    assert "Return submitted" in nav

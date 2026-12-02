@@ -160,38 +160,40 @@ static bool focuswindow(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t
             pid,wid,(int)front(pid),focused(app),(int)raised);
     return false;
 }
-// Resolve the exact English File > New Window command in this isolated
-// process. Do not synthesize Cmd-N or retry an ambiguous menu invocation.
-static bool new_window_menu(pid_t pid,AXUIElementRef app,uint32_t wid) {
+// Resolve one of two exact English File commands in the isolated process.
+// No synthetic Cmd-N/Cmd-T or retry of an ambiguous invocation.
+static bool fixture_file_command(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *command) {
+    if(![command isEqualToString:@"New Window"] && ![command isEqualToString:@"New Tab"]) return false;
+    fprintf(stderr,"File command: %s\n",command.UTF8String);
     id bar=attr(app,kAXMenuBarAttribute);
-    if(!axelement(bar)) { fprintf(stderr,"new-window: AX menu bar unavailable\n"); return false; }
+    if(!axelement(bar)) { fprintf(stderr,"File command: AX menu bar unavailable\n"); return false; }
     NSArray *items=arrattr((__bridge AXUIElementRef)bar,kAXChildrenAttribute);
-    if(!items || items.count>64) { fprintf(stderr,"new-window: menu bar inventory unavailable or exceeds cap\n"); return false; }
+    if(!items || items.count>64) { fprintf(stderr,"File command: menu bar inventory unavailable or exceeds cap\n"); return false; }
     NSMutableArray *files=[NSMutableArray array];
     for(id v in items) if(axelement(v)) {
         AXUIElementRef e=(__bridge AXUIElementRef)v;
         if([strattr(e,kAXRoleAttribute) isEqualToString:@"AXMenuBarItem"] &&
            [strattr(e,kAXTitleAttribute) isEqualToString:@"File"]) [files addObject:v];
     }
-    if(files.count!=1) { fprintf(stderr,"new-window: File menu matches=%lu\n",(unsigned long)files.count); return false; }
+    if(files.count!=1) { fprintf(stderr,"File command: File menu matches=%lu\n",(unsigned long)files.count); return false; }
     NSArray *menus=arrattr((__bridge AXUIElementRef)files[0],kAXChildrenAttribute);
-    if(menus.count!=1 || !axelement(menus[0])) { fprintf(stderr,"new-window: File menu not uniquely resolved\n"); return false; }
+    if(menus.count!=1 || !axelement(menus[0])) { fprintf(stderr,"File command: File menu not uniquely resolved\n"); return false; }
     AXUIElementRef menu=(__bridge AXUIElementRef)menus[0];
-    if(![strattr(menu,kAXRoleAttribute) isEqualToString:@"AXMenu"]) return false;
+    if(![strattr(menu,kAXRoleAttribute) isEqualToString:@"AXMenu"]) { fprintf(stderr,"File command: invalid menu role\n"); return false; }
     NSArray *commands=arrattr(menu,kAXChildrenAttribute);
-    if(!commands || commands.count>128) { fprintf(stderr,"new-window: File command inventory unavailable or exceeds cap\n"); return false; }
+    if(!commands || commands.count>128) { fprintf(stderr,"File command: File command inventory unavailable or exceeds cap\n"); return false; }
     NSMutableArray *matches=[NSMutableArray array];
     for(id v in commands) if(axelement(v)) {
         AXUIElementRef e=(__bridge AXUIElementRef)v;
         if([strattr(e,kAXRoleAttribute) isEqualToString:@"AXMenuItem"] &&
-           [strattr(e,kAXTitleAttribute) isEqualToString:@"New Window"]) [matches addObject:v];
+           [strattr(e,kAXTitleAttribute) isEqualToString:command]) [matches addObject:v];
     }
-    if(matches.count!=1) { fprintf(stderr,"new-window: New Window matches=%lu\n",(unsigned long)matches.count); return false; }
+    if(matches.count!=1) { fprintf(stderr,"File command: exact item matches=%lu\n",(unsigned long)matches.count); return false; }
     AXUIElementRef item=(__bridge AXUIElementRef)matches[0];
     id enabled=attr(item,kAXEnabledAttribute);
     if(![enabled isKindOfClass:[NSNumber class]] || ![enabled boolValue] ||
        interrupted || !front(pid) || focused(app)!=wid) {
-        fprintf(stderr,"new-window: disabled command or focus changed\n"); return false;
+        fprintf(stderr,"File command: disabled command or focus changed\n"); return false;
     }
     CFArrayRef actions=NULL;
     AXError listed=AXUIElementCopyActionNames(item,&actions);
@@ -199,34 +201,47 @@ static bool new_window_menu(pid_t pid,AXUIElementRef app,uint32_t wid) {
         CFArrayContainsValue(actions,CFRangeMake(0,CFArrayGetCount(actions)),kAXPressAction);
     if(actions) CFRelease(actions);
     if(!press || interrupted || !front(pid) || focused(app)!=wid) {
-        fprintf(stderr,"new-window: AXPress unavailable or focus changed (%d)\n",(int)listed);
+        fprintf(stderr,"File command: AXPress unavailable or focus changed (%d)\n",(int)listed);
         return false;
     }
     AXError result=AXUIElementPerformAction(item,kAXPressAction);
-    fprintf(stderr,"new-window: File > New Window AXPress=%d\n",(int)result);
+    fprintf(stderr,"File > %s AXPress=%d\n",command.UTF8String,(int)result);
     return result==kAXErrorSuccess;
 }
+static bool new_window_menu(pid_t pid,AXUIElementRef app,uint32_t wid) {
+    return fixture_file_command(pid,app,wid,@"New Window");
+}
 static bool key(pid_t pid,CGKeyCode code,CGEventFlags flags) {
-    if(interrupted||!front(pid)) return false;
+    if(interrupted||!front(pid)) { fprintf(stderr,"keyboard: refused code=%u interrupted=%d front=%d\n",(unsigned)code,(int)interrupted,(int)front(pid)); return false; }
     CGEventRef down=CGEventCreateKeyboardEvent(NULL,code,true),up=CGEventCreateKeyboardEvent(NULL,code,false);
-    if(!down||!up) { if(down) CFRelease(down); if(up) CFRelease(up); return false; }
+    if(!down||!up) { if(down) CFRelease(down); if(up) CFRelease(up); fprintf(stderr,"keyboard: event allocation failed code=%u\n",(unsigned)code); return false; }
     CGEventSetFlags(down,flags); CGEventSetFlags(up,flags);
     CGEventPostToPid(pid,down); CGEventPostToPid(pid,up);
     CFRelease(down); CFRelease(up); return true;
 }
 static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
-    if(![url hasPrefix:@"file:///"] || url.length>4096 || focused(app)!=wid ||
-       !key(pid,37,kCGEventFlagMaskCommand)) return false; // Cmd-L
+    if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
+        fprintf(stderr,"navigate: invalid fixture URL\n"); return false;
+    }
+    if(interrupted||!front(pid)||focused(app)!=wid) {
+        fprintf(stderr,"navigate: initial focus refused expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
+    }
+    if(!key(pid,37,kCGEventFlagMaskCommand)) { fprintf(stderr,"navigate: Cmd-L submission failed\n"); return false; }
     usleep(100000);
-    if(interrupted||!front(pid)||focused(app)!=wid) return false;
-    UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) return false;
+    if(interrupted||!front(pid)||focused(app)!=wid) {
+        fprintf(stderr,"navigate: focus changed after Cmd-L expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
+    }
+    UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) { fprintf(stderr,"navigate: Unicode buffer allocation failed\n"); return false; }
     [url getCharacters:chars range:NSMakeRange(0,url.length)];
     bool ok=true;
     for(NSUInteger offset=0;offset<url.length&&ok;offset+=16) {
-        if(interrupted||!front(pid)) { ok=false; break; }
+        if(interrupted||!front(pid)||focused(app)!=wid) {
+            fprintf(stderr,"navigate: focus changed during URL input offset=%lu\n",(unsigned long)offset); ok=false; break;
+        }
         NSUInteger count=MIN((NSUInteger)16,url.length-offset);
         CGEventRef d=CGEventCreateKeyboardEvent(NULL,0,true),u=CGEventCreateKeyboardEvent(NULL,0,false);
         ok=d&&u;
+        if(!ok) fprintf(stderr,"navigate: Unicode event allocation failed offset=%lu\n",(unsigned long)offset);
         if(ok) {
             CGEventKeyboardSetUnicodeString(d,count,chars+offset);
             CGEventKeyboardSetUnicodeString(u,count,chars+offset);
@@ -237,7 +252,30 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
     free(chars);
     if(!ok) return false;
     usleep(100000);
-    return focused(app)==wid&&key(pid,36,0); // Return
+    if(interrupted||!front(pid)||focused(app)!=wid) {
+        fprintf(stderr,"navigate: focus changed before Return expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
+    }
+    bool submitted=key(pid,36,0);
+    fprintf(stderr,"navigate: Return submitted=%d\n",(int)submitted);
+    return submitted;
+}
+static bool new_tab_menu(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
+    if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
+        fprintf(stderr,"new-tab: invalid fixture URL\n"); return false;
+    }
+    if(!fixture_file_command(pid,app,wid,@"New Tab")) return false;
+    // Allow a transient AX focus read during menu dismissal. Observe only:
+    // never repeat the tab-creation command or activate another window.
+    usleep(150000);
+    for(unsigned i=0;i<12&&!interrupted;++i) {
+        if(!front(pid)) { fprintf(stderr,"new-tab: foreground changed after AXPress\n"); return false; }
+        uint32_t observed=focused(app);
+        if(observed==wid) return navigate(pid,app,wid,url);
+        if(observed) { fprintf(stderr,"new-tab: unexpected focused window=%u expected=%u\n",observed,wid); return false; }
+        usleep(50000);
+    }
+    fprintf(stderr,"new-tab: no exact focus witness after AXPress\n");
+    return false;
 }
 static bool tabrole(NSString *role) {
     return [@[@"AXTabButton",@"AXRadioButton",@"AXButton",@"AXTab",@"AXRow",@"AXCell"] containsObject:role];
@@ -407,8 +445,7 @@ int main(int argc,char **argv) {
         if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
         else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
         else if(ok&&[action isEqualToString:@"new-tab"]&&argc==5) {
-            ok=key(pid,17,kCGEventFlagMaskCommand); usleep(150000);
-            if(ok) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
+            ok=new_tab_menu(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
         } else if(ok&&([action isEqualToString:@"select"]||[action isEqualToString:@"detach"])&&argc==5) {
             bool complete=false;
             id tab=findtab(win,[NSString stringWithUTF8String:argv[4]],&complete);
