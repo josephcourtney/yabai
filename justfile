@@ -243,3 +243,18 @@ test-p0-portable:
     "$tmp/title"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/title_observation.c -o "$tmp/title-sanitized"
     "$tmp/title-sanitized"
+
+# Native fixture UI adapter: separate executable, signed locally.
+build-qualification-ui-driver:
+    mkdir -p bin
+    xcrun clang -O2 -Wall -Wextra -fobjc-arc scripts/qualification_ui_driver.m -framework Cocoa -framework ApplicationServices -framework CoreGraphics -o bin/qualification-ui-driver
+    codesign --force --sign {{quote(sign_id)}} bin/qualification-ui-driver
+    codesign --verify --verbose=2 bin/qualification-ui-driver
+
+qualification-ui-probe:
+    ./bin/qualification-ui-driver probe
+
+# Explicitly designated empty BSP Space; optional second empty labeled Space.
+# No normal browser profile, installed service, SA or Dock changes.
+qualify-zen-auto space_index space_id output *options:
+    python3 scripts/qualify_interactive.py --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --output {{quote(output)}} {{options}}

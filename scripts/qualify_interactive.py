@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Guarded live GUI qualification: one isolated Zen process, two optional disposable Spaces.
+
+Run on an unlocked desktop, with no human input during the test. No service,
+Dock, SIP, normal browser profile or ordinary Space configuration is modified.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+from qualify_runtime import find_scroot, process_executable, yabai_pids
+from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
+from measure_c2_attribution import wait_ready, stop_child
+
+DRIVER = ROOT / "bin" / "qualification-ui-driver"
+SOURCE_LABEL = "yabai-zen-qualification"
+RETURN_LABEL = "yabai-zen-qualification-return"
+
+
+class Refused(RuntimeError):
+    """A safety precondition or invariant failed; do not retry mutations."""
+
+
+class Pending(RuntimeError):
+    """An observation is not yet converged; read-only polling is safe."""
+
+
+def run(*argv, timeout=8):
+    result = subprocess.run([str(v) for v in argv], capture_output=True,
+                            text=True, timeout=timeout)
+    if result.returncode:
+        raise Refused(f"{Path(str(argv[0])).name} {argv[1]} failed ({result.returncode}): "
+                      f"{(result.stderr or result.stdout).strip()[:400]}")
+    return result.stdout
+
+
+def json_run(*argv, timeout=8):
+    return json.loads(run(*argv, timeout=timeout))
+
+
+def write_json(path, value):
+    """Private atomic checkpoint; interrupted runs retain the last complete report."""
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".report-",
+                                     delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(value, f, indent=2, sort_keys=True, allow_nan=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def converge(read, timeout=15, *, stable=2, clock=time.monotonic, sleep=time.sleep):
+    """Never repeat a UI action: only poll the observation until two equal keys."""
+    end = clock() + timeout
+    previous = None
+    consecutive = 0
+    attempts = 0
+    last = "no observation"
+    while clock() < end:
+        attempts += 1
+        try:
+            key, value = read()
+        except Pending as exc:
+            last = str(exc)
+            previous = None
+            consecutive = 0
+        else:
+            consecutive = consecutive + 1 if key == previous else 1
+            previous = key
+            if consecutive >= stable:
+                return value, {"attempts": attempts, "stable_samples": consecutive}
+            last = "awaiting consecutive matching observations"
+        sleep(.2)
+    raise Refused(f"convergence deadline ({attempts} samples): {last}")
+
+
+def space_for(spaces, index, sid, label=None):
+    matches = [s for s in spaces if s.get("index") == index]
+    if len(matches) != 1 or matches[0].get("id") != sid:
+        raise Refused("Space identity/index changed")
+    s = matches[0]
+    if s.get("is-native-fullscreen") or s.get("type") not in ("float", "bsp"):
+        raise Refused("unsupported or fullscreen Space")
+    if label is not None and s.get("label") != label:
+        raise Refused(f"Space must be explicitly labeled {label}")
+    return s
+
+
+def scope(space, windows, pid):
+    """Require every visible membership ID to belong to our isolated process."""
+    members = set(space["windows"])
+    by_id = {w["id"]: w for w in windows}
+    if len(by_id) != len(windows):
+        raise Refused("duplicate IDs in queried inventory")
+    if any(wid not in by_id for wid in members):
+        raise Pending("Space membership not resolved in window inventory")
+    if any(by_id[wid].get("pid") != pid for wid in members):
+        raise Refused("foreign window in disposable Space")
+    owned = {w["id"] for w in windows if w.get("pid") == pid}
+    if owned - members:
+        raise Refused("fixture window exists outside the disposable Space")
+    return {wid: by_id[wid] for wid in members}
+
+
+def verify_observations(space, windows, snapshot, observed, expected_count,
+                        expected_ids=None, titles=None, tolerance=8.0):
+    """Strict fixture identity, independent AX/CG and exact BSP leaf membership.
+
+    Frame comparison is between live public CG, AX and cached frame; it is
+    not yet an assertion of exact tile geometry under minimum-size constraints.
+    """
+    if snapshot.get("truncated"):
+        raise Refused("diagnostic snapshot truncated")
+    if snapshot.get("structural_violations") != 0:
+        raise Refused("diagnostic structural violation")
+    if snapshot.get("gesture") or snapshot.get("mission_control"):
+        raise Pending("gesture or Mission Control not settled")
+    if snapshot.get("active_space") != space["id"]:
+        raise Pending("diagnostic active Space not settled")
+    ids = set(windows)
+    if len(ids) != expected_count or (expected_ids is not None and ids != expected_ids):
+        raise Pending("fixture window inventory has not converged")
+    if any(not w.get("has-ax-reference") or w.get("is-floating") is not False
+           for w in windows.values()):
+        raise Pending("fixture AX registration/management incomplete")
+    if not observed.get("complete"):
+        raise Pending("independent AX/CG observation incomplete")
+    ax = {w["id"]: w for w in observed["ax"]}
+    cg = {w["id"]: w for w in observed["cg"]}
+    if len(ax)!=len(observed["ax"]) or len(cg)!=len(observed["cg"]):
+        raise Refused("duplicate independent observation IDs")
+    internal = {w["id"]: w for w in snapshot["windows"] if w["id"] in ids}
+    leaves = [wid for n in snapshot["nodes"] if n["sid"] == space["id"]
+              for wid in n["windows"]]
+    if set(ax)!=ids or set(cg)!=ids or set(internal)!=ids:
+        raise Pending("independent AX/CG and tracked identities do not match")
+    if len(leaves)!=len(ids) or set(leaves)!=ids:
+        raise Pending("exact BSP leaf identities do not match")
+    if any(not w["eligible"] or w["managed_space"] != space["id"]
+           or w["pid"] != observed["pid"] for w in internal.values()):
+        raise Pending("internal eligibility or managed Space not converged")
+    for wid, token in (titles or {}).items():
+        if wid not in ids or token not in windows[wid].get("title", "") or token not in ax[wid]["title"]:
+            raise Pending("cached and native window titles have not converged")
+    differences = {}
+    for wid in sorted(ids):
+        frames = [ax[wid]["frame"], cg[wid]["frame"], internal[wid]["cached_frame"]]
+        if any(len(f)!=4 or not all(math.isfinite(v) for v in f)
+               or f[2]<=0 or f[3]<=0 for f in frames):
+            raise Refused("invalid independent geometry")
+        delta=max(abs(frames[i][j]-frames[0][j]) for i in (1,2) for j in range(4))
+        differences[str(wid)] = delta
+        if delta>tolerance:
+            raise Pending("cached/AX/CG geometry differs beyond tolerance")
+    key = tuple((wid,internal[wid]["generation"],windows[wid]["title"],
+                 tuple(ax[wid]["frame"])) for wid in sorted(ids))
+    return key, {"ids":sorted(ids), "generations":{str(w):internal[w]["generation"] for w in ids},
+                 "windows":[windows[w] for w in sorted(ids)], "ax":list(ax.values()),
+                 "cg":list(cg.values()), "geometry_delta":differences, "leaves":leaves,
+                 "revision":snapshot["revision"],"epoch":snapshot["epoch"]}
+
+
+def validate_executable(bundle):
+    bundle = bundle.resolve(strict=True)
+    with (bundle/"Contents/Info.plist").open("rb") as f:
+        info=plistlib.load(f)
+    executable=info["CFBundleExecutable"]
+    if not isinstance(executable,str) or Path(executable).name!=executable:
+        raise Refused("invalid browser bundle executable")
+    binary=(bundle/"Contents/MacOS"/executable).resolve(strict=True)
+    # Explicitly require Zen, not an arbitrary executable with browser flags.
+    name=info.get("CFBundleName","")
+    if "zen" not in str(name).lower() or "zen" not in str(info.get("CFBundleIdentifier","")).lower():
+        raise Refused("selected bundle is not identifiable as Zen")
+    if not binary.is_relative_to(bundle) or not os.access(binary,os.X_OK):
+        raise Refused("Zen executable unavailable")
+    return binary
+
+
+def create_profile(root, nonce):
+    profile=root/"profile"
+    profile.mkdir(mode=0o700)
+    # A disposable profile; never copy or modify the user's normal browser profile.
+    prefs={
+        "browser.shell.checkDefaultBrowser":False,
+        "browser.aboutwelcome.enabled":False,
+        "browser.startup.homepage_override.mstone":"ignore",
+        "browser.startup.page":0,
+        "browser.sessionstore.resume_from_crash":False,
+        "browser.newtabpage.enabled":False,
+        "browser.tabs.warnOnClose":False,
+        "browser.tabs.warnOnCloseOtherTabs":False,
+        "browser.tabs.closeWindowWithLastTab":False,
+        "datareporting.policy.dataSubmissionEnabled":False,
+        "toolkit.telemetry.enabled":False,
+    }
+    (profile/"user.js").write_text("".join(
+        f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k,v in prefs.items()))
+    pages={}
+    for name in ("base","ordinary","detach1","detach2","title-final"):
+        title=f"yabai-qual-{nonce}-{name}"
+        page=root/f"{name}.html"
+        page.write_text(f"<!doctype html><meta charset=utf-8><title>{title}</title><h1>{title}</h1>\n")
+        pages[name]={"title":title,"url":page.resolve().as_uri()}
+    return profile,pages
+
+
+class Session:
+    def __init__(self,args,out,report):
+        self.args,self.out,self.report=args,out,report
+        self.daemon=None
+        self.daemon_pid=None
+        self.browser=None
+        self.browser_exe=None
+        self.fixture_root=None
+        self.original_space=None
+        self.session=None
+
+    def checkpoint(self):
+        write_json(self.out/"report.json",self.report)
+
+    def identity(self):
+        if (self.daemon_pid is None or find_scroot() or yabai_pids()!=[self.daemon_pid]
+            or process_executable(self.daemon_pid)!=BINARY.resolve()):
+            raise Refused("candidate daemon identity or isolation changed")
+        if self.browser is not None:
+            if self.browser.poll() is not None or process_executable(self.browser.pid)!=self.browser_exe:
+                raise Refused("isolated Zen process identity changed or exited")
+
+    def query(self,*args):
+        return json_run(BINARY,"-m",*args)
+
+    def spaces(self):
+        return self.query("query","--spaces")
+
+    def source(self,spaces):
+        s=space_for(spaces,self.args.space_index,self.args.space_id,SOURCE_LABEL)
+        if s["type"]!="bsp":
+            raise Refused("source Space must be pre-provisioned as BSP")
+        return s
+
+    def destination(self,spaces):
+        s=space_for(spaces,self.args.return_index,self.args.return_id,RETURN_LABEL)
+        if s["windows"]:
+            raise Refused("return Space must remain empty")
+        return s
+
+    def check_session(self,status):
+        if self.session is None:
+            self.session=status["session"]
+        elif status["session"]!=self.session:
+            raise Refused("daemon diagnostic session changed")
+        if status["profile"]<2:
+            raise Refused("requires standard or trace diagnostics")
+        if status["critical_overflow"] or status["rejected_ipc"]:
+            raise Refused("critical queue overflow or IPC rejection")
+
+    def start(self):
+        # No automatic service changes. Start only our exact candidate when no daemon exists.
+        pids=yabai_pids()
+        if not pids:
+            run(sys.executable,ROOT/"scripts/qualify_runtime.py","preflight",timeout=65)
+            self.daemon=subprocess.Popen([str(BINARY),"--diagnostic","--config",
+                str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            self.daemon_pid=self.daemon.pid
+            wait_ready(self.daemon,BINARY,evidence=self.report.setdefault("startup",{}))
+        else:
+            run(sys.executable,ROOT/"scripts/qualify_runtime.py","running",timeout=65)
+            if len(pids)!=1:
+                raise Refused("requires one candidate daemon")
+            self.daemon_pid=pids[0]
+        self.identity()
+        self.report["daemon_pid"]=self.daemon_pid
+        self.report["build"]=json.loads(STAMP.read_text())
+        self.report["driver_sha256"]=fingerprint(DRIVER)
+        self.report["diagnostics_initial"]=self.query("diagnostics","--status")
+        self.check_session(self.report["diagnostics_initial"])
+        probe=json_run(DRIVER,"probe")
+        self.report["permissions"]=probe
+        self.checkpoint()
+        if not probe.get("ax_trusted") or not probe.get("event_post_allowed"):
+            raise Refused("native UI driver requires Accessibility/event posting permission")
+        if run(BINARY,"-m","config","window_reconciliation").strip()!="on":
+            raise Refused("periodic reconciliation must be enabled")
+        spaces=self.spaces()
+        focused=[s for s in spaces if s.get("has-focus") is True]
+        if len(focused)!=1:
+            raise Refused("cannot establish original focused Space")
+        self.original_space=(focused[0]["index"],focused[0]["id"])
+        source=self.source(spaces)
+        if source["windows"]:
+            raise Refused("source Space must be empty before isolated browser launch")
+        if self.args.return_index is not None:
+            self.destination(spaces)
+        self.focus_space(source["index"],source["id"],SOURCE_LABEL)
+        self.browser_exe=validate_executable(self.args.zen_app)
+        self.fixture_root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-"))
+        profile,self.pages=create_profile(self.fixture_root,uuid.uuid4().hex[:12])
+        # No remote forwarding, no existing profile, no killall or name-based cleanup.
+        self.browser=subprocess.Popen([str(self.browser_exe),"-no-remote","-profile",
+            str(profile),"-new-window",self.pages["base"]["url"]],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        self.report["fixture_pid"]=self.browser.pid
+        self.checkpoint()
+
+    def focus_space(self,index,sid,label):
+        self.identity()
+        s=space_for(self.spaces(),index,sid,label)
+        if not s.get("has-focus"):
+            # One focus request only. Do not retry an ambiguous private API action.
+            run(BINARY,"-m","space","--focus",index)
+        def read():
+            self.identity()
+            s=space_for(self.spaces(),index,sid,label)
+            if s.get("has-focus") is not True:
+                raise Pending("Space focus has not settled")
+            return sid,s
+        converge(read,timeout=12)
+
+    def fixture_scope(self):
+        self.identity()
+        s=self.source(self.spaces())
+        if s.get("has-focus") is not True:
+            raise Refused("fixture Space is not focused")
+        ws=scope(s,self.query("query","--windows"),self.browser.pid)
+        return s,ws
+
+    def sample(self,count,ids=None,titles=None,*,timeout=15):
+        def read():
+            s,ws=self.fixture_scope()
+            snap=self.query("diagnostics","--snapshot")
+            if snap["session"]!=self.session:
+                raise Refused("diagnostic session changed")
+            # Native process may be initializing: retry read only, never UI commands.
+            try:
+                observed=json_run(DRIVER,"inspect",self.browser.pid)
+            except (Refused,subprocess.TimeoutExpired) as exc:
+                raise Pending("fixture native inventory unavailable") from exc
+            return verify_observations(s,ws,snap["snapshot"],observed,count,ids,titles)
+        return converge(read,timeout=timeout)
+
+    def action(self,name,wid,*args):
+        try:
+            _,ws=self.fixture_scope()
+        except Pending as exc:
+            raise Refused("cannot establish safe action scope") from exc
+        if wid not in ws or ws[wid].get("pid")!=self.browser.pid:
+            raise Refused("action target is not in fixture inventory")
+        if not ws[wid].get("has-ax-reference"):
+            raise Refused("action target is not AX registered")
+        json_run(DRIVER,name,self.browser.pid,wid,*args,timeout=20)
+
+    def save_phase(self,name,result,timing):
+        status=self.query("diagnostics","--status")
+        self.check_session(status)
+        check=self.query("diagnostics","--check","structural")
+        if check["session"]!=self.session or check["structural"]!="pass":
+            raise Refused("structural check did not pass")
+        history=self.query("diagnostics","--history")
+        if history["session"]!=self.session:
+            raise Refused("history session changed")
+        # No unrelated window titles or full desktop inventory persisted.
+        write_json(self.out/f"{name}-history.json",history)
+        self.report["phases"][name]={"result":"passed",**result,
+            "polling":timing,"status":status,"history_overwritten":history["overwritten"]}
+        self.checkpoint()
+
+    def phase(self,name,count,ids=None,titles=None,timeout=15):
+        self.report["active_phase"]=name
+        self.checkpoint()
+        result,timing=self.sample(count,ids,titles,timeout=timeout)
+        self.save_phase(name,result,timing)
+        return set(result["ids"])
+
+    def scenario(self):
+        self.report["active_phase"]="baseline"
+        self.checkpoint()
+        result,timing=self.sample(1,timeout=45)
+        base=result["ids"][0]
+        ids=self.phase("baseline",1,{base},{base:self.pages["base"]["title"]})
+        # Use deterministic local pages; no external network or real browsing data.
+        for name in ("detach1","detach2"):
+            self.action("new-tab",base,self.pages[name]["url"])
+            self.sample(1,ids,{base:self.pages[name]["title"]})
+        self.action("new-window",base)
+        result,_=self.sample(2)
+        new=set(result["ids"])-ids
+        if len(new)!=1 or not ids<=set(result["ids"]):
+            raise Refused("ordinary creation did not preserve exact prior IDs")
+        ordinary=new.pop()
+        self.action("navigate",ordinary,self.pages["ordinary"]["url"])
+        ids=self.phase("ordinary",2,ids|{ordinary},{ordinary:self.pages["ordinary"]["title"]})
+        detached=[]
+        for name in ("detach1","detach2"):
+            self.report["active_phase"]=name
+            self.checkpoint()
+            self.action("select",base,self.pages[name]["title"])
+            self.sample(len(ids),ids,{base:self.pages[name]["title"]})
+            self.action("detach",base,self.pages[name]["title"])
+            result,_=self.sample(len(ids)+1)
+            new=set(result["ids"])-ids
+            if len(new)!=1 or not ids<=set(result["ids"]):
+                raise Refused("detachment did not preserve exact prior IDs")
+            wid=new.pop()
+            ids=self.phase(name,len(ids)+1,ids|{wid},{wid:self.pages[name]["title"]})
+            detached.append(wid)
+        # Exercise title changes on an existing window and prove cache convergence.
+        initial=self.query("diagnostics","--status")["title_observations"]["applied"]
+        for name in ("base","title-final"):
+            self.action("navigate",ordinary,self.pages[name]["url"])
+            self.sample(len(ids),ids,{ordinary:self.pages[name]["title"]})
+        ids=self.phase("titles",len(ids),ids,{ordinary:self.pages["title-final"]["title"]})
+        final=self.report["phases"]["titles"]["status"]["title_observations"]["applied"]
+        if final<=initial:
+            raise Refused("title convergence did not exercise asynchronous title worker")
+        if self.args.return_index is not None:
+            self.destination(self.spaces())
+            self.focus_space(self.args.return_index,self.args.return_id,RETURN_LABEL)
+            self.focus_space(self.args.space_index,self.args.space_id,SOURCE_LABEL)
+            self.phase("returned",len(ids),ids)
+        else:
+            self.report["phases"]["returned"]={"result":"unobservable","reason":"no second disposable Space"}
+            self.checkpoint()
+        for wid in detached:
+            self.action("close",wid)
+            ids=ids-{wid}
+            self.sample(len(ids),ids)
+        self.phase("closed",2,{base,ordinary})
+        final_status=self.report["phases"]["closed"]["status"]
+        before=self.report["diagnostics_initial"]["reconciliation"]
+        after=final_status["reconciliation"]
+        self.report["coverage"]={
+            "title_worker":"exercised",
+            "periodic_recovery":"observed_admission" if after["registered"]>before["registered"] else "unexercised",
+            "deterministic_missed_notification":"not_implemented",
+            "space_round_trip":"exercised" if self.args.return_index is not None else "unobservable",
+        }
+        self.report["active_phase"]=None
+        self.checkpoint()
+
+    def cleanup(self):
+        errors=[]
+        # Only the process we spawned, never any other Zen PID. A live child
+        # cannot be confused with a reused PID while it remains unreaped.
+        if self.browser is not None:
+            try:
+                if self.browser.poll() is None:
+                    self.browser.terminate()
+                    try:
+                        self.browser.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        self.browser.kill()
+                        self.browser.wait(timeout=5)
+            except (OSError,subprocess.SubprocessError) as exc:
+                errors.append(f"fixture exit: {type(exc).__name__}")
+        if self.fixture_root is not None and (self.browser is None or self.browser.poll() is not None):
+            try:
+                shutil.rmtree(self.fixture_root)
+            except OSError as exc:
+                errors.append(f"fixture profile cleanup: {type(exc).__name__}")
+        # Restore only focus, and only if still on a test Space and the
+        # original index/ID is unchanged. Do not move, destroy or relabel Spaces.
+        if self.original_space is not None:
+            try:
+                if find_scroot() or yabai_pids()!=[self.daemon_pid] or process_executable(self.daemon_pid)!=BINARY.resolve():
+                    raise Refused("daemon identity changed before cleanup")
+                spaces=self.spaces()
+                source=self.source(spaces)
+                if source["windows"]:
+                    # Give asynchronous destruction notifications time to settle.
+                    def empty():
+                        s=self.source(self.spaces())
+                        if s["windows"]:
+                            raise Pending("test Space not empty")
+                        return s["id"],s
+                    converge(empty,timeout=10)
+                original=space_for(self.spaces(),*self.original_space)
+                focused=[s for s in self.spaces() if s.get("has-focus")]
+                if len(focused)==1 and focused[0]["id"] in {self.args.space_id,self.args.return_id} and not original.get("has-focus"):
+                    run(BINARY,"-m","space","--focus",original["index"])
+                    def restored():
+                        s=space_for(self.spaces(),*self.original_space)
+                        if not s.get("has-focus"):
+                            raise Pending("original focus not restored")
+                        return s["id"],s
+                    converge(restored,timeout=10)
+            except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                errors.append(f"desktop cleanup: {exc}")
+        if self.daemon is not None:
+            try:
+                stop_child(self.daemon)
+            except (OSError,subprocess.SubprocessError) as exc:
+                errors.append(f"owned daemon exit: {type(exc).__name__}")
+        return {"result":"failed" if errors else "passed","errors":errors}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--space-index",type=int,required=True)
+    p.add_argument("--space-id",type=int,required=True)
+    p.add_argument("--return-index",type=int)
+    p.add_argument("--return-id",type=int)
+    p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
+    p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
+    p.add_argument("--allow-ui",action="store_true",help="explicitly permit fixture UI actions")
+    a=p.parse_args()
+    if sys.platform!="darwin" or not a.allow_ui:
+        p.error("macOS and explicit --allow-ui required")
+    if min(a.space_index,a.space_id)<1 or (a.return_index is None)!=(a.return_id is None):
+        p.error("positive source identity and paired return identity required")
+    if a.return_index is not None and (min(a.return_index,a.return_id)<1 or
+        a.return_index==a.space_index or a.return_id==a.space_id):
+        p.error("return Space must be distinct and positive")
+    if not DRIVER.is_file():
+        p.error("run just build-qualification-ui-driver")
+    os.umask(0o077)
+    out=a.output.resolve()
+    try:
+        out.mkdir(mode=0o700,parents=False,exist_ok=False)
+    except OSError as exc:
+        p.error(f"new report directory required: {exc}")
+    report={"schema":1,"result":"incomplete","phases":{},"active_phase":"preflight",
+            "source":{"index":a.space_index,"id":a.space_id},
+            "return":{"index":a.return_index,"id":a.return_id},
+            "geometry_tolerance_points":8}
+    s=Session(a,out,report)
+    def on_term(signum,frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,on_term)
+    s.checkpoint()
+    try:
+        s.start()
+        s.scenario()
+        report["result"]="passed" if a.return_index is not None else "passed_partial_coverage"
+    except (Refused,Pending,KeyboardInterrupt,OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+        report["result"]="failed"
+        report["error"]=str(exc) or type(exc).__name__
+        s.checkpoint()
+        print(f"FAIL: {report['error']}",file=sys.stderr)
+    finally:
+        report["cleanup"]=s.cleanup()
+        if report["cleanup"]["result"]!="passed":
+            report["result"]="failed"
+        s.checkpoint()
+    print(f"{report['result']}: {out/'report.json'}")
+    return 0 if report["result"].startswith("passed") else 1
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
