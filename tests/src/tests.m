@@ -15,9 +15,12 @@ typedef TEST_SIG(function);
 #include "mouse.c"
 #include "service.c"
 #include "core_safety.c"
+#include "observation.c"
 
 #define TEST_ENTRY(name) { #name, test_##name },
 #define TEST_LIST                                              \
+    TEST_ENTRY(p0_ax_metadata_success_and_optional) \
+    TEST_ENTRY(p0_ax_metadata_faults_discard_partial) \
     TEST_ENTRY(c2_service_missing_parent) \
     TEST_ENTRY(c1_feedback_table_rekey) \
     TEST_ENTRY(c1_stack_capacity_and_duplicate_admission) \
