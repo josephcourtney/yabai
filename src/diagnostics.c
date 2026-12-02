@@ -102,6 +102,13 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_RECONCILE_IDS: return "reconcile_worker_ids";
             case DIAG_RECONCILE_WORKER: return "reconcile_worker_total";
             case DIAG_RECONCILE_REGISTER: return "reconcile_owner_register";
+            case DIAG_SLS_BOUNDS: return "SLSGetWindowBounds";
+            case DIAG_SLS_MEMBERSHIP: return "SLSCopySpacesForWindows";
+            case DIAG_SLS_ASSOCIATED: return "SLSCopyAssociatedWindows";
+            case DIAG_SLS_OWNER: return "SLSGetWindowOwner";
+            case DIAG_SLS_WINDOW_PROPERTY: return "SLSCopyWindowProperty";
+            case DIAG_SLS_WINDOW_DISPLAY: return "SLSCopyManagedDisplayForWindow";
+            case DIAG_SLS_RECT_DISPLAY: return "SLSCopyBestManagedDisplayForRect";
             default: return "unknown_api";
         }
     }
@@ -266,7 +273,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -275,5 +282,9 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)__atomic_load_n(&g_event_loop.rejected_ipc,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&g_event_loop.coalesced_motion,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED));
+        (unsigned long long)__atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED),
+        (unsigned long long)g_reconcile_submitted,(unsigned long long)g_reconcile_completed,
+        (unsigned long long)g_reconcile_stale,(unsigned long long)g_reconcile_deadline,
+        (unsigned long long)g_reconcile_errors,(unsigned long long)g_reconcile_partial,
+        (unsigned long long)g_reconcile_attempts);
 }

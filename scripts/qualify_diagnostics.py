@@ -91,6 +91,13 @@ def main():
         check(any(r["kind"]==1 for r in records) and any(r["kind"]==2 for r in records),"missing event/API observations")
         report["cases"]["history"] = history
         status = query("--status")
+        recovery = status["reconciliation"]
+        check(0 <= recovery["submitted"]-recovery["completed"] <= 1, "reconciliation single-flight accounting")
+        check(recovery["registration_attempts"]<=recovery["completed"],"too many registration attempts")
+        report["cases"]["reconciliation"] = {"status":recovery,
+            "outcome":"measured" if recovery["completed"] else "unobservable",
+            "worker_spans":[r for r in records if r["name"].startswith("reconcile_worker_")],
+            "owner_spans":[r for r in records if r["name"] in ("WINDOW_RECONCILE","WINDOW_RECONCILE_RESULT","reconcile_owner_register")]}
         if status["incident"]:
             # Preserve any naturally triggered incident. Only the disposable
             # daemon owned by this script is ever cleared.

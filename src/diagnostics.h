@@ -6,7 +6,9 @@ enum diag_profile { DIAG_OFF, DIAG_MINIMAL, DIAG_STANDARD, DIAG_TRACE };
 enum diag_api { DIAG_CG_DISPLAYS=1, DIAG_SLS_DISPLAY_SPACES, DIAG_SLS_WINDOW_LIST,
                 DIAG_SLS_WINDOW_QUERY, DIAG_SLS_WINDOW_ITERATOR, DIAG_AX_COPY, DIAG_AX_SET, DIAG_SUBSCRIPTION,
                 DIAG_AX_ID, DIAG_AX_PID, DIAG_AX_SETTABLE, DIAG_AX_OBSERVE_ADD, DIAG_AX_OBSERVE_REMOVE,
-                DIAG_RECONCILE_LIST, DIAG_RECONCILE_IDS, DIAG_RECONCILE_WORKER, DIAG_RECONCILE_REGISTER };
+                DIAG_RECONCILE_LIST, DIAG_RECONCILE_IDS, DIAG_RECONCILE_WORKER, DIAG_RECONCILE_REGISTER,
+                DIAG_SLS_BOUNDS, DIAG_SLS_MEMBERSHIP, DIAG_SLS_ASSOCIATED, DIAG_SLS_OWNER,
+                DIAG_SLS_WINDOW_PROPERTY, DIAG_SLS_WINDOW_DISPLAY, DIAG_SLS_RECT_DISPLAY };
 struct diag_span { uint64_t wall, cpu; };
 static unsigned diag_profile;
 static _Thread_local bool diag_owner, diag_own_request;
@@ -106,4 +108,60 @@ static inline AXError diag_ax_observe_remove(AXObserverRef observer,AXUIElementR
 #define AXUIElementIsAttributeSettable diag_ax_settable
 #define AXObserverAddNotification diag_ax_observe_add
 #define AXObserverRemoveNotification diag_ax_observe_remove
+static inline CGError diag_sls_bounds(int cid,uint32_t wid,CGRect *frame)
+{
+    struct diag_span s=diag_span_begin();
+    CGError value_result=SLSGetWindowBounds(cid,wid,frame);
+    diag_span_end(s,DIAG_SLS_BOUNDS,value_result);
+    return value_result;
+}
+static inline CFArrayRef diag_sls_membership(int cid,int selector,CFArrayRef list)
+{
+    struct diag_span s=diag_span_begin();
+    CFArrayRef value_result=SLSCopySpacesForWindows(cid,selector,list);
+    diag_span_end(s,DIAG_SLS_MEMBERSHIP,value_result?0:1);
+    return value_result;
+}
+static inline CFArrayRef diag_sls_associated(int cid,uint32_t wid)
+{
+    struct diag_span s=diag_span_begin();
+    CFArrayRef value_result=SLSCopyAssociatedWindows(cid,wid);
+    diag_span_end(s,DIAG_SLS_ASSOCIATED,value_result?0:1);
+    return value_result;
+}
+static inline CGError diag_sls_owner(int cid,uint32_t wid,int *owner)
+{
+    struct diag_span s=diag_span_begin();
+    CGError value_result=SLSGetWindowOwner(cid,wid,owner);
+    diag_span_end(s,DIAG_SLS_OWNER,value_result);
+    return value_result;
+}
+static inline CGError diag_sls_property(int cid,uint32_t wid,CFStringRef property,CFTypeRef *value)
+{
+    struct diag_span s=diag_span_begin();
+    CGError value_result=SLSCopyWindowProperty(cid,wid,property,value);
+    diag_span_end(s,DIAG_SLS_WINDOW_PROPERTY,value_result);
+    return value_result;
+}
+static inline CFStringRef diag_sls_window_display(int cid,uint32_t wid)
+{
+    struct diag_span s=diag_span_begin();
+    CFStringRef value_result=SLSCopyManagedDisplayForWindow(cid,wid);
+    diag_span_end(s,DIAG_SLS_WINDOW_DISPLAY,value_result?0:1);
+    return value_result;
+}
+static inline CFStringRef diag_sls_rect_display(int cid,CGRect rect)
+{
+    struct diag_span s=diag_span_begin();
+    CFStringRef value_result=SLSCopyBestManagedDisplayForRect(cid,rect);
+    diag_span_end(s,DIAG_SLS_RECT_DISPLAY,value_result?0:1);
+    return value_result;
+}
+#define SLSGetWindowBounds diag_sls_bounds
+#define SLSCopySpacesForWindows diag_sls_membership
+#define SLSCopyAssociatedWindows diag_sls_associated
+#define SLSGetWindowOwner diag_sls_owner
+#define SLSCopyWindowProperty diag_sls_property
+#define SLSCopyManagedDisplayForWindow diag_sls_window_display
+#define SLSCopyBestManagedDisplayForRect diag_sls_rect_display
 #endif

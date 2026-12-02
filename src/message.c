@@ -1206,6 +1206,9 @@ static bool g_window_reconciliation_pending;
 static uint64_t g_reconcile_config_generation;
 static pid_t g_reconcile_last_pid;
 static dispatch_queue_t g_reconcile_worker;
+// Owner-only counters, retained even when diagnostics is off.
+static uint64_t g_reconcile_submitted, g_reconcile_completed, g_reconcile_stale;
+static uint64_t g_reconcile_deadline, g_reconcile_errors, g_reconcile_partial, g_reconcile_attempts;
 
 static void window_reconciliation_update_timer(void)
 {
@@ -2380,9 +2383,11 @@ void window_reconciliation_tick(void)
             job->started=diag_now();
             job->offset=app->reconcile_offset;
             g_reconcile_last_pid=app->pid;
+            ++g_reconcile_submitted;
             dispatch_async(g_reconcile_worker,^{ reconcile_observe(job); });
             return;
         }
+        ++g_reconcile_errors;
         if (diag_level()) diag_record(DIAG_API,DIAG_RECONCILE_WORKER,0,0,0,0,RECONCILE_ALLOC_FAILED);
     }
     __atomic_store_n(&g_window_reconciliation_pending,false,__ATOMIC_RELEASE);
@@ -2398,6 +2403,11 @@ void window_reconciliation_result(void *context)
         job->epoch,diag_epoch,g_window_reconciliation_enabled,same,visible,
         g_mission_control_mode!=0 || job->mission_generation!=g_mission_control_reconcile_generation);
     int outcome=valid?job->outcome:RECONCILE_STALE;
+    ++g_reconcile_completed;
+    if (!valid) ++g_reconcile_stale;
+    if (job->outcome==RECONCILE_DEADLINE) ++g_reconcile_deadline;
+    if (job->outcome==RECONCILE_AX_ERROR) ++g_reconcile_errors;
+    if (job->outcome==RECONCILE_PARTIAL) ++g_reconcile_partial;
     if (diag_level()) {
         diag_record(DIAG_API,DIAG_RECONCILE_LIST,job->list_wall,job->list_cpu,0,0,job->ax_error);
         diag_record(DIAG_API,DIAG_RECONCILE_IDS,job->id_wall,job->id_cpu,0,0,job->outcome);
@@ -2411,6 +2421,7 @@ void window_reconciliation_result(void *context)
         CFIndex next_offset=job->next_offset;
         for (unsigned i=0;i<job->count;++i) {
             if (!window_manager_find_window(&g_window_manager,job->items[i].id)) {
+                ++g_reconcile_attempts;
                 struct diag_span span=diag_span_begin();
                 EVENT_HANDLER_WINDOW_CREATED((void *)CFRetain(job->items[i].ref),(int)job->items[i].id);
                 diag_span_end(span,DIAG_RECONCILE_REGISTER,0);
