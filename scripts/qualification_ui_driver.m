@@ -1,0 +1,251 @@
+// Fixture-only native UI adapter. No window-manager internals or system setting changes.
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <errno.h>
+#include <math.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+// AX->CG ID bridge, already used by yabai. CG inventory is independently sampled.
+extern AXError _AXUIElementGetWindow(AXUIElementRef, uint32_t *);
+static volatile sig_atomic_t interrupted;
+static void interrupt_handler(int sig) { (void)sig; interrupted=1; }
+static int fail(const char *reason) { fprintf(stderr,"%s\n",reason); return 1; }
+static bool parse_positive(const char *s,uint32_t *out) {
+    char *end=NULL; errno=0; unsigned long v=strtoul(s,&end,10);
+    if(errno || !s[0] || !end || *end || !v || v>UINT32_MAX || s[0]<'0' || s[0]>'9') return false;
+    *out=(uint32_t)v; return true;
+}
+static id attr(AXUIElementRef el,CFStringRef name) {
+    CFTypeRef value=NULL;
+    if(AXUIElementCopyAttributeValue(el,name,&value)!=kAXErrorSuccess) {
+        if(value) CFRelease(value); return nil;
+    }
+    return CFBridgingRelease(value);
+}
+static NSString *strattr(AXUIElementRef el,CFStringRef name) {
+    id v=attr(el,name); return [v isKindOfClass:[NSString class]]?v:@"";
+}
+static NSArray *arrattr(AXUIElementRef el,CFStringRef name) {
+    id v=attr(el,name); return [v isKindOfClass:[NSArray class]]?v:nil;
+}
+static bool axelement(id v) { return v && CFGetTypeID((__bridge CFTypeRef)v)==AXUIElementGetTypeID(); }
+static uint32_t axid(AXUIElementRef el) {
+    uint32_t wid=0; return _AXUIElementGetWindow(el,&wid)==kAXErrorSuccess?wid:0;
+}
+static bool frame(AXUIElementRef el,CGRect *r) {
+    id p=attr(el,kAXPositionAttribute),s=attr(el,kAXSizeAttribute);
+    if(!p || !s || CFGetTypeID((__bridge CFTypeRef)p)!=AXValueGetTypeID() ||
+       CFGetTypeID((__bridge CFTypeRef)s)!=AXValueGetTypeID()) return false;
+    if(!AXValueGetValue((__bridge AXValueRef)p,kAXValueTypeCGPoint,&r->origin) ||
+       !AXValueGetValue((__bridge AXValueRef)s,kAXValueTypeCGSize,&r->size)) return false;
+    return isfinite(r->origin.x)&&isfinite(r->origin.y)&&isfinite(r->size.width)&&
+           isfinite(r->size.height)&&r->size.width>0&&r->size.height>0;
+}
+static NSArray *rectjson(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(r.size.width),@(r.size.height)]; }
+static bool front(pid_t pid) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid; }
+static NSArray *cglist(void) {
+    return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
+        kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+}
+static bool cgrect(NSDictionary *d,CGRect *r) {
+    id b=d[(__bridge NSString *)kCGWindowBounds];
+    return b && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)b,r);
+}
+static bool point_owned(CGPoint p,pid_t pid,uint32_t wid) {
+    for(NSDictionary *d in cglist()) {
+        CGRect r;
+        if(!cgrect(d,&r)||!CGRectContainsPoint(r,p)) continue;
+        // Ignore the cursor and tiny transient windows only if they are not in this rectangle.
+        // Any other window covering the target makes a global gesture unsafe.
+        return [d[(__bridge NSString *)kCGWindowOwnerPID] intValue]==pid &&
+               [d[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid &&
+               [d[(__bridge NSString *)kCGWindowLayer] intValue]==0;
+    }
+    return false;
+}
+static int printjson(id obj) {
+    NSData *d=[NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+    if(!d) return fail("JSON encoding failed");
+    fwrite(d.bytes,1,d.length,stdout); fputc('\n',stdout); return 0;
+}
+static uint32_t focused(AXUIElementRef app) {
+    id w=attr(app,kAXFocusedWindowAttribute);
+    return axelement(w)?axid((__bridge AXUIElementRef)w):0;
+}
+static id findwindow(NSArray *wins,uint32_t wid) {
+    id found=nil;
+    for(id v in wins) if(axelement(v)&&axid((__bridge AXUIElementRef)v)==wid) {
+        if(found) return nil; found=v;
+    }
+    return found;
+}
+static bool focuswindow(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t wid) {
+    NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if(!running || running.terminated) return false;
+    [running activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+    AXUIElementPerformAction(win,kAXRaiseAction);
+    for(int i=0;i<20&&!interrupted;++i) {
+        if(front(pid)&&focused(app)==wid) return true;
+        usleep(50000);
+    }
+    return false;
+}
+static bool key(pid_t pid,CGKeyCode code,CGEventFlags flags) {
+    if(interrupted||!front(pid)) return false;
+    CGEventRef down=CGEventCreateKeyboardEvent(NULL,code,true),up=CGEventCreateKeyboardEvent(NULL,code,false);
+    if(!down||!up) { if(down) CFRelease(down); if(up) CFRelease(up); return false; }
+    CGEventSetFlags(down,flags); CGEventSetFlags(up,flags);
+    CGEventPostToPid(pid,down); CGEventPostToPid(pid,up);
+    CFRelease(down); CFRelease(up); return true;
+}
+static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
+    if(![url hasPrefix:@"file:///"] || url.length>4096 || focused(app)!=wid ||
+       !key(pid,37,kCGEventFlagMaskCommand)) return false; // Cmd-L
+    usleep(100000);
+    if(interrupted||!front(pid)||focused(app)!=wid) return false;
+    UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) return false;
+    [url getCharacters:chars range:NSMakeRange(0,url.length)];
+    CGEventRef d=CGEventCreateKeyboardEvent(NULL,0,true),u=CGEventCreateKeyboardEvent(NULL,0,false);
+    bool ok=d&&u;
+    if(ok) {
+        CGEventKeyboardSetUnicodeString(d,url.length,chars);
+        CGEventKeyboardSetUnicodeString(u,url.length,chars);
+        CGEventPostToPid(pid,d); CGEventPostToPid(pid,u);
+    }
+    if(d) CFRelease(d); if(u) CFRelease(u); free(chars);
+    if(!ok) return false;
+    usleep(100000);
+    return focused(app)==wid&&key(pid,36,0); // Return
+}
+static bool tabrole(NSString *role) {
+    return [@[@"AXTabButton",@"AXRadioButton",@"AXButton",@"AXTab",@"AXRow",@"AXCell",@"AXGroup"] containsObject:role];
+}
+static id findtab(AXUIElementRef win,NSString *title,bool *complete) {
+    // Inspect only chrome; never descend into web content. Require one
+    // visible, geometrically identified match, not a guessed sidebar row.
+    NSMutableArray *todo=[NSMutableArray arrayWithObject:@[(__bridge id)win,@0]];
+    NSMutableSet *seen=[NSMutableSet set]; NSMutableArray *matches=[NSMutableArray array];
+    unsigned n=0; *complete=true;
+    while(todo.count) {
+        NSArray *entry=todo.lastObject; [todo removeLastObject];
+        id v=entry[0]; unsigned depth=[entry[1] unsignedIntValue];
+        if(!axelement(v)||[seen containsObject:v]) continue;
+        if(++n>512 || interrupted) { *complete=false; break; }
+        [seen addObject:v];
+        AXUIElementRef el=(__bridge AXUIElementRef)v;
+        NSString *role=strattr(el,kAXRoleAttribute);
+        if([role isEqualToString:@"AXWebArea"]) continue;
+        if(tabrole(role)) {
+            NSString *t=strattr(el,kAXTitleAttribute),*d=strattr(el,kAXDescriptionAttribute);
+            CGRect r;
+            if(([t isEqualToString:title]||[d isEqualToString:title])&&frame(el,&r)) {
+                [matches addObject:v];
+                // A matching container can have nested identical title labels.
+                continue;
+            }
+        }
+        NSArray *children=arrattr(el,kAXChildrenAttribute);
+        if(depth>=18) { if(children.count) *complete=false; continue; }
+        if(children.count>512 || todo.count+children.count>1024) { *complete=false; break; }
+        for(id child in children.reverseObjectEnumerator) [todo addObject:@[child,@(depth+1)]];
+    }
+    return *complete&&matches.count==1?matches[0]:nil;
+}
+static bool mouse(CGEventType type,CGPoint p) {
+    CGEventRef e=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
+    if(!e) return false; CGEventPost(kCGHIDEventTap,e); CFRelease(e); return true;
+}
+static bool drag(pid_t pid,uint32_t wid,CGRect tab,CGRect win) {
+    CGPoint a=CGPointMake(CGRectGetMidX(tab),CGRectGetMidY(tab));
+    // Leave the tab strip, but stay in the verified fixture's own window.
+    // Browser-specific tear-off semantics are qualified by the runner.
+    CGPoint b=CGPointMake(win.origin.x+win.size.width*.80,win.origin.y+win.size.height*.70);
+    if(hypot(a.x-b.x,a.y-b.y)<80 || !front(pid) ||
+       !point_owned(a,pid,wid)||!point_owned(b,pid,wid)||interrupted) return false;
+    if(!mouse(kCGEventMouseMoved,a)||!mouse(kCGEventLeftMouseDown,a)) return false;
+    CGPoint last=a; bool ok=true;
+    for(int i=1;i<=32;++i) {
+        if(interrupted||!front(pid)) { ok=false; break; }
+        double t=(double)i/32;
+        CGPoint p=CGPointMake(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
+        if(!mouse(kCGEventLeftMouseDragged,p)) { ok=false; break; }
+        last=p; usleep(18000);
+    }
+    bool released=mouse(kCGEventLeftMouseUp,last);
+    return ok&&released;
+}
+int main(int argc,char **argv) {
+    @autoreleasepool {
+        signal(SIGINT,interrupt_handler); signal(SIGTERM,interrupt_handler);
+        if(argc==2&&!strcmp(argv[1],"probe"))
+            return printjson(@{@"ax_trusted":@(AXIsProcessTrusted()),@"event_post_allowed":@(CGPreflightPostEventAccess())});
+        uint32_t rawpid=0,wid=0;
+        if(argc<3||!parse_positive(argv[2],&rawpid)||rawpid>INT32_MAX) return fail("invalid pid");
+        pid_t pid=(pid_t)rawpid;
+        NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if(!AXIsProcessTrusted()||!running||running.terminated) return fail("AX trust or fixture process unavailable");
+        AXUIElementRef app=AXUIElementCreateApplication(pid);
+        if(!app) return fail("AX application unavailable");
+        AXUIElementSetMessagingTimeout(app,.20f);
+        NSArray *wins=arrattr(app,kAXWindowsAttribute);
+        if(!wins||wins.count>64) { CFRelease(app); return fail("AX window list unavailable or exceeds cap"); }
+        NSString *action=[NSString stringWithUTF8String:argv[1]];
+        if([action isEqualToString:@"inspect"]&&argc==3) {
+            NSMutableArray *ax=[NSMutableArray array],*cg=[NSMutableArray array];
+            bool complete=true;
+            for(id v in wins) {
+                if(!axelement(v)) {complete=false;continue;}
+                AXUIElementRef el=(__bridge AXUIElementRef)v;
+                uint32_t idnum=axid(el); CGRect r;
+                if(!idnum||!frame(el,&r)) {complete=false;continue;}
+                [ax addObject:@{@"id":@(idnum),@"title":strattr(el,kAXTitleAttribute),@"frame":rectjson(r)}];
+            }
+            NSArray *list=cglist(); if(!list) complete=false;
+            for(NSDictionary *d in list) {
+                if([d[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=pid ||
+                   [d[(__bridge NSString *)kCGWindowLayer] intValue]!=0) continue;
+                CGRect r;
+                if(!cgrect(d,&r)) {complete=false;continue;}
+                [cg addObject:@{@"id":d[(__bridge NSString *)kCGWindowNumber],@"frame":rectjson(r)}];
+            }
+            uint32_t fw=focused(app); CFRelease(app);
+            return printjson(@{@"complete":@(complete),@"pid":@(pid),@"front":@(front(pid)),@"focused":@(fw),@"ax":ax,@"cg":cg});
+        }
+        if(argc<4||!parse_positive(argv[3],&wid)||!CGPreflightPostEventAccess()) {
+            CFRelease(app);return fail("invalid action/window or event posting unavailable");
+        }
+        id v=findwindow(wins,wid);
+        if(!v) { CFRelease(app);return fail("fixture AX window not uniquely found"); }
+        AXUIElementRef win=(__bridge AXUIElementRef)v;
+        bool ok=focuswindow(pid,app,win,wid);
+        if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=key(pid,45,kCGEventFlagMaskCommand);
+        else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
+        else if(ok&&[action isEqualToString:@"new-tab"]&&argc==5) {
+            ok=key(pid,17,kCGEventFlagMaskCommand); usleep(150000);
+            if(ok) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
+        } else if(ok&&([action isEqualToString:@"select"]||[action isEqualToString:@"detach"])&&argc==5) {
+            bool complete=false;
+            id tab=findtab(win,[NSString stringWithUTF8String:argv[4]],&complete);
+            CGRect tr,wr;
+            ok=tab&&complete&&frame((__bridge AXUIElementRef)tab,&tr)&&frame(win,&wr)&&front(pid)&&focused(app)==wid;
+            if(ok) {
+                if([action isEqualToString:@"detach"]) ok=drag(pid,wid,tr,wr);
+                else {
+                    CGPoint p=CGPointMake(CGRectGetMidX(tr),CGRectGetMidY(tr));
+                    ok=point_owned(p,pid,wid)&&mouse(kCGEventMouseMoved,p)&&mouse(kCGEventLeftMouseDown,p);
+                    if(ok) ok=mouse(kCGEventLeftMouseUp,p);
+                }
+            }
+        } else if(ok&&[action isEqualToString:@"close"]&&argc==4) {
+            id button=attr(win,kAXCloseButtonAttribute);
+            ok=axelement(button)&&AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
+        } else ok=false;
+        CFRelease(app);
+        return ok?printjson(@{@"submitted":@YES}):fail("fixture action refused or unsupported");
+    }
+}
