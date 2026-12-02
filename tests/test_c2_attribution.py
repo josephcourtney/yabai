@@ -83,3 +83,34 @@ def test_resume_retains_complete_block_and_archives_interrupted():
     block["rows"] = rows[:-1]
     with pytest.raises(ValueError):
         m.completed_prefix(report, protocol, host)
+
+
+def test_readiness_timeout_records_probe_phase(monkeypatch):
+    from types import SimpleNamespace
+    import errno
+    clock = [0.0]
+    monkeypatch.setattr(m.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(m.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0]+seconds))
+    monkeypatch.setattr(m, "check_identity", lambda *args: None)
+    def fail(*args, **kwargs):
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "private path")
+    monkeypatch.setattr(m, "socket_query", fail)
+    evidence = {}
+    with pytest.raises(RuntimeError, match="socket_query"):
+        m.wait_ready(SimpleNamespace(poll=lambda: None), Path("/tmp/test"), evidence=evidence)
+    assert evidence["outcome"] == "timeout"
+    assert evidence["last_probe_phase"] == "socket_query"
+    assert evidence["last_probe_error"] == {"type":"ConnectionRefusedError","errno":errno.ECONNREFUSED}
+    assert evidence["child_returncode"] is None
+    assert evidence["elapsed_ms"] == 15000
+    assert "private path" not in repr(evidence)
+
+
+def test_readiness_records_early_exit(monkeypatch):
+    from types import SimpleNamespace
+    evidence = {}
+    with pytest.raises(RuntimeError, match="exited during startup"):
+        m.wait_ready(SimpleNamespace(poll=lambda: 1,returncode=1), Path("/tmp/test"), evidence=evidence)
+    assert evidence["outcome"] == "exited"
+    assert evidence["attempts"] == 0
+    assert evidence["child_returncode"] == 1

@@ -1,6 +1,6 @@
 """Bounded, privacy-preserving stderr stage collector for local qualification."""
 from collections import deque
-from threading import Thread
+from threading import Lock, Thread
 
 STAGES = frozenset(["root_check","accessibility_check","space_mode_check","storage_init","lock","event_loop_init","workspace_init","process_manager_init","display_manager_init","mouse_handler_init","window_manager_init","space_manager_begin","window_manager_begin","message_loop_begin","diagnostics_init","event_loop_activate","config_exec","run_loop"])
 PREFIX = b"YABAI_STARTUP_STAGE "
@@ -17,6 +17,7 @@ MAX_EVENTS = 64
 class StartupEvidence:
     def __init__(self, stream):
         self.stream = stream
+        self.lock = Lock()
         self.events = deque(maxlen=MAX_EVENTS)
         self.total = 0
         self.unrecognized = 0
@@ -25,6 +26,10 @@ class StartupEvidence:
         self.thread.start()
 
     def _line(self, line):
+        with self.lock:
+            self._record_line(line)
+
+    def _record_line(self, line):
         if line.startswith(PREFIX):
             name = line[len(PREFIX):].decode("ascii", errors="replace")
             if name in STAGES:
@@ -54,7 +59,8 @@ class StartupEvidence:
                     dropping = False
                 elif not dropping:
                     if len(line) == MAX_LINE:
-                        self.oversize += 1
+                        with self.lock:
+                            self.oversize += 1
                         line.clear()
                         dropping = True
                     else:
@@ -65,7 +71,8 @@ class StartupEvidence:
         # retaining stderr must not block qualification indefinitely.
         self.thread.join(timeout=1)
         complete = not self.thread.is_alive()
-        return {"events":list(self.events), "total":self.total,
-                "omitted":max(0,self.total-MAX_EVENTS),
-                "unrecognized_lines":self.unrecognized,
-                "oversize_lines":self.oversize, "complete":complete}
+        with self.lock:
+            return {"events":list(self.events), "total":self.total,
+                    "omitted":max(0,self.total-MAX_EVENTS),
+                    "unrecognized_lines":self.unrecognized,
+                    "oversize_lines":self.oversize, "complete":complete}
