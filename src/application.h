@@ -65,6 +65,12 @@ static CFStringRef ax_application_notification[] =
     [AX_APPLICATION_WINDOW_MENU_CLOSED_INDEX]   = kAXMenuClosedNotification
 };
 
+// Owned callback envelope: retain both references until owner dispatch.
+struct application_creation_event {
+    AXObserverRef observer;
+    AXUIElementRef element;
+};
+
 struct application
 {
     AXUIElementRef ref;

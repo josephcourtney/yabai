@@ -2470,9 +2470,10 @@ void window_reconciliation_result(void *context)
                 (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&job->observation);
             struct window *registered=window_manager_register_window(&g_space_manager,
                 &g_window_manager,window,true);
-            if (registered) ++g_reconcile_registered;
+            if (registered) { ++g_reconcile_registered; ++g_reconcile_metadata_revision; }
             else ++g_reconcile_registration_failed;
             window_created_finish(registered);
+            if(registered) qualification_recovery_note(app,candidate->id);
             diag_span_end(span,DIAG_RECONCILE_REGISTER,registered?0:1);
         }
     }

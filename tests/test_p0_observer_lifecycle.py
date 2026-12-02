@@ -24,3 +24,31 @@ def test_detach_before_retirement_and_dead_window_cleanup():
     assert "window_unobserve(window)" not in term
     assert "application_retire(application)" in term
     assert "ax_application_notification[i], NULL)" in APP
+
+def test_normal_creation_worker_validates_incarnation_and_falls_back_to_live_metadata():
+    result=EV.split("static EVENT_HANDLER(WINDOW_CREATION_RESULT)",1)[1].split("static EVENT_HANDLER(WINDOW_AX_CREATED)",1)[0]
+    callback=EV.split("static EVENT_HANDLER(WINDOW_AX_CREATED)",1)[1].split("static EVENT_HANDLER(WINDOW_CREATED)",1)[0]
+    submit=EV.split("static bool window_creation_submit(",1)[1].split("static EVENT_HANDLER(WINDOW_CREATION_RESULT)",1)[0]
+    assert "window_creation_pending" in submit and "window_ax_observation_collect" in submit
+    assert "buf_len(g_window_manager.rules)" in submit
+    assert "app->observer_ref==observer" in callback and "CFRelease(observer)" in callback
+    assert "app->reconcile_generation==job->generation" in result
+    assert "creation_server_owner(job->id,job->pid)" in result
+    assert "reconcile_prepare_accept" in result
+    assert "window_create_with_observation" in result
+    assert "ax_window_id(job->ref)==job->id" in result
+    assert "window_manager_create_and_add_window" in result
+    assert "window_ax_observation_dispose" in result
+
+def test_fault_injection_is_exact_fixture_and_recovery_only():
+    diag=(ROOT/"src/diagnostics.c").read_text()
+    msg=(ROOT/"src/message.c").read_text()
+    assert 'getenv("YABAI_QUAL_RECOVERY")' in EV
+    assert 'string_equals(value,"1")' in EV
+    assert "QUALIFICATION_RECOVERY_LEASE_NS" in EV
+    assert "q->generation!=app->reconcile_generation" in EV
+    assert "q->suppressed_id!=id" in EV
+    assert "window_space(id)==q->sid" in EV
+    assert "qualification_recovery.pid" in diag
+    assert "qualification recovery requires isolated fixture Space" in diag
+    assert "if(registered) qualification_recovery_note(app,candidate->id);" in msg

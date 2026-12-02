@@ -112,6 +112,7 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_TITLE_WORKER: return "title_worker";
             case DIAG_APPLICATION_OBSERVER_WORKER: return "application_observer_worker";
             case DIAG_APPLICATION_RETIRE_WORKER: return "application_retire_worker";
+            case DIAG_WINDOW_CREATION_WORKER: return "window_creation_worker";
             case DIAG_RECONCILE_PREPARE: return "reconcile_worker_prepare";
             default: return "unknown_api";
         }
@@ -190,7 +191,7 @@ static void diag_trigger(unsigned type)
     // Cheap bounded check at a settled owner boundary; bursts coalesce into the
     // next eligible event or periodic tick. This is structural only.
     switch(type) {
-        case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
+        case WINDOW_CREATED: case WINDOW_AX_CREATED: case WINDOW_CREATION_RESULT: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
         case APPLICATION_TERMINATED: case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT:
         case SPACE_CHANGED: case SLS_SPACE_CREATED: case SLS_SPACE_DESTROYED:
         case DISPLAY_ADDED: case DISPLAY_REMOVED: case DISPLAY_MOVED:
@@ -223,7 +224,37 @@ static void diag_command(FILE *rsp,char *message)
     diag_own_request=true;
     struct token cmd=get_token(&message), arg=get_token(&message), extra=get_token(&message);
     if(token_is_valid(extra)) { daemon_fail(rsp,"too many diagnostic arguments\n"); return; }
-    if(token_equals(cmd,"--enable") || token_equals(cmd,"--disable") || token_equals(cmd,"--profile")) {
+    if(token_equals(cmd,"--qualification-arm-recovery")) {
+        int pid=0;
+        uint64_t sid=g_space_manager.current_space_id;
+        struct space_label *label=space_manager_get_label_for_space(&g_space_manager,sid);
+        if(!qualification_recovery_enabled() || qualification_recovery.pid ||
+           diag_level()<DIAG_STANDARD || !g_window_reconciliation_enabled ||
+           g_mission_control_mode || !label || !string_equals(label->label,"yabai-zen-qualification") ||
+           space_manager_active_space()!=sid ||
+           !token_is_positive_integer(arg,&pid) || pid<=0) {
+            daemon_fail(rsp,"qualification recovery arm refused\n"); return;
+        }
+        struct application *app=window_manager_find_application(&g_window_manager,pid);
+        if(!app || !app->name || !string_equals(app->name,"Zen") || app->is_hidden || !app->is_observing) {
+            daemon_fail(rsp,"qualification recovery requires registered visible Zen fixture\n"); return;
+        }
+        unsigned owned=0;
+        bool foreign=false;
+        table_for (struct window *window,g_window_manager.window,{
+            if(window_space(window->id)==sid) {
+                if(window->application==app) ++owned; else foreign=true;
+            } else if(window->application==app) foreign=true;
+        })
+        if(!owned || foreign) {
+            daemon_fail(rsp,"qualification recovery requires isolated fixture Space\n"); return;
+        }
+        qualification_recovery=(struct qualification_recovery_state){
+            .pid=app->pid,.generation=app->reconcile_generation,.sid=sid,.armed_ns=diag_now()
+        };
+        fprintf(rsp,"{\"armed\":true,\"pid\":%d,\"sid\":%llu}\n",pid,(unsigned long long)sid);
+        return;
+    } else if(token_equals(cmd,"--enable") || token_equals(cmd,"--disable") || token_equals(cmd,"--profile")) {
         unsigned p=DIAG_STANDARD;
         if(token_equals(cmd,"--disable")) p=DIAG_OFF;
         if(token_equals(cmd,"--profile")) {
@@ -277,7 +308,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -302,5 +333,13 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)application_observer_admitted,(unsigned long long)application_observer_failed,
         (unsigned long long)application_observer_stale,(unsigned long long)application_observer_deferred,
         (unsigned long long)application_retire_submitted,(unsigned long long)application_retire_completed,
-        (unsigned long long)application_retire_inline);
+        (unsigned long long)application_retire_inline,
+        (unsigned long long)window_creation_submitted,(unsigned long long)window_creation_completed,
+        (unsigned long long)window_creation_applied,(unsigned long long)window_creation_fallback,
+        (unsigned long long)window_creation_discarded,(unsigned long long)window_creation_inline,
+        qualification_recovery.pid,(unsigned long long)qualification_recovery.generation,
+        (unsigned long long)qualification_recovery.sid,(unsigned long long)qualification_recovery.armed_ns,
+        qualification_recovery.suppressed_id,qualification_recovery.suppressed_count,
+        (unsigned long long)qualification_recovery.suppressed_ns,qualification_recovery.recovered_id,
+        (unsigned long long)qualification_recovery.recovered_ns);
 }

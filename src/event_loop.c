@@ -220,8 +220,10 @@ static uint64_t application_observer_submitted,application_observer_completed,
 
 static void application_launch_retry(struct process *process)
 {
+    if(__atomic_exchange_n(&process->observer_retry_pending,true,__ATOMIC_ACQ_REL)) return;
     process_retain(process);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        __atomic_store_n(&process->observer_retry_pending,false,__ATOMIC_RELEASE);
         if (!__atomic_load_n(&process->terminated,__ATOMIC_ACQUIRE))
             event_loop_post(&g_event_loop,APPLICATION_LAUNCHED,process,0);
         process_destroy(process);
@@ -799,6 +801,172 @@ static EVENT_HANDLER(APPLICATION_HIDDEN)
 }
 
 static void window_created_finish(struct window *window);
+
+// Normal AX creation metadata uses the existing bounded collector. Keep
+// refresh/startup and rule-driven or non-default-origin creation synchronous.
+// A bounded single-flight candidate avoids reordering normal create bursts:
+// if another creation arrives, use the established owner path and invalidate
+// the pending metadata revision. Final rules and observation subscription are
+// still owner operations.
+#include "misc/reconcile_observation.h"
+struct window_creation_job {
+    AXUIElementRef ref,identity;
+    pid_t pid;
+    uint32_t id;
+    uint64_t generation,revision,epoch,started,wall,cpu;
+    uint32_t mission_generation;
+    bool prepared;
+    struct window_ax_observation observation;
+};
+static dispatch_queue_t window_creation_worker;
+static struct window_creation_job *window_creation_pending;
+static uint64_t window_creation_submitted,window_creation_completed,
+    window_creation_applied,window_creation_fallback,window_creation_discarded,
+    window_creation_inline;
+
+static bool creation_server_owner(uint32_t id,pid_t expected)
+{
+    int connection=0;
+    pid_t pid=0;
+    return SLSGetWindowOwner(g_connection,id,&connection)==kCGErrorSuccess &&
+        SLSConnectionGetPID(connection,&pid)==kCGErrorSuccess && pid==expected;
+}
+
+// Dormant unless a separately launched qualification daemon explicitly
+// enables it. Only one registered Zen incarnation and a labeled disposable
+// Space, one missing window ID, a finite lease; never an arbitrary event filter.
+struct qualification_recovery_state {
+    pid_t pid;
+    uint64_t generation,sid,armed_ns,suppressed_ns,recovered_ns;
+    uint32_t suppressed_id,recovered_id;
+    unsigned suppressed_count;
+};
+static struct qualification_recovery_state qualification_recovery;
+#define QUALIFICATION_RECOVERY_LEASE_NS UINT64_C(20000000000)
+
+static bool qualification_recovery_enabled(void)
+{
+    const char *value=getenv("YABAI_QUAL_RECOVERY");
+    return value && string_equals(value,"1");
+}
+static bool qualification_recovery_matches(struct application *app,uint32_t id)
+{
+    struct qualification_recovery_state *q=&qualification_recovery;
+    if(!qualification_recovery_enabled() || !app || q->pid!=app->pid ||
+       q->generation!=app->reconcile_generation || q->recovered_id ||
+       !reconcile_before(diag_now(),q->armed_ns,QUALIFICATION_RECOVERY_LEASE_NS) ||
+       (q->suppressed_id && q->suppressed_id!=id)) return false;
+    struct space_label *label=space_manager_get_label_for_space(&g_space_manager,q->sid);
+    return label && string_equals(label->label,"yabai-zen-qualification") &&
+        g_space_manager.current_space_id==q->sid && !g_mission_control_mode &&
+        creation_server_owner(id,app->pid) && window_space(id)==q->sid;
+}
+static bool qualification_recovery_suppress(struct application *app,uint32_t id)
+{
+    if(!qualification_recovery_matches(app,id)) return false;
+    struct qualification_recovery_state *q=&qualification_recovery;
+    if(!q->suppressed_id) {
+        q->suppressed_id=id;
+        q->suppressed_ns=diag_now();
+    }
+    ++q->suppressed_count;
+    return true;
+}
+static void qualification_recovery_note(struct application *app,uint32_t id)
+{
+    struct qualification_recovery_state *q=&qualification_recovery;
+    if(q->suppressed_id==id && qualification_recovery_matches(app,id)) {
+        q->recovered_id=id;
+        q->recovered_ns=diag_now();
+    }
+}
+
+static bool window_creation_submit(struct application *app,AXUIElementRef ref,uint32_t id)
+{
+    if(window_creation_pending || buf_len(g_window_manager.rules) ||
+       g_window_manager.window_origin_mode!=WINDOW_ORIGIN_DEFAULT || g_mission_control_mode)
+        return false;
+    if(!window_creation_worker)
+        window_creation_worker=dispatch_queue_create("yabai.window.creation.observe",DISPATCH_QUEUE_SERIAL);
+    struct window_creation_job *job=window_creation_worker?calloc(1,sizeof(*job)):NULL;
+    if(!job) return false;
+    job->ref=ref; // transfer caller's retained reference
+    job->identity=(AXUIElementRef)CFRetain(app->ref);
+    job->pid=app->pid; job->id=id; job->generation=app->reconcile_generation;
+    job->revision=g_reconcile_metadata_revision; job->epoch=diag_epoch;
+    job->mission_generation=g_mission_control_reconcile_generation;
+    job->started=diag_now();
+    window_creation_pending=job;
+    ++window_creation_submitted;
+    dispatch_async(window_creation_worker,^{
+        uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+        job->prepared=window_ax_observation_collect(job->ref,job->identity,
+            job->id,job->pid,job->started,&job->observation);
+        job->wall=diag_elapsed(started,diag_now());
+        job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+        event_loop_post(&g_event_loop,WINDOW_CREATION_RESULT,job,0);
+    });
+    return true;
+}
+
+static EVENT_HANDLER(WINDOW_CREATION_RESULT)
+{
+    struct window_creation_job *job=context;
+    if(window_creation_pending!=job) abort();
+    window_creation_pending=NULL;
+    ++window_creation_completed;
+    struct application *app=window_manager_find_application(&g_window_manager,job->pid);
+    bool current=app && app->ref==job->identity && app->reconcile_generation==job->generation &&
+        !window_manager_find_window(&g_window_manager,job->id) &&
+        creation_server_owner(job->id,job->pid);
+    bool prepared=current && reconcile_prepare_accept(
+        job->epoch==diag_epoch && !g_mission_control_mode &&
+        job->mission_generation==g_mission_control_reconcile_generation,
+        job->prepared,job->revision,g_reconcile_metadata_revision,true,diag_now(),job->started) &&
+        !buf_len(g_window_manager.rules) &&
+        g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT;
+    if(diag_level()) diag_record(DIAG_API,DIAG_WINDOW_CREATION_WORKER,job->wall,job->cpu,
+        diag_elapsed(job->started,diag_now()),0,!current?2:prepared?0:1);
+    if(prepared) {
+        ++window_creation_applied;
+        ++g_reconcile_metadata_revision;
+        struct window *window=window_create_with_observation(app,(AXUIElementRef)CFRetain(job->ref),
+            job->id,&job->observation);
+        window_created_finish(window_manager_register_window(&g_space_manager,&g_window_manager,window,true));
+    } else if(current && ax_window_id(job->ref)==job->id && ax_window_pid(job->ref)==job->pid) {
+        // No stale metadata commit. Preserve the existing behavior of
+        // reading live metadata on owner when preparation is unusable.
+        ++window_creation_fallback;
+        ++g_reconcile_metadata_revision;
+        window_created_finish(window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
+            app,(AXUIElementRef)CFRetain(job->ref),job->id,true));
+    } else ++window_creation_discarded;
+    window_ax_observation_dispose(&job->observation);
+    CFRelease(job->ref);
+    CFRelease(job->identity);
+    free(job);
+}
+
+static EVENT_HANDLER(WINDOW_AX_CREATED)
+{
+    struct application_creation_event *event=context;
+    AXUIElementRef ref=event->element;
+    AXObserverRef observer=event->observer;
+    free(event);
+    uint32_t id=ax_window_id(ref);
+    pid_t pid=ax_window_pid(ref);
+    struct application *app=pid?window_manager_find_application(&g_window_manager,pid):NULL;
+    bool valid=id && app && app->observer_ref==observer &&
+        !window_manager_find_window(&g_window_manager,id);
+    CFRelease(observer);
+    if(!valid || qualification_recovery_suppress(app,id)) { CFRelease(ref); return; }
+    if(window_creation_pending && window_creation_pending->id==id &&
+       window_creation_pending->generation==app->reconcile_generation) { CFRelease(ref); return; }
+    if(window_creation_submit(app,ref,id)) return;
+    ++window_creation_inline;
+    window_created_finish(window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
+        app,ref,id,true));
+}
 
 static EVENT_HANDLER(WINDOW_CREATED)
 {
@@ -2362,7 +2530,7 @@ static void *event_loop_run(void *context)
             // to any observed lifecycle/geometry/title can invalidate a
             // not-yet-registered window, so retry rather than commit stale data.
             switch (current.type) {
-                case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
+                case WINDOW_CREATED: case WINDOW_AX_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
                 case WINDOW_MOVED: case WINDOW_RESIZED: case WINDOW_TITLE_CHANGED:
                 case WINDOW_MINIMIZED: case WINDOW_DEMINIMIZED:
                 case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT: case APPLICATION_TERMINATED:

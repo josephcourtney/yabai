@@ -12,6 +12,7 @@ struct process
     void *ns_application;
     int policy;
     bool volatile terminated;
+    bool observer_retry_pending;
     uint32_t references;
 };
 

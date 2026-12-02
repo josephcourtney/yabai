@@ -6,7 +6,11 @@ extern volatile bool __pending_window_focus;
 static OBSERVER_CALLBACK(application_notification_handler)
 {
     if (CFEqual(notification, kAXCreatedNotification)) {
-        event_loop_post(&g_event_loop, WINDOW_CREATED, (void *) CFRetain(element), 0);
+        struct application_creation_event *event=malloc(sizeof(*event));
+        if(!event) _exit(EVENT_QUEUE_OVERLOAD_EXIT);
+        event->observer=(AXObserverRef)CFRetain(observer);
+        event->element=(AXUIElementRef)CFRetain(element);
+        event_loop_post(&g_event_loop,WINDOW_AX_CREATED,event,0);
     } else if (CFEqual(notification, kAXFocusedWindowChangedNotification)) {
         __atomic_store_n(&__pending_window_focus, true, __ATOMIC_RELEASE);
         event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) ax_window_id(element), 0);
