@@ -1,0 +1,126 @@
+"""Offline safety and convergence tests; no macOS or GUI actions."""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"scripts"))
+import qualify_interactive as q
+
+
+def space(**changes):
+    return {"index":3,"id":2475,"label":q.SOURCE_LABEL,"type":"bsp",
+            "windows":[11],"has-focus":True,**changes}
+
+
+def window(**changes):
+    return {"id":11,"pid":123,"space":3,"title":"yabai-qual-test-base",
+            "has-ax-reference":True,"is-floating":False,**changes}
+
+
+def observation():
+    frame=[10.,30.,700.,480.]
+    return (space(), {11:window()},
+        {"truncated":False,"structural_violations":0,"gesture":False,
+         "mission_control":False,"active_space":2475,"revision":100,"epoch":1,
+         "windows":[{"id":11,"pid":123,"generation":10011,"eligible":True,
+                     "managed_space":2475,"cached_frame":frame}],
+         "nodes":[{"sid":2475,"windows":[11]}]},
+        {"complete":True,"pid":123,"ax":[{"id":11,"title":"yabai-qual-test-base","frame":frame}],
+         "cg":[{"id":11,"frame":frame}]})
+
+
+def test_space_requires_persistent_identity_and_label():
+    assert q.space_for([space()],3,2475,q.SOURCE_LABEL)["id"]==2475
+    with pytest.raises(q.Refused,match="identity"):
+        q.space_for([space(id=999)],3,2475,q.SOURCE_LABEL)
+    with pytest.raises(q.Refused,match="label"):
+        q.space_for([space(label="work")],3,2475,q.SOURCE_LABEL)
+
+
+def test_scope_refuses_foreign_and_offspace():
+    assert set(q.scope(space(),[window()],123))=={11}
+    with pytest.raises(q.Refused,match="foreign"):
+        q.scope(space(),[window(pid=999)],123)
+    with pytest.raises(q.Refused,match="outside"):
+        q.scope(space(),[window(),window(id=12,space=4)],123)
+    with pytest.raises(q.Pending,match="unresolved|not resolved"):
+        q.scope(space(),[],123)
+
+
+def test_scope_tolerates_transient_owned_membership_only():
+    with pytest.raises(q.Pending,match="converged"):
+        q.scope(space(),[window(),window(id=12)],123)
+
+
+def test_independent_id_geometry_and_title_success():
+    key,result=q.verify_observations(*observation(),1,{11},{11:"test-base"})
+    assert key[0][0:2]==(11,10011)
+    assert result["leaves"]==[11]
+    assert result["geometry_delta"]=={"11":0.}
+
+
+@pytest.mark.parametrize("change,exception,reason",[
+    ("foreign_cg",q.Pending,"identities"),
+    ("duplicate_leaf",q.Pending,"leaf"),
+    ("stale_title",q.Pending,"title"),
+    ("geometry",q.Pending,"geometry"),
+    ("truncated",q.Refused,"truncated"),
+    ("violation",q.Refused,"violation"),
+    ("wrong_space",q.Pending,"managed Space"),
+])
+def test_no_false_pass(change,exception,reason):
+    s,w,d,o=observation()
+    if change=="foreign_cg": o["cg"][0]["id"]=99
+    if change=="duplicate_leaf": d["nodes"][0]["windows"]=[11,11]
+    if change=="stale_title": w[11]["title"]="old"
+    if change=="geometry": o["cg"][0]["frame"]=[10.,30.,800.,480.]
+    if change=="truncated": d["truncated"]=True
+    if change=="violation": d["structural_violations"]=1
+    if change=="wrong_space": d["windows"][0]["managed_space"]=99
+    with pytest.raises(exception,match=reason):
+        q.verify_observations(s,w,d,o,1,{11},{11:"test-base"})
+
+
+def test_poll_requires_two_consecutive_matching_samples():
+    values=iter([1,2,None,2,2])
+    t=[0.]
+    def read():
+        v=next(values)
+        if v is None: raise q.Pending("not yet")
+        return v,v
+    v,stats=q.converge(read,clock=lambda:t[0],sleep=lambda n:t.__setitem__(0,t[0]+n))
+    assert v==2 and stats["attempts"]==5
+
+
+def test_poll_stops_immediately_on_safety_violation():
+    def read(): raise q.Refused("foreign window")
+    with pytest.raises(q.Refused,match="foreign window"):
+        q.converge(read)
+
+
+def test_poll_has_finite_deadline():
+    t=[0.]
+    def read(): raise q.Pending("never settles")
+    with pytest.raises(q.Refused,match="deadline"):
+        q.converge(read,timeout=.5,clock=lambda:t[0],sleep=lambda n:t.__setitem__(0,t[0]+n))
+
+
+def test_private_fixture_pages_and_distinct_titles(tmp_path):
+    profile,pages=q.create_profile(tmp_path,"nonce")
+    assert profile.parent==tmp_path
+    assert len({p["title"] for p in pages.values()})==5
+    assert all(p["url"].startswith("file:///") for p in pages.values())
+    assert "user_pref" in (profile/"user.js").read_text()
+
+
+def test_native_driver_is_guarded_and_bounded():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    assert "CGPreflightPostEventAccess()" in c
+    assert "point_owned(a,pid,wid)" in c
+    assert "point_owned(b,pid,wid)" in c
+    assert "CGEventPostToPid(pid" in c
+    assert "focused(app)==wid" in c
+    assert "n>512" in c
+    assert "kCGEventLeftMouseUp" in c

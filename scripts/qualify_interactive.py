@@ -7,7 +7,6 @@ Dock, SIP, normal browser profile or ordinary Space configuration is modified.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -114,8 +113,10 @@ def scope(space, windows, pid):
     if any(by_id[wid].get("pid") != pid for wid in members):
         raise Refused("foreign window in disposable Space")
     owned = {w["id"] for w in windows if w.get("pid") == pid}
-    if owned - members:
+    if any(w.get("space") != space["index"] for w in windows if w.get("pid")==pid):
         raise Refused("fixture window exists outside the disposable Space")
+    if owned - members:
+        raise Pending("fixture window membership has not converged")
     return {wid: by_id[wid] for wid in members}
 
 
@@ -231,6 +232,9 @@ class Session:
         self.browser_exe=None
         self.fixture_root=None
         self.original_space=None
+        self.focus_requested=False
+        self.provisioned=[]
+        self.known_generations={}
         self.session=None
 
     def checkpoint(self):
@@ -272,6 +276,32 @@ class Session:
         if status["critical_overflow"] or status["rejected_ipc"]:
             raise Refused("critical queue overflow or IPC rejection")
 
+    def provision(self,index,sid,label,bsp):
+        self.identity()
+        original=space_for(self.spaces(),index,sid)
+        if original["windows"] or original.get("label") not in ("",label):
+            raise Refused("provisioning requires explicitly selected empty Space with no foreign label")
+        if any(s.get("label")==label and s["id"]!=sid for s in self.spaces()):
+            raise Refused("qualification label already belongs to another Space")
+        record={"index":index,"id":sid,"label":original["label"],"type":original["type"],
+                "assigned_label":label,"assigned_type":"bsp" if bsp else original["type"]}
+        self.provisioned.append(record)
+        self.report["provisioning"]=self.provisioned
+        self.checkpoint()
+        if original["label"]!=label:
+            s=space_for(self.spaces(),index,sid)
+            if s["windows"] or s["label"]!=original["label"]:
+                raise Refused("Space changed before labeling")
+            run(BINARY,"-m","space",index,"--label",label)
+        if bsp and original["type"]!="bsp":
+            s=space_for(self.spaces(),index,sid,label)
+            if s["windows"] or s["type"]!=original["type"]:
+                raise Refused("Space changed before layout mutation")
+            run(BINARY,"-m","space",index,"--layout","bsp")
+        s=space_for(self.spaces(),index,sid,label)
+        if s["windows"] or s["type"]!=record["assigned_type"]:
+            raise Refused("provisioned Space failed postcondition")
+
     def start(self):
         # No automatic service changes. Start only our exact candidate when no daemon exists.
         pids=yabai_pids()
@@ -304,13 +334,28 @@ class Session:
         if len(focused)!=1:
             raise Refused("cannot establish original focused Space")
         self.original_space=(focused[0]["index"],focused[0]["id"])
+        space_for(spaces,*self.original_space)
+        # Check all preconditions before any Space mutation. The caller must
+        # authorize provisioning explicitly and provide both persistent IDs.
+        self.browser_exe=validate_executable(self.args.zen_app)
+        if self.args.provision_empty:
+            source=space_for(spaces,self.args.space_index,self.args.space_id)
+            if source["windows"] or source["label"] not in ("",SOURCE_LABEL):
+                raise Refused("source Space is occupied or has a foreign label")
+            if self.args.return_index is not None:
+                dest=space_for(spaces,self.args.return_index,self.args.return_id)
+                if dest["windows"] or dest["label"] not in ("",RETURN_LABEL):
+                    raise Refused("return Space is occupied or has a foreign label")
+            self.provision(self.args.space_index,self.args.space_id,SOURCE_LABEL,True)
+            if self.args.return_index is not None:
+                self.provision(self.args.return_index,self.args.return_id,RETURN_LABEL,False)
+        spaces=self.spaces()
         source=self.source(spaces)
         if source["windows"]:
             raise Refused("source Space must be empty before isolated browser launch")
         if self.args.return_index is not None:
             self.destination(spaces)
         self.focus_space(source["index"],source["id"],SOURCE_LABEL)
-        self.browser_exe=validate_executable(self.args.zen_app)
         self.fixture_root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-"))
         profile,self.pages=create_profile(self.fixture_root,uuid.uuid4().hex[:12])
         # No remote forwarding, no existing profile, no killall or name-based cleanup.
@@ -324,6 +369,7 @@ class Session:
         self.identity()
         s=space_for(self.spaces(),index,sid,label)
         if not s.get("has-focus"):
+            self.focus_requested=True
             # One focus request only. Do not retry an ambiguous private API action.
             run(BINARY,"-m","space","--focus",index)
         def read():
@@ -365,9 +411,16 @@ class Session:
             raise Refused("action target is not in fixture inventory")
         if not ws[wid].get("has-ax-reference"):
             raise Refused("action target is not AX registered")
+        self.check_session(self.query("diagnostics","--status"))
+        self.report["last_action"]={"name":name,"id":wid}
+        self.checkpoint()
         json_run(DRIVER,name,self.browser.pid,wid,*args,timeout=20)
 
     def save_phase(self,name,result,timing):
+        for wid,generation in result["generations"].items():
+            if wid in self.known_generations and generation!=self.known_generations[wid]:
+                raise Refused("window incarnation changed between phases")
+        self.known_generations.update(result["generations"])
         status=self.query("diagnostics","--status")
         self.check_session(status)
         check=self.query("diagnostics","--check","structural")
@@ -455,6 +508,27 @@ class Session:
         self.report["active_phase"]=None
         self.checkpoint()
 
+    def failure_evidence(self):
+        if self.daemon_pid is None:
+            return
+        try:
+            if yabai_pids()!=[self.daemon_pid] or process_executable(self.daemon_pid)!=BINARY.resolve():
+                return
+            status=self.query("diagnostics","--status")
+            if self.session is not None and status["session"]!=self.session:
+                return
+            self.report["failure_status"]=status
+            history=self.query("diagnostics","--history")
+            if history["session"]==status["session"]:
+                write_json(self.out/"failure-history.json",history)
+            if self.browser is not None and self.browser.poll() is None and process_executable(self.browser.pid)==self.browser_exe:
+                try:
+                    self.report["failure_fixture_native"]=json_run(DRIVER,"inspect",self.browser.pid)
+                except (Refused,OSError,ValueError,subprocess.SubprocessError):
+                    pass
+        except (Refused,OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError):
+            pass
+
     def cleanup(self):
         errors=[]
         # Only the process we spawned, never any other Zen PID. A live child
@@ -472,25 +546,51 @@ class Session:
                 errors.append(f"fixture exit: {type(exc).__name__}")
         if self.fixture_root is not None and (self.browser is None or self.browser.poll() is not None):
             try:
+                # If launch delegated to another process, preserve the profile
+                # rather than removing files still in use. Never kill by name.
+                process_list=run("ps","-ww","-axo","pid=,command=")
+                if any(str(self.fixture_root) in line and " -profile " in line
+                       for line in process_list.splitlines()):
+                    raise Refused("another process still references fixture profile")
                 shutil.rmtree(self.fixture_root)
-            except OSError as exc:
-                errors.append(f"fixture profile cleanup: {type(exc).__name__}")
+            except (OSError,Refused,subprocess.SubprocessError) as exc:
+                errors.append(f"fixture profile preserved at {self.fixture_root}: {exc}")
         # Restore only focus, and only if still on a test Space and the
         # original index/ID is unchanged. Do not move, destroy or relabel Spaces.
-        if self.original_space is not None:
+        if self.original_space is not None and (self.focus_requested or self.browser is not None or self.provisioned):
             try:
                 if find_scroot() or yabai_pids()!=[self.daemon_pid] or process_executable(self.daemon_pid)!=BINARY.resolve():
                     raise Refused("daemon identity changed before cleanup")
                 spaces=self.spaces()
-                source=self.source(spaces)
-                if source["windows"]:
+                source=space_for(spaces,self.args.space_index,self.args.space_id)
+                if source["windows"] and self.browser is not None:
                     # Give asynchronous destruction notifications time to settle.
                     def empty():
-                        s=self.source(self.spaces())
+                        s=space_for(self.spaces(),self.args.space_index,self.args.space_id)
                         if s["windows"]:
                             raise Pending("test Space not empty")
                         return s["id"],s
                     converge(empty,timeout=10)
+                # Restore provisioned layout and label only if the exact
+                # Space is empty and its current properties are ours/original.
+                for record in reversed(self.provisioned):
+                    index,sid=record["index"],record["id"]
+                    s=space_for(self.spaces(),index,sid)
+                    if s["windows"] or s["label"] not in (record["label"],record["assigned_label"]) or s["type"] not in (record["type"],record["assigned_type"]):
+                        raise Refused("provisioned Space changed; refusing restoration")
+                    if s["type"]!=record["type"]:
+                        run(BINARY,"-m","space",index,"--layout",record["type"])
+                    s=space_for(self.spaces(),index,sid)
+                    if s["windows"]:
+                        raise Refused("Space occupied during restoration")
+                    if s["label"]!=record["label"]:
+                        if record["label"]:
+                            run(BINARY,"-m","space",index,"--label",record["label"])
+                        else:
+                            run(BINARY,"-m","space",index,"--label")
+                    s=space_for(self.spaces(),index,sid)
+                    if (s["type"],s["label"])!=(record["type"],record["label"]):
+                        raise Refused("Space restoration not verified")
                 original=space_for(self.spaces(),*self.original_space)
                 focused=[s for s in self.spaces() if s.get("has-focus")]
                 if len(focused)==1 and focused[0]["id"] in {self.args.space_id,self.args.return_id} and not original.get("has-focus"):
@@ -520,6 +620,7 @@ def main():
     p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
     p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
     p.add_argument("--allow-ui",action="store_true",help="explicitly permit fixture UI actions")
+    p.add_argument("--provision-empty",action="store_true",help="temporarily label and set layout of explicitly selected empty Spaces; restore afterwards")
     a=p.parse_args()
     if sys.platform!="darwin" or not a.allow_ui:
         p.error("macOS and explicit --allow-ui required")
@@ -552,6 +653,7 @@ def main():
     except (Refused,Pending,KeyboardInterrupt,OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         report["result"]="failed"
         report["error"]=str(exc) or type(exc).__name__
+        s.failure_evidence()
         s.checkpoint()
         print(f"FAIL: {report['error']}",file=sys.stderr)
     finally:

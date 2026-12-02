@@ -135,3 +135,9 @@ Initial candidate increment: [implementation and limits](docs/o1-o4-implementati
 ## 13. Tracking and stopping
 
 Record completed milestones only with reproducible evidence; source presence, build success, native scenario pass and promotion are distinct. Stop/revise on management changes caused by diagnostics, hidden evidence loss, unbounded latency/memory, false pass from missing observations, corrupted layout or unauthorized desktop changes. Use bounded retries, explicit failures and guarded rollback of source changes. Update ledger status, plan checkboxes and qualification records with exact commits. No unsupported changes enter the plan without an explicit new decision.
+
+### Local interactive qualification automation (candidate)
+
+- [x] Add isolated Zen fixture runner, scoped native UI adapter, bounded convergence, optional explicitly selected empty-Space provisioning, private evidence and guarded cleanup (source implemented; native execution pending).
+- [ ] Qualify signed UI driver and isolated Zen launch, exact AX/CG/diagnostic identities, true tab tear-off, title worker, Space round trip and fixture cleanup on macOS; retain manual fallback.
+- [ ] Separate test-only missed-notification injection, worker lifecycle faults, automated Mission Control transfers, repeated/stress and resize fixtures. See docs/interactive-qualification.md.

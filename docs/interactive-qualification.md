@@ -1,0 +1,41 @@
+# Local interactive qualification
+
+This is a candidate integration harness, not a qualified macOS GUI capability. The existing read-only staged Zen harness remains available. All tests execute locally; no GitHub Actions, service stopping, Dock injection, SIP modifications, or normal user browser-profile changes.
+
+## Architecture
+
+- Python orchestration: exact signed candidate build verification; optional owned foreground diagnostic daemon; daemon PID and session identity; explicit persistent Space identity and labels; bounded polling with two consecutive equal samples; native stimulus issued once; checkpointed private evidence and cleanup.
+- Native Objective-C adapter: independent AX window inventory with AX-to-CG ID bridge, public CG visible inventory and frame observations; frontmost PID and exact AX focused window before keyboard actions; AX-scoped close; bounded AX chrome traversal with unique visible tab match; guarded real Quartz drag within the source fixture window; no blind clicks, arbitrary key scripts or general desktop coordinates.
+- One isolated Zen process launched directly with a fresh private profile, no remote forwarding and local HTML pages with unique titles. A launcher that delegates/exits or opens outside the designated Space is an explicit failure. Never terminate an ordinary browser process.
+- Scope: exact window IDs, tracked generation, eligible managed Space, exact BSP leaf identities, cached/native title convergence, independent AX/CG/cached geometry agreement within 8 points, structural checks and diagnostic history. The geometry tolerance is provisional; agreement is not proof of ideal tile feasibility or pixel-exact gap geometry.
+- Failure: preserve report and last diagnostic history, do not retry mutations; terminate only the direct child, delete only private fixture profile when no matching process remains, restore provisioned empty Spaces only after identity/property checks, restore original focus only from a test Space. No forced cleanup of an occupied or reindexed Space.
+
+## Run
+
+Use a clean signed build and signed UI driver:
+
+    just test-local
+    just build
+    just build-qualification-ui-driver
+    just qualification-ui-probe
+
+The probe must report AX trust and event-post permission. An unlocked desktop is required; do not use mouse/keyboard during the test. Grant Accessibility permission for the signed driver using System Settings if necessary. The runner can attach to an already-running exact candidate in standard diagnostics or start and stop its own inert foreground candidate when no yabai daemon is running. It refuses an unrelated daemon. No other automation (Scroot) may run.
+
+Select an explicitly disposable **empty** Space, by both index and persistent ID. By default it must already be labeled yabai-zen-qualification and BSP. Optionally provide a separate empty Space labeled yabai-zen-qualification-return for round trip. With explicit --provision-empty, the runner temporarily labels empty unlabeled Spaces and sets the source BSP, restoring original properties after the run. Never designate an ordinary work Space, even if temporarily empty.
+
+    just qualify-zen-auto 3 2475 /tmp/yabai-zen-auto-NEW --provision-empty
+
+    just qualify-zen-auto 3 2475 /tmp/yabai-zen-auto-NEW --provision-empty --return-index 4 --return-id 12345
+
+IDs above are examples; check current inventory. Use a fresh report directory. Default Zen bundle is /Applications/Zen.app; --zen-app can select another installed Zen bundle. This runner does not install Zen or create/destroy Spaces. If automated focus is unsupported, stop and use the manual harness; do not bypass identity checks.
+
+Phases: baseline, ordinary new window, two actual tab drag attempts, existing-window title updates, optional Space round trip, closure of both detached windows. Success requires asynchronous title-worker counter progress. Periodic recovery is marked exercised only if admission counters increase; a successful detach alone does not establish missing-notification recovery. If a Zen release does not expose uniquely identifiable chrome tabs, or the guarded drag does not tear off a tab, report failure rather than guessing coordinates or using a different operation and claiming detachment passed.
+
+Output: report.json and per-phase histories; failures retain diagnostic status/history and scoped native fixture observations when available. History contains event timing for the daemon, no arbitrary desktop title inventory. Check history overwrite counts when interpreting coverage. Report status passed_partial_coverage means round trip was not requested. Source and native driver have not yet undergone macOS GUI qualification.
+
+## Subsequent gates
+
+- Validate actual native permission behavior, direct isolated Zen launch, AX chrome representation and detach gesture on supported Zen/macOS combinations. Calibrate geometry tolerance with native evidence; add stronger target tile feasibility assertions.
+- Add deterministic missed-creation injection in a separate, clearly distinguished test-only daemon build; scope by fixture PID, persistent Space identity and one-shot target, prove ordinary behavior unchanged in release build. Extend native delayed/failed/stale title and registration tests to the actual worker/event dispatch, not only pure guards.
+- Implement automated Mission Control drag transfer (distinct from Space focus round trip) after independently identifying source/destination surfaces. Add bounded repeated scenarios and resource/latency attribution, populated BSP, native-tab grouping and resize/transfer fixtures.
+- Do not treat this implementation as Q1/Q2 or P0 acceptance. The current native smoke at 508efd7 passed, and manual Zen baseline/ordinary/two detach phases passed; actual recovery admission attribution and full live coverage remain open.

@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
+#include <string.h>
 #include <unistd.h>
 
 // AX->CG ID bridge, already used by yabai. CG inventory is independently sampled.
@@ -69,7 +71,7 @@ static bool point_owned(CGPoint p,pid_t pid,uint32_t wid) {
     return false;
 }
 static int printjson(id obj) {
-    NSData *d=[NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+    NSData *d=[NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL];
     if(!d) return fail("JSON encoding failed");
     fwrite(d.bytes,1,d.length,stdout); fputc('\n',stdout); return 0;
 }
@@ -110,20 +112,26 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
     if(interrupted||!front(pid)||focused(app)!=wid) return false;
     UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) return false;
     [url getCharacters:chars range:NSMakeRange(0,url.length)];
-    CGEventRef d=CGEventCreateKeyboardEvent(NULL,0,true),u=CGEventCreateKeyboardEvent(NULL,0,false);
-    bool ok=d&&u;
-    if(ok) {
-        CGEventKeyboardSetUnicodeString(d,url.length,chars);
-        CGEventKeyboardSetUnicodeString(u,url.length,chars);
-        CGEventPostToPid(pid,d); CGEventPostToPid(pid,u);
+    bool ok=true;
+    for(NSUInteger offset=0;offset<url.length&&ok;offset+=16) {
+        if(interrupted||!front(pid)) { ok=false; break; }
+        NSUInteger count=MIN((NSUInteger)16,url.length-offset);
+        CGEventRef d=CGEventCreateKeyboardEvent(NULL,0,true),u=CGEventCreateKeyboardEvent(NULL,0,false);
+        ok=d&&u;
+        if(ok) {
+            CGEventKeyboardSetUnicodeString(d,count,chars+offset);
+            CGEventKeyboardSetUnicodeString(u,count,chars+offset);
+            CGEventPostToPid(pid,d); CGEventPostToPid(pid,u);
+        }
+        if(d) CFRelease(d); if(u) CFRelease(u);
     }
-    if(d) CFRelease(d); if(u) CFRelease(u); free(chars);
+    free(chars);
     if(!ok) return false;
     usleep(100000);
     return focused(app)==wid&&key(pid,36,0); // Return
 }
 static bool tabrole(NSString *role) {
-    return [@[@"AXTabButton",@"AXRadioButton",@"AXButton",@"AXTab",@"AXRow",@"AXCell",@"AXGroup"] containsObject:role];
+    return [@[@"AXTabButton",@"AXRadioButton",@"AXButton",@"AXTab",@"AXRow",@"AXCell"] containsObject:role];
 }
 static id findtab(AXUIElementRef win,NSString *title,bool *complete) {
     // Inspect only chrome; never descend into web content. Require one
@@ -233,8 +241,12 @@ int main(int argc,char **argv) {
             id tab=findtab(win,[NSString stringWithUTF8String:argv[4]],&complete);
             CGRect tr,wr;
             ok=tab&&complete&&frame((__bridge AXUIElementRef)tab,&tr)&&frame(win,&wr)&&front(pid)&&focused(app)==wid;
+            if(!ok) fprintf(stderr,"tab match unavailable, ambiguous, incomplete or not focused\n");
             if(ok) {
-                if([action isEqualToString:@"detach"]) ok=drag(pid,wid,tr,wr);
+                if([action isEqualToString:@"detach"]) {
+                    ok=drag(pid,wid,tr,wr);
+                    if(!ok) fprintf(stderr,"guarded drag refused or interrupted\n");
+                }
                 else {
                     CGPoint p=CGPointMake(CGRectGetMidX(tr),CGRectGetMidY(tr));
                     ok=point_owned(p,pid,wid)&&mouse(kCGEventMouseMoved,p)&&mouse(kCGEventLeftMouseDown,p);
