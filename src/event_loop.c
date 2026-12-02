@@ -1142,7 +1142,7 @@ struct title_job {
     bool success;
 };
 static dispatch_queue_t title_worker;
-static bool title_busy;
+static bool title_busy, title_allocation_retry;
 static uintptr_t title_last_token;
 static uint64_t title_submitted,title_completed,title_applied,title_superseded,
                 title_expired,title_failed,title_gone,title_alloc_failed;
@@ -1181,10 +1181,11 @@ static void title_pump(void)
         }
     })
     struct window *window=next?next:first;
-    if (!window) return;
+    if (!window) { title_allocation_retry=false; return; }
     if (!title_worker) title_worker=dispatch_queue_create("yabai.title.observe",DISPATCH_QUEUE_SERIAL);
     struct title_job *job=title_worker?calloc(1,sizeof(*job)):NULL;
-    if (!job) { ++title_alloc_failed; return; }
+    if (!job) { ++title_alloc_failed; title_allocation_retry=true; return; }
+    title_allocation_retry=false;
     job->ref=(AXUIElementRef)CFRetain(window->ref);
     job->token=window->event_token;
     job->request=window->title_request;
@@ -1199,9 +1200,9 @@ static void title_pump(void)
 static EVENT_HANDLER(WINDOW_TITLE_CHANGED)
 {
     struct window *window=window_manager_find_window(&g_window_manager,(uint32_t)param1);
-    bool same=window && window->ref && CFEqual(window->ref,context) &&
+    bool same=context && window && window->ref && CFEqual(window->ref,context) &&
         __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)==&window->id;
-    CFRelease(context);
+    if (context) CFRelease(context);
     if (!same) return;
     if (!++window->title_request) abort();
     window->title_dirty=true;
@@ -2184,7 +2185,7 @@ static EVENT_HANDLER(SYSTEM_WOKE)
 static EVENT_HANDLER(WINDOW_RECONCILE)
 {
     window_reconciliation_tick();
-    title_pump();
+    if (title_allocation_retry) title_pump();
 }
 
 static EVENT_HANDLER(WINDOW_RECONCILE_RESULT)

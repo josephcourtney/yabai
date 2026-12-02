@@ -146,6 +146,7 @@ def main():
         check(0 <= recovery["submitted"]-recovery["completed"] <= 1, "reconciliation single-flight accounting")
         check(recovery["registration_attempts"]<=recovery["completed"],"too many registration attempts")
         check(recovery["registration_prepared"]==recovery["registration_attempts"],"registration preparation accounting")
+        check(recovery["registered"]+recovery["registration_failed"]==recovery["registration_attempts"],"registration result accounting")
         report["cases"]["reconciliation"] = {"status":recovery,
             "outcome":"measured" if recovery["completed"] else "unobservable",
             "worker_spans":[r for r in records if r["name"].startswith("reconcile_worker_")],

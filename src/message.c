@@ -2357,7 +2357,8 @@ done:
     event_loop_post(&g_event_loop,WINDOW_RECONCILE_RESULT,job,0);
 }
 
-static uint64_t g_reconcile_prepared,g_reconcile_prepare_failed,g_reconcile_prepare_stale;
+static uint64_t g_reconcile_prepared,g_reconcile_prepare_failed,g_reconcile_prepare_stale,
+                g_reconcile_registered,g_reconcile_registration_failed;
 static void reconcile_prepare(struct reconcile_job *job)
 {
     uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
@@ -2466,9 +2467,12 @@ void window_reconciliation_result(void *context)
             struct diag_span span=diag_span_begin();
             struct window *window=window_create_with_observation(app,
                 (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&job->observation);
-            window_created_finish(window_manager_register_window(&g_space_manager,
-                &g_window_manager,window,true));
-            diag_span_end(span,DIAG_RECONCILE_REGISTER,0);
+            struct window *registered=window_manager_register_window(&g_space_manager,
+                &g_window_manager,window,true);
+            if (registered) ++g_reconcile_registered;
+            else ++g_reconcile_registration_failed;
+            window_created_finish(registered);
+            diag_span_end(span,DIAG_RECONCILE_REGISTER,registered?0:1);
         }
     }
     ++g_reconcile_completed;

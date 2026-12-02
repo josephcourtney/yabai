@@ -1147,7 +1147,7 @@ bool window_ax_observation_collect(AXUIElementRef ref, AXUIElementRef app,
     if (!observation_copy(ref,kAXTitleAttribute,CFStringGetTypeID(),started,true,&value)) goto failed;
     out->title=(CFStringRef)value; value=NULL;
     if (!observation_copy(ref,kAXParentAttribute,AXUIElementGetTypeID(),started,true,&value)) goto failed;
-    out->parent_is_application=!value || CFEqual(value,app);
+    out->parent_is_application=value && CFEqual(value,app);
     if (value) CFRelease(value); value=NULL;
     if (!observation_copy(ref,kAXMinimizedAttribute,CFBooleanGetTypeID(),started,true,&value)) goto failed;
     out->minimized=value && CFBooleanGetValue(value);
