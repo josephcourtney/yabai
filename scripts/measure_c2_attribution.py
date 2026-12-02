@@ -210,18 +210,39 @@ def stop_child(child):
                 child.wait(timeout=5)
 
 
-def wait_ready(child, binary):
-    deadline = time.monotonic()+15
+def wait_ready(child, binary, *, evidence=None):
+    started = time.monotonic()
+    deadline = started + 15
+    attempts = 0
+    last_error = None
+    phase = "identity"
+    def record(outcome):
+        if evidence is not None:
+            evidence.update(outcome=outcome, attempts=attempts,
+                elapsed_ms=round((time.monotonic()-started)*1000, 3),
+                last_probe_phase=phase, last_probe_error=last_error,
+                child_returncode=child.poll())
     while time.monotonic() < deadline:
         if child.poll() is not None:
+            record("exited")
             raise RuntimeError(f"candidate exited during startup ({child.returncode})")
+        attempts += 1
         try:
+            phase = "identity"
             check_identity(child, binary)
-            socket_query("displays", "legacy", timeout=1)
+            phase = "socket_query"
+            socket_query("displays", "legacy", timeout=min(1, max(.001, deadline-time.monotonic())))
+            record("ready")
             return
-        except (OSError, ValueError, RuntimeError, TimeoutError):
-            time.sleep(.2)
-    raise RuntimeError("candidate did not become ready; verify Accessibility permission and run manually")
+        except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+            # No raw reply, paths or arbitrary exception messages in a report.
+            last_error = {"type":type(exc).__name__, "errno":getattr(exc,"errno",None)}
+            if isinstance(exc, RuntimeError) and str(exc) in (
+                "daemon identity/isolation changed", "wrong running executable"):
+                last_error["reason"] = str(exc)
+            time.sleep(min(.2,max(0,deadline-time.monotonic())))
+    record("timeout")
+    raise RuntimeError(f"candidate did not become ready (last probe: {phase}, {last_error})")
 
 
 def check_counts(snapshot, expected):

@@ -119,13 +119,31 @@ def test_source_wiring_default_and_dedup():
     startup = source.split("bool message_loop_begin(char *socket_path)", 1)[1]
     assert "window_reconciliation_update_timer();" in startup
     tick = source.split("void window_reconciliation_tick(void)", 1)[1].split(
+        "void window_reconciliation_result(void *context)", 1
+    )[0]
+    result = source.split("void window_reconciliation_result(void *context)", 1)[1].split(
         "static void refresh_untracked_windows", 1
     )[0]
+    worker = source.split("static void reconcile_observe(struct reconcile_job *job)", 1)[1].split(
+        "void window_reconciliation_tick(void)", 1
+    )[0]
+    timer = source.split("static void window_reconciliation_update_timer(void)", 1)[1].split(
+        "static void handle_domain_config", 1
+    )[0]
     assert "g_window_reconciliation_enabled" in tick
-    assert 'string_equals(application->name, "Zen")' in tick
+    assert 'string_equals(application->name,"Zen")' in tick.replace(" ", "")
     assert "!application->is_hidden" in tick
-    assert "window_manager_find_window(&g_window_manager, wid)" in source
-    assert "WINDOW_CREATED" in tick or "queue_missing_application_windows" in tick
+    assert "__atomic_exchange_n(&g_window_reconciliation_pending, true" in timer
+    assert "dispatch_async(g_reconcile_worker" in tick
+    assert "AXUIElementCopyAttributeValues" in worker
+    assert "g_window_manager" not in worker
+    assert "WINDOW_RECONCILE_RESULT" in worker
+    assert "reconcile_accept(" in result
+    assert "window_manager_find_window(&g_window_manager,job->items[i].id)" in result
+    assert "EVENT_HANDLER_WINDOW_CREATED" in result
+    assert "reconcile_job_dispose(job)" in result
+    assert "__atomic_store_n(&g_window_reconciliation_pending,false" in result
+    assert "window_reconciliation_result(context);" in handler
     assert "if (existing_window) { CFRelease(context); return; }" in handler
     assert "window_manager_should_manage_window(window)" in handler
     assert "space_manager_tile_window_on_space" in handler

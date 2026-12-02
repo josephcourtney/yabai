@@ -1,6 +1,7 @@
 """Local read-only diagnostic foundation smoke and preliminary profile attribution."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import time
 
 from diagnostic_capture import compare, invoke, private_write
+from startup_evidence import StartupEvidence
 from measure_c2_attribution import (ROOT, DOMAINS, command, inspect_idle, verify,
     wait_ready, check_identity, stop_child, socket_query, cli_query)
 from measure_c0_baseline import config_snapshot, count_reply, distribution, write_private
@@ -34,10 +36,13 @@ def main():
     report = {"schema":1,"status":"incomplete","checkout":ref,"binary_sha256":digest,
               "cases":{},"profiles":{},"structural_violations":None}
     write_private(output, report)
+    startup = report["startup"] = {}
     child = subprocess.Popen([str(binary),"--config",str(ROOT/"scripts/qualification.yabairc")],
-                             cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                             cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                             env={**os.environ, "YABAI_QUAL_STARTUP_TRACE":"1"})
+    capture = StartupEvidence(child.stderr)
     try:
-        wait_ready(child,binary)
+        wait_ready(child,binary,evidence=startup)
         def query(*tokens):
             check_identity(child,binary)
             return invoke([str(binary),"-m","diagnostics",*tokens])
@@ -145,6 +150,7 @@ def main():
         return 1
     finally:
         stop_child(child)
+        startup["daemon_stderr"] = capture.finish()
         write_private(output,report)
     print(f"Diagnostic foundation smoke measured: {output}")
     return 0

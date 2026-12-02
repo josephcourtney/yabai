@@ -290,6 +290,17 @@ static void parse_arguments(int argc, char **argv)
 }
 
 #ifndef TESTS
+// Qualification-only allowlisted startup progress; never emit window titles,
+// application names, configuration paths, or raw API arguments.
+static void startup_stage(const char *stage)
+{
+    const char *enabled=getenv("YABAI_QUAL_STARTUP_TRACE");
+    if (enabled && string_equals(enabled,"1")) {
+        fprintf(stderr,"YABAI_STARTUP_STAGE %s\n",stage);
+        fflush(stderr);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if(argc>3 && string_equals(argv[1],"--ipc-profile") && string_equals(argv[2],"-m")) {
@@ -300,18 +311,22 @@ int main(int argc, char **argv)
         parse_arguments(argc, argv);
     }
 
+    startup_stage("root_check");
     if (is_root()) {
         require("yabai: running as root is not allowed! abort..\n");
     }
 
+    startup_stage("accessibility_check");
     if (!ax_privilege()) {
         require("yabai: could not access accessibility features! abort..\n");
     }
 
+    startup_stage("space_mode_check");
     if (!(SLSGetSpaceManagementMode(SLSMainConnectionID()) == 1)) {
         require("yabai: 'display has separate spaces' is disabled! abort..\n");
     }
 
+    startup_stage("storage_init");
     if (!ts_init(MEGABYTES(8))) {
         error("yabai: could not allocate temporary storage! abort..\n");
     }
@@ -320,26 +335,32 @@ int main(int argc, char **argv)
         error("yabai: could not allocate event signal storage! abort..\n");
     }
 
+    startup_stage("lock");
     if (!configure_settings_and_acquire_lock()) {
         error("yabai: could not acquire lock-file! abort..\n");
     }
 
+    startup_stage("event_loop_init");
     if (!event_loop_begin(&g_event_loop)) {
         error("yabai: could not start event loop! abort..\n");
     }
 
+    startup_stage("workspace_init");
     if (!workspace_event_handler_begin(&g_workspace_context)) {
         error("yabai: could not start workspace context! abort..\n");
     }
 
+    startup_stage("process_manager_init");
     if (!process_manager_begin(&g_process_manager)) {
         error("yabai: could not start process manager! abort..\n");
     }
 
+    startup_stage("display_manager_init");
     if (!display_manager_begin(&g_display_manager)) {
         error("yabai: could not start display manager! abort..\n");
     }
 
+    startup_stage("mouse_handler_init");
     if (!mouse_handler_begin(&g_mouse_state, MOUSE_EVENT_MASK)) {
         error("yabai: could not start mouse handler! abort..\n");
     }
@@ -381,26 +402,34 @@ int main(int argc, char **argv)
         connection_register_notification(804);
     }
 
+    startup_stage("window_manager_init");
     window_manager_init(&g_window_manager);
     bool manage;
     if (read_config_manage_setting(g_config_file, sizeof(g_config_file), &manage)) {
         g_window_manager.manage = manage;
     }
+    startup_stage("space_manager_begin");
     space_manager_begin(&g_space_manager);
+    startup_stage("window_manager_begin");
     window_manager_begin(&g_space_manager, &g_window_manager);
 
     if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
         update_window_notifications();
     }
 
+    startup_stage("message_loop_begin");
     if (!message_loop_begin(g_socket_file)) {
         error("yabai: could not start message loop! abort..\n");
     }
 
+    startup_stage("diagnostics_init");
     diag_init();
+    startup_stage("event_loop_activate");
     event_loop_activate(&g_event_loop);
+    startup_stage("config_exec");
     exec_config_file(g_config_file, sizeof(g_config_file));
 
+    startup_stage("run_loop");
     [NSApp run];
 
     return 0;
