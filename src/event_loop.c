@@ -206,11 +206,22 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta
 // The owner issues exclusively detached observer jobs; a retained process
 // witnesses the incarnation. Workers never access registered model objects.
 #define APPLICATION_OBSERVER_CAP 64
+#define APPLICATION_INITIAL_CAP 16
+#include "misc/reconcile_observation.h"
+struct application_initial_window {
+    AXUIElementRef ref;
+    uint32_t id;
+    struct window_ax_observation observation;
+};
 struct application_observer_job {
     struct process *process;
     struct application *application;
     uint64_t started,wall,cpu;
     bool ready;
+    bool initial_requested,initial_complete;
+    uint64_t initial_started,initial_wall,initial_cpu,initial_revision,initial_epoch;
+    unsigned initial_count;
+    struct application_initial_window initial[APPLICATION_INITIAL_CAP];
 };
 static struct application_observer_job *application_observer_pending[APPLICATION_OBSERVER_CAP];
 static dispatch_queue_t application_observer_worker,application_retire_worker;
@@ -225,6 +236,91 @@ static uint64_t application_observer_submitted,application_observer_completed,
     application_observer_admitted,application_observer_failed,application_observer_stale,
     application_observer_deferred,application_retire_submitted,application_retire_completed,
     application_retire_inline;
+static uint64_t application_initial_submitted,application_initial_completed,
+    application_initial_applied,application_initial_fallback,application_initial_windows,
+    application_initial_collection_failed,application_initial_stale,application_initial_inventory_mismatch;
+static bool creation_server_owner(uint32_t id,pid_t expected);
+static uint32_t *window_manager_existing_application_window_list(struct application *application,int *window_count);
+
+static void application_initial_dispose(struct application_observer_job *job)
+{
+    for(unsigned i=0;i<job->initial_count;++i) {
+        window_ax_observation_dispose(&job->initial[i].observation);
+        CFRelease(job->initial[i].ref);
+    }
+    job->initial_count=0;
+}
+
+static void application_initial_observe(struct application_observer_job *job)
+{
+    uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    AXUIElementRef app=NULL;
+    CFArrayRef list=NULL;
+    CFIndex count=0;
+    if(__atomic_load_n(&job->process->terminated,__ATOMIC_ACQUIRE) ||
+       !reconcile_before(started,job->initial_started,RECONCILE_BUDGET_NS)) goto done;
+    // Do not mutate the observer-owned AX element's timeout.
+    app=AXUIElementCreateApplication(job->application->pid);
+    if(!app || AXUIElementSetMessagingTimeout(app,.15f)!=kAXErrorSuccess ||
+       AXUIElementGetAttributeValueCount(app,kAXWindowsAttribute,&count)!=kAXErrorSuccess ||
+       count<1 || count>APPLICATION_INITIAL_CAP ||
+       !reconcile_before(diag_now(),job->initial_started,RECONCILE_BUDGET_NS)) goto done;
+    if(AXUIElementCopyAttributeValues(app,kAXWindowsAttribute,0,count,&list)!=kAXErrorSuccess ||
+       !list || CFGetTypeID(list)!=CFArrayGetTypeID() || CFArrayGetCount(list)!=count) goto done;
+    for(CFIndex i=0;i<count;++i) {
+        if(!reconcile_before(diag_now(),job->initial_started,RECONCILE_BUDGET_NS) ||
+           __atomic_load_n(&job->process->terminated,__ATOMIC_ACQUIRE)) goto done;
+        AXUIElementRef ref=(AXUIElementRef)CFArrayGetValueAtIndex(list,i);
+        uint32_t id=0;
+        if(!ref || CFGetTypeID(ref)!=AXUIElementGetTypeID() ||
+           _AXUIElementGetWindow(ref,&id)!=kAXErrorSuccess || !id) goto done;
+        for(unsigned j=0;j<job->initial_count;++j) if(job->initial[j].id==id) goto done;
+        struct application_initial_window *w=&job->initial[job->initial_count++];
+        w->ref=(AXUIElementRef)CFRetain(ref); w->id=id;
+        if(!window_ax_observation_collect(ref,job->application->ref,id,job->application->pid,
+            job->initial_started,&w->observation)) goto done;
+    }
+    // A partial list is never admitted as a complete initial inventory.
+    job->initial_complete=reconcile_before(diag_now(),job->initial_started,RECONCILE_BUDGET_NS);
+done:
+    if(list) CFRelease(list);
+    if(app) CFRelease(app);
+    job->initial_wall=diag_elapsed(started,diag_now());
+    job->initial_cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    event_loop_post(&g_event_loop,APPLICATION_OBSERVER_RESULT,job,0);
+}
+
+static bool application_initial_accept(struct application_observer_job *job)
+{
+    struct application *app=job->application;
+    if(!job->initial_complete) {
+        ++application_initial_collection_failed; return false;
+    }
+    // The completion dispatch itself increments the global revision once.
+    if(g_reconcile_metadata_revision-job->initial_revision!=1 ||
+       job->initial_epoch!=diag_epoch || g_mission_control_mode ||
+       app->is_hidden || buf_len(g_window_manager.rules) ||
+       g_window_manager.window_origin_mode!=WINDOW_ORIGIN_DEFAULT ||
+       !reconcile_before(diag_now(),job->initial_started,RECONCILE_RESULT_AGE_NS)) {
+        ++application_initial_stale; return false;
+    }
+    int count=0;
+    uint32_t *ids=window_manager_existing_application_window_list(app,&count);
+    if(!ids || count!=(int)job->initial_count) {
+        ++application_initial_inventory_mismatch; return false;
+    }
+    for(unsigned i=0;i<job->initial_count;++i) {
+        uint32_t id=job->initial[i].id;
+        unsigned hits=0;
+        for(int j=0;j<count;++j) if(ids[j]==id) ++hits;
+        if(hits!=1 || window_manager_find_window(&g_window_manager,id) ||
+           !creation_server_owner(id,app->pid)) {
+            ++application_initial_inventory_mismatch; return false;
+        }
+    }
+    return true;
+}
+
 
 static void application_launch_retry(struct process *process)
 {
@@ -276,7 +372,8 @@ static EVENT_HANDLER(APPLICATION_OBSERVER_RETIRED)
     free(timing);
 }
 
-static void application_admit(struct process *process,struct application *application);
+static void application_admit(struct process *process,struct application *application,
+    struct application_observer_job *job);
 
 static void application_observer_submit(struct process *process)
 {
@@ -319,25 +416,43 @@ static EVENT_HANDLER(APPLICATION_OBSERVER_RESULT)
     for(unsigned i=0;i<APPLICATION_OBSERVER_CAP;++i)
         if(application_observer_pending[i]==job) { slot=i; break; }
     if(slot==APPLICATION_OBSERVER_CAP) abort();
-    application_observer_pending[slot]=NULL;
-    ++application_observer_completed;
     bool current=!__atomic_load_n(&process->terminated,__ATOMIC_ACQUIRE) &&
         !window_manager_find_application(&g_window_manager,process->pid) &&
         psn_equals(&process->psn,&application->psn) && process->pid==application->pid;
-    if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_OBSERVER_WORKER,job->wall,job->cpu,
-        diag_elapsed(job->started,diag_now()),0,!current?2:job->ready?0:1);
+    if(!job->initial_requested) {
+        if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_OBSERVER_WORKER,job->wall,job->cpu,
+            diag_elapsed(job->started,diag_now()),0,!current?2:job->ready?0:1);
+        if(current && job->ready && !application_is_hidden(application) &&
+           !buf_len(g_window_manager.rules) && g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT &&
+           !g_mission_control_mode) {
+            job->initial_requested=true;
+            job->initial_started=diag_now();
+            job->initial_revision=g_reconcile_metadata_revision;
+            job->initial_epoch=diag_epoch;
+            ++application_initial_submitted;
+            dispatch_async(application_observer_worker,^{ application_initial_observe(job); });
+            return;
+        }
+    } else {
+        ++application_initial_completed;
+        if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_INITIAL_WORKER,job->initial_wall,job->initial_cpu,
+            diag_elapsed(job->initial_started,diag_now()),0,!current?2:job->initial_complete?0:1);
+    }
+    application_observer_pending[slot]=NULL;
+    ++application_observer_completed;
     if(current && job->ready) {
         ++application_observer_admitted;
         application->is_hidden=application_is_hidden(application);
         application->observer_async=true;
         application_attach_observer(application);
-        application_admit(process,application);
+        application_admit(process,application,job);
     } else {
         bool retry=current && application->ax_retry;
         if(!current) ++application_observer_stale; else ++application_observer_failed;
         application_retire(application);
         if(retry) application_launch_retry(process);
     }
+    application_initial_dispose(job);
     process_destroy(process);
     free(job);
 }
@@ -416,7 +531,8 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
         application_observer_submit(process);
 }
 
-static void application_admit(struct process *process,struct application *application)
+static void application_admit(struct process *process,struct application *application,
+    struct application_observer_job *job)
 {
     if (window_manager_find_lost_front_switched_event(&g_window_manager, process->pid)) {
         event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, 0);
@@ -427,8 +543,26 @@ static void application_admit(struct process *process,struct application *applic
     window_manager_add_application(&g_window_manager, application);
     event_signal_push(SIGNAL_APPLICATION_LAUNCHED, application);
 
-    int window_count;
-    struct window **window_list = window_manager_add_application_windows(&g_space_manager, &g_window_manager, application, &window_count);
+    int window_count=0;
+    struct window **window_list=NULL;
+    if(job->initial_requested && application_initial_accept(job)) {
+        ++application_initial_applied;
+        window_list=ts_alloc_list(struct window *,job->initial_count);
+        for(unsigned i=0;i<job->initial_count;++i) {
+            struct application_initial_window *candidate=&job->initial[i];
+            struct window *window=window_create_with_observation(application,
+                (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&candidate->observation);
+            window->creation_path=WINDOW_CREATION_INITIAL_PREPARED;
+            struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,true);
+            if(registered) {
+                window_list[window_count++]=registered;
+                ++application_initial_windows;
+            }
+        }
+    } else {
+        if(job->initial_requested) ++application_initial_fallback;
+        window_list=window_manager_add_application_windows(&g_space_manager,&g_window_manager,application,&window_count);
+    }
     uint32_t prev_window_id = g_window_manager.focused_window_id;
 
     uint64_t sid;

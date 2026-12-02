@@ -12,7 +12,7 @@ def test_application_observer_worker_only_prepares_detached_application():
     assert "application_prepare_observer(job->application)" in submit
     assert "application_attach_observer" not in submit
     assert "process->terminated" in result and "psn_equals" in result
-    assert result.index("application_attach_observer(application)")<result.index("application_admit(process,application)")
+    assert result.index("application_attach_observer(application)")<result.index("application_admit(process,application,job)")
     assert "process_destroy(process)" in result
 
 def test_detach_before_retirement_and_dead_window_cleanup():
@@ -57,3 +57,16 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     assert "qualification_recovery.pid" in diag
     assert "qualification recovery requires isolated fixture Space" in diag
     assert "if(registered) qualification_recovery_note(app,candidate->id);" in msg
+
+def test_initial_discovery_uses_bounded_complete_inventory_and_legacy_fallback():
+    worker=EV.split("static void application_initial_observe(",1)[1].split("static bool application_initial_accept(",1)[0]
+    accept=EV.split("static bool application_initial_accept(",1)[1].split("static void application_launch_retry(",1)[0]
+    admit=EV.split("static void application_admit(struct process *process,struct application *application,\n    struct application_observer_job *job)\n{",1)[1].split("static uint64_t open_menu_count",1)[0]
+    assert "count>APPLICATION_INITIAL_CAP" in worker
+    assert "CFArrayGetCount(list)!=count" in worker and "window_ax_observation_collect" in worker
+    assert "job->initial_complete" in worker and "application_initial_dispose(job)" in EV
+    assert "g_reconcile_metadata_revision-job->initial_revision!=1" in accept
+    assert "window_manager_existing_application_window_list" in accept
+    assert "hits!=1" in accept and "creation_server_owner" in accept
+    assert "WINDOW_CREATION_INITIAL_PREPARED" in admit
+    assert "window_manager_add_application_windows" in admit

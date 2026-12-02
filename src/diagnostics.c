@@ -116,6 +116,7 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_APPLICATION_OBSERVER_WORKER: return "application_observer_worker";
             case DIAG_APPLICATION_RETIRE_WORKER: return "application_retire_worker";
             case DIAG_WINDOW_CREATION_WORKER: return "window_creation_worker";
+            case DIAG_APPLICATION_INITIAL_WORKER: return "application_initial_worker";
             case DIAG_RECONCILE_PREPARE: return "reconcile_worker_prepare";
             default: return "unknown_api";
         }
@@ -319,7 +320,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu,\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"initial_discovery\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"windows\":%llu,\"collection_failed\":%llu,\"stale\":%llu,\"inventory_mismatch\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu,\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -345,6 +346,10 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)application_observer_stale,(unsigned long long)application_observer_deferred,
         (unsigned long long)application_retire_submitted,(unsigned long long)application_retire_completed,
         (unsigned long long)application_retire_inline,
+        (unsigned long long)application_initial_submitted,(unsigned long long)application_initial_completed,
+        (unsigned long long)application_initial_applied,(unsigned long long)application_initial_fallback,
+        (unsigned long long)application_initial_windows,(unsigned long long)application_initial_collection_failed,
+        (unsigned long long)application_initial_stale,(unsigned long long)application_initial_inventory_mismatch,
         (unsigned long long)window_creation_submitted,(unsigned long long)window_creation_completed,
         (unsigned long long)window_creation_applied,(unsigned long long)window_creation_fallback,
         (unsigned long long)window_creation_discarded,(unsigned long long)window_creation_inline,
