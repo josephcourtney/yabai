@@ -2690,6 +2690,190 @@ static EVENT_HANDLER(WINDOW_RECONCILE_RESULT)
     window_reconciliation_result(context);
 }
 
+// Diagnostic-only, read-only settle worker. All AX writes retain owner
+// ordering. Jobs carry retained AX references and copied identities only.
+struct layout_effect_job {
+    AXUIElementRef ref;
+    pid_t pid;
+    uint32_t wid;
+    uint64_t token,serial,epoch,sid,started,sampled,wall,cpu;
+    CGRect ax,cg;
+    bool observed;
+};
+static dispatch_queue_t layout_effect_worker;
+static struct layout_effect_job *layout_effect_pending;
+static uint64_t layout_effect_serial,layout_effect_last_pump;
+static uint64_t layout_effect_submitted,layout_effect_completed,layout_effect_stale,
+    layout_effect_matched,layout_effect_diverged,layout_effect_unobservable,layout_effect_write_errors;
+
+static struct layout_effect_frame layout_effect_rect(CGRect r)
+{
+    return (struct layout_effect_frame){r.origin.x,r.origin.y,r.size.width,r.size.height};
+}
+
+static void layout_effect_invalidate(struct window *w)
+{
+    if(!diag_owner) return;
+    if(w->layout_effect.state!=LAYOUT_EFFECT_NONE)
+        w->layout_effect.state=LAYOUT_EFFECT_SUPERSEDED;
+}
+
+static void layout_effect_begin(struct window *w,CGRect target)
+{
+    layout_effect_invalidate(w);
+    if(!diag_owner || diag_level()<DIAG_STANDARD || g_window_manager.window_animation_duration ||
+       g_mission_control_mode || g_mouse_state.current_action!=MOUSE_MODE_NONE ||
+       g_mouse_state.preview_resize_active || !layout_effect_valid(layout_effect_rect(target))) return;
+    w->layout_effect=(struct window_layout_effect){.serial=++layout_effect_serial,
+        .epoch=diag_epoch,.target=target,.state=LAYOUT_EFFECT_PENDING};
+    if(!layout_effect_serial) abort();
+}
+
+static void layout_effect_write(struct window *w,unsigned index,AXError status)
+{
+    if(!diag_owner || w->layout_effect.state!=LAYOUT_EFFECT_PENDING || w->layout_effect.started) return;
+    w->layout_effect.attempted|=1u<<index;
+    w->layout_effect.status[index]=status;
+    if(status!=kAXErrorSuccess) ++layout_effect_write_errors;
+}
+
+static void layout_effect_end(struct window *w)
+{
+    if(diag_owner && w->layout_effect.state==LAYOUT_EFFECT_PENDING && !w->layout_effect.started)
+        w->layout_effect.started=diag_now();
+}
+
+static bool layout_effect_scope(struct window *w,struct view **out)
+{
+    if(!w || !w->application || w->application->is_hidden ||
+       window_check_flag(w,WINDOW_MINIMIZE|WINDOW_FULLSCREEN|WINDOW_FLOAT|WINDOW_STICKY) ||
+       g_mission_control_mode || g_mouse_state.current_action!=MOUSE_MODE_NONE ||
+       g_mouse_state.preview_resize_active || g_window_manager.window_animation_duration) return false;
+    struct view *v=window_manager_find_managed_window(&g_window_manager,w);
+    if(!v || v->layout!=VIEW_BSP || !space_is_visible(v->sid)) return false;
+    struct window_node *n=view_find_window_node(v,w->id);
+    if(!n || n->zoom || n->window_count!=1) return false;
+    struct layout_effect_frame target={n->area.x,n->area.y,n->area.w,n->area.h};
+    if(!layout_effect_equal(target,layout_effect_rect(w->layout_effect.target))) return false;
+    *out=v;
+    return true;
+}
+
+static bool layout_effect_ax_frame(AXUIElementRef ref,CGRect *out)
+{
+    CFTypeRef p=NULL,s=NULL;
+    bool ok=AXUIElementCopyAttributeValue(ref,kAXPositionAttribute,&p)==kAXErrorSuccess &&
+        p && CFGetTypeID(p)==AXValueGetTypeID() && AXValueGetValue(p,kAXValueTypeCGPoint,&out->origin) &&
+        AXUIElementCopyAttributeValue(ref,kAXSizeAttribute,&s)==kAXErrorSuccess &&
+        s && CFGetTypeID(s)==AXValueGetTypeID() && AXValueGetValue(s,kAXValueTypeCGSize,&out->size);
+    if(p) CFRelease(p);
+    if(s) CFRelease(s);
+    return ok && layout_effect_valid(layout_effect_rect(*out));
+}
+
+static bool layout_effect_cg_frame(struct layout_effect_job *job)
+{
+    CFArrayRef list=CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,job->wid);
+    if(!list) return false;
+    bool ok=false;
+    for(CFIndex i=0;i<CFArrayGetCount(list);++i) {
+        CFDictionaryRef d=CFArrayGetValueAtIndex(list,i);
+        if(!d||CFGetTypeID(d)!=CFDictionaryGetTypeID()) continue;
+        CFNumberRef id=CFDictionaryGetValue(d,kCGWindowNumber),pid=CFDictionaryGetValue(d,kCGWindowOwnerPID);
+        CFDictionaryRef bounds=CFDictionaryGetValue(d,kCGWindowBounds);
+        int64_t actual=0,owner=0;
+        if(id&&pid&&bounds&&CFGetTypeID(id)==CFNumberGetTypeID()&&CFGetTypeID(pid)==CFNumberGetTypeID()&&
+           CFGetTypeID(bounds)==CFDictionaryGetTypeID()&&CFNumberGetValue(id,kCFNumberSInt64Type,&actual)&&
+           CFNumberGetValue(pid,kCFNumberSInt64Type,&owner)&&actual==job->wid&&owner==job->pid) {
+            ok=CGRectMakeWithDictionaryRepresentation(bounds,&job->cg)&&layout_effect_valid(layout_effect_rect(job->cg));
+            break;
+        }
+    }
+    CFRelease(list);
+    return ok;
+}
+
+static void layout_effect_observe(struct layout_effect_job *job)
+{
+    uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    uint32_t id=0; pid_t pid=0;
+    job->observed=_AXUIElementGetWindow(job->ref,&id)==kAXErrorSuccess && id==job->wid &&
+        AXUIElementGetPid(job->ref,&pid)==kAXErrorSuccess && pid==job->pid &&
+        layout_effect_ax_frame(job->ref,&job->ax) && layout_effect_cg_frame(job) &&
+        _AXUIElementGetWindow(job->ref,&id)==kAXErrorSuccess && id==job->wid;
+    job->sampled=diag_now();
+    job->wall=diag_elapsed(started,job->sampled);
+    job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    event_loop_post(&g_event_loop,LAYOUT_EFFECT_RESULT,job,0);
+}
+
+static void layout_effect_pump(void)
+{
+    if(diag_level()<DIAG_STANDARD || layout_effect_pending) return;
+    uint64_t now=diag_now();
+    if(diag_elapsed(layout_effect_last_pump,now)<UINT64_C(50000000) && layout_effect_last_pump) return;
+    layout_effect_last_pump=now;
+    struct window *candidate=NULL;
+    struct view *candidate_view=NULL;
+    table_for(struct window *w,g_window_manager.window,{
+        struct window_layout_effect *e=&w->layout_effect;
+        if(e->state!=LAYOUT_EFFECT_PENDING || !e->started) continue;
+        if(now<e->started || now-e->started>=LAYOUT_EFFECT_DEADLINE_NS) {
+            e->state=LAYOUT_EFFECT_UNOBSERVABLE; ++layout_effect_unobservable; continue;
+        }
+        if(now-e->started<LAYOUT_EFFECT_SETTLE_NS ||
+           (e->last_ns && now-e->last_ns<LAYOUT_EFFECT_SETTLE_NS)) continue;
+        struct view *v=NULL;
+        if(e->epoch!=diag_epoch || !layout_effect_scope(w,&v)) {
+            e->state=LAYOUT_EFFECT_SUPERSEDED; ++layout_effect_stale; continue;
+        }
+        if(!candidate || e->serial<candidate->layout_effect.serial) { candidate=w; candidate_view=v; }
+    })
+    if(!candidate) return;
+    if(!layout_effect_worker) layout_effect_worker=dispatch_queue_create("yabai.layout.readback",DISPATCH_QUEUE_SERIAL);
+    struct layout_effect_job *job=layout_effect_worker?calloc(1,sizeof(*job)):NULL;
+    if(!job) return;
+    job->ref=(AXUIElementRef)CFRetain(candidate->ref);
+    job->pid=candidate->application->pid; job->wid=candidate->id; job->token=candidate->event_token;
+    job->serial=candidate->layout_effect.serial; job->epoch=diag_epoch;
+    job->sid=candidate_view->sid; job->started=now;
+    layout_effect_pending=job; ++layout_effect_submitted;
+    dispatch_async(layout_effect_worker,^{ layout_effect_observe(job); });
+}
+
+static EVENT_HANDLER(LAYOUT_EFFECT_RESULT)
+{
+    struct layout_effect_job *job=context;
+    if(layout_effect_pending!=job) abort();
+    layout_effect_pending=NULL; ++layout_effect_completed;
+    struct window *w=window_manager_find_window(&g_window_manager,job->wid);
+    struct view *v=NULL;
+    enum layout_effect_state result=LAYOUT_EFFECT_SUPERSEDED;
+    if(diag_level()>=DIAG_STANDARD && w && w->ref==job->ref &&
+       w->application->pid==job->pid && w->layout_effect.state==LAYOUT_EFFECT_PENDING &&
+       layout_effect_scope(w,&v) &&
+       layout_effect_current(job->token,w->event_token,job->serial,w->layout_effect.serial,
+            job->epoch,diag_epoch,job->sid,v->sid)) {
+        struct window_layout_effect *e=&w->layout_effect;
+        uint64_t now=diag_now();
+        result=layout_effect_classify(layout_effect_rect(e->target),layout_effect_rect(job->ax),
+            layout_effect_rect(job->cg),layout_effect_rect(e->last),job->observed,e->previous_valid,
+            now,e->started,e->last_ns);
+        e->previous_valid=job->observed&&layout_effect_equal(layout_effect_rect(job->ax),layout_effect_rect(job->cg));
+        e->last=job->ax; e->last_ns=job->sampled; e->state=result;
+        if(result==LAYOUT_EFFECT_MATCH) ++layout_effect_matched;
+        if(result==LAYOUT_EFFECT_DIVERGED) ++layout_effect_diverged;
+        if(result==LAYOUT_EFFECT_UNOBSERVABLE) ++layout_effect_unobservable;
+    } else {
+        ++layout_effect_stale;
+        if(w && w->event_token==job->token && w->layout_effect.serial==job->serial &&
+           w->layout_effect.state==LAYOUT_EFFECT_PENDING) w->layout_effect.state=result;
+    }
+    if(diag_level()>=DIAG_STANDARD) diag_record(DIAG_API,DIAG_LAYOUT_EFFECT_WORKER,job->wall,job->cpu,
+        diag_elapsed(job->started,diag_now()),0,result);
+    CFRelease(job->ref); free(job);
+}
+
 static EVENT_HANDLER(DIAGNOSTIC_TICK)
 {
     __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);

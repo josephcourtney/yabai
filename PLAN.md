@@ -146,3 +146,6 @@ Record completed milestones only with reproducible evidence; source presence, bu
 - [ ] P0.4: qualify bounded initial inventory preparation, off-owner ordinary AX identity resolution and scoped title invalidation; preserve exact missed-notification recovery witness. Individual window observer subscriptions, AX layout effects, focus convergence and repeated lifecycle race qualification remain separately gated.
 
 - [ ] P0.4 focus cache correction and explicit focus-authority diagnostics source implemented; native cross-display and same-display qualification pending. No forced windowless focus or synthetic desktop click.
+
+- [x] P0.4 functional baseline 0472a81 (six fixture phases, exact recovery and initial prepared metadata; ordinary prepared path and performance not accepted).
+- [ ] P0.5a typed frame-write results and bounded read-only settlement worker: source implemented, native verification pending. Async write arbitration remains pending.

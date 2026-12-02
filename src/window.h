@@ -89,6 +89,16 @@ enum window_creation_path {
     WINDOW_CREATION_RECONCILED, WINDOW_CREATION_INLINE, WINDOW_CREATION_INITIAL_PREPARED
 };
 
+#include "misc/layout_effect.h"
+struct window_layout_effect {
+    uint64_t serial,epoch,started,last_ns;
+    CGRect target,last;
+    int status[5]; // EUI disable, size, position, size, EUI restore
+    unsigned attempted;
+    enum layout_effect_state state;
+    bool previous_valid;
+};
+
 struct window
 {
     struct application *application;
@@ -103,6 +113,7 @@ struct window
     CFStringRef subrole;
     CFStringRef title;
     CGRect frame;
+    struct window_layout_effect layout_effect;
     CGRect windowed_frame;
     // Lower bounds learned from repeated, delayed AX observations during
     // live BSP gestures. Zero means the minimum is not yet established.

@@ -480,6 +480,7 @@ enum window_op_error window_manager_resize_window_relative(struct window_manager
 
 void window_manager_move_window(struct window *window, float x, float y)
 {
+    layout_effect_invalidate(window);
     CGPoint position = CGPointMake(x, y);
     CFTypeRef position_ref = AXValueCreate(kAXValueTypeCGPoint, (void *) &position);
     if (!position_ref) return;
@@ -490,6 +491,7 @@ void window_manager_move_window(struct window *window, float x, float y)
 
 void window_manager_resize_window(struct window *window, float width, float height)
 {
+    layout_effect_invalidate(window);
     CGSize size = CGSizeMake(width, height);
     CFTypeRef size_ref = AXValueCreate(kAXValueTypeCGSize, (void *) &size);
     if (!size_ref) return;
@@ -809,27 +811,22 @@ void window_manager_set_window_frame(struct window *window, float x, float y, fl
     // track changes to the window frame in real-time without delay.
     //
 
-    AX_ENHANCED_UI_WORKAROUND(window->application->ref, {
-        CGPoint position = CGPointMake(x, y);
-        CFTypeRef position_ref = AXValueCreate(kAXValueTypeCGPoint, (void *) &position);
-
-        CGSize size = CGSizeMake(width, height);
-        CFTypeRef size_ref = AXValueCreate(kAXValueTypeCGSize, (void *) &size);
-
-        // NOTE(asmvik): Due to macOS constraints (visible screen-area), we might need to resize the window *before* moving it.
-        if (size_ref) diag_ax_set(window->ref, kAXSizeAttribute, size_ref);
-
-        if (position_ref) {
-            diag_ax_set(window->ref, kAXPositionAttribute, position_ref);
-            CFRelease(position_ref);
-        }
-
-        // NOTE(asmvik): Due to macOS constraints (visible screen-area), we might need to resize the window *after* moving it.
-        if (size_ref) {
-            diag_ax_set(window->ref, kAXSizeAttribute, size_ref);
-            CFRelease(size_ref);
-        }
-    });
+    // Same legacy size-position-size sequence and enhanced-UI restoration,
+    // with explicit per-call status rather than treating submission as success.
+    layout_effect_begin(window,CGRectMake(x,y,width,height));
+    bool eui=ax_enhanced_userinterface(window->application->ref);
+    if(eui) layout_effect_write(window,0,diag_ax_set(window->application->ref,kAXEnhancedUserInterface,kCFBooleanFalse));
+    CGPoint position=CGPointMake(x,y);
+    CGSize size=CGSizeMake(width,height);
+    CFTypeRef position_ref=AXValueCreate(kAXValueTypeCGPoint,&position);
+    CFTypeRef size_ref=AXValueCreate(kAXValueTypeCGSize,&size);
+    layout_effect_write(window,1,size_ref?diag_ax_set(window->ref,kAXSizeAttribute,size_ref):kAXErrorFailure);
+    layout_effect_write(window,2,position_ref?diag_ax_set(window->ref,kAXPositionAttribute,position_ref):kAXErrorFailure);
+    layout_effect_write(window,3,size_ref?diag_ax_set(window->ref,kAXSizeAttribute,size_ref):kAXErrorFailure);
+    if(position_ref) CFRelease(position_ref);
+    if(size_ref) CFRelease(size_ref);
+    if(eui) layout_effect_write(window,4,diag_ax_set(window->application->ref,kAXEnhancedUserInterface,kCFBooleanTrue));
+    layout_effect_end(window);
 }
 
 // A live resize must not expose the three separate AX writes used by the

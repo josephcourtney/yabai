@@ -2,7 +2,7 @@
 #define DIAG_WINDOW_CAP 1024
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
-struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; };
+struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
 struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
@@ -61,7 +61,7 @@ static void diag_capture(struct diag_snapshot *s)
             .observer_async=w->application && w->application->observer_async,
             .creation_path=w->creation_path,
             .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
-            .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum});
+            .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum,.effect=w->layout_effect});
     })
     table_for (struct view *v,g_space_manager.view,{
         if(s->views>=DIAG_VIEW_CAP) { s->truncated=true; break; }
@@ -117,6 +117,7 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_APPLICATION_RETIRE_WORKER: return "application_retire_worker";
             case DIAG_WINDOW_CREATION_WORKER: return "window_creation_worker";
             case DIAG_APPLICATION_INITIAL_WORKER: return "application_initial_worker";
+            case DIAG_LAYOUT_EFFECT_WORKER: return "layout_effect_readback";
             case DIAG_RECONCILE_PREPARE: return "reconcile_worker_prepare";
             default: return "unknown_api";
         }
@@ -154,7 +155,15 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
         if(isfinite(w->minimum.width)&&isfinite(w->minimum.height))
             fprintf(rsp,"[%.6f,%.6f]",w->minimum.width,w->minimum.height);
         else fputs("null",rsp);
-        fputc('}',rsp);
+        const struct window_layout_effect *e=&w->effect;
+        fprintf(rsp,",\"layout_effect\":{\"serial\":%llu,\"epoch\":%llu,\"state\":%u,\"started_ns\":%llu,\"sample_ns\":%llu,\"attempted\":%u,\"ax_status\":[%d,%d,%d,%d,%d],\"target\":",
+            (unsigned long long)e->serial,(unsigned long long)e->epoch,e->state,
+            (unsigned long long)e->started,(unsigned long long)e->last_ns,e->attempted,
+            e->status[0],e->status[1],e->status[2],e->status[3],e->status[4]);
+        if(e->serial) diag_print_frame(rsp,e->target); else fputs("null",rsp);
+        fputs(",\"last_agreed_sample\":",rsp);
+        if(e->previous_valid) diag_print_frame(rsp,e->last); else fputs("null",rsp);
+        fputs("}}",rsp);
     }
     fputs("],\"views\":[",rsp);
     for(unsigned i=0;i<s->views;++i) {
@@ -194,6 +203,7 @@ static void diag_periodic(void)
 }
 static void diag_trigger(unsigned type)
 {
+    layout_effect_pump();
     // Cheap bounded check at a settled owner boundary; bursts coalesce into the
     // next eligible event or periodic tick. This is structural only.
     switch(type) {
@@ -343,7 +353,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"initial_discovery\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"windows\":%llu,\"collection_failed\":%llu,\"stale\":%llu,\"inventory_mismatch\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu,\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"initial_discovery\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"windows\":%llu,\"collection_failed\":%llu,\"stale\":%llu,\"inventory_mismatch\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu,\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu},\"layout_effects\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"matched\":%llu,\"diverged\":%llu,\"unobservable\":%llu,\"write_errors\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -380,6 +390,10 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)window_creation_collection_failed,(unsigned long long)window_creation_revision_stale,
         (unsigned long long)window_creation_context_stale,(unsigned long long)window_creation_identity_failed,
         (unsigned long long)window_creation_identity_inline,
+        (unsigned long long)layout_effect_submitted,(unsigned long long)layout_effect_completed,
+        (unsigned long long)layout_effect_stale,(unsigned long long)layout_effect_matched,
+        (unsigned long long)layout_effect_diverged,(unsigned long long)layout_effect_unobservable,
+        (unsigned long long)layout_effect_write_errors,
         qualification_recovery.pid,(unsigned long long)qualification_recovery.generation,
         (unsigned long long)qualification_recovery.sid,(unsigned long long)qualification_recovery.armed_ns,
         qualification_recovery.suppressed_id,qualification_recovery.suppressed_count,

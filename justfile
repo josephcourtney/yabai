@@ -251,6 +251,10 @@ test-p0-portable:
     "$tmp/creation"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/creation_revision.c -o "$tmp/creation-sanitized"
     "$tmp/creation-sanitized"
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/layout_effect.c -o "$tmp/effect"
+    "$tmp/effect"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/layout_effect.c -o "$tmp/effect-sanitized"
+    "$tmp/effect-sanitized"
 
 # Native fixture UI adapter: separate executable, signed locally.
 build-qualification-ui-driver:
