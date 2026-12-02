@@ -191,3 +191,17 @@ def test_fixture_profile_disables_zen_specific_onboarding(tmp_path):
     prefs=(profile/"user.js").read_text()
     assert 'user_pref("zen.welcome-screen.seen", true);' in prefs
     assert 'user_pref("browser.aboutwelcome.enabled", false);' in prefs
+
+def test_tab_selection_uses_one_semantic_or_guarded_mouse_stimulus():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    press=c.split("static bool tab_press(",1)[1].split("static bool mouse(",1)[0]
+    assert "AXUIElementCopyActionNames" in press
+    assert press.index("*attempted=true")<press.index("AXUIElementPerformAction")
+    assert "kAXPressAction" in press
+    select=c.split("bool attempted=false;",1)[1].split('isEqualToString:@"close"',1)[0]
+    assert "if(!attempted &&" in select
+    assert "focused(app)==wid" in select
+    assert "point_owned(p,pid,wid)" in select
+    assert "CGRectContainsRect(wr,tr)" in c
+    assert "hit refused:" in c
+    assert "focus refused:" in c

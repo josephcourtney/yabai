@@ -62,12 +62,18 @@ static bool point_owned(CGPoint p,pid_t pid,uint32_t wid) {
     for(NSDictionary *d in cglist()) {
         CGRect r;
         if(!cgrect(d,&r)||!CGRectContainsPoint(r,p)) continue;
-        // Ignore the cursor and tiny transient windows only if they are not in this rectangle.
-        // Any other window covering the target makes a global gesture unsafe.
-        return [d[(__bridge NSString *)kCGWindowOwnerPID] intValue]==pid &&
-               [d[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid &&
-               [d[(__bridge NSString *)kCGWindowLayer] intValue]==0;
+        // Do not click through overlays, including same-process overlays.
+        int owner=[d[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+        unsigned number=[d[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
+        int layer=[d[(__bridge NSString *)kCGWindowLayer] intValue];
+        bool ok=owner==pid && number==wid && layer==0;
+        if(!ok)
+            fprintf(stderr,"hit refused: point=(%.1f,%.1f) expected=%d/%u top=%d/%u layer=%d alpha=%.3f\n",
+                    p.x,p.y,pid,wid,owner,number,layer,
+                    [d[(__bridge NSString *)kCGWindowAlpha] doubleValue]);
+        return ok;
     }
+    fprintf(stderr,"hit refused: no onscreen CG window at (%.1f,%.1f)\n",p.x,p.y);
     return false;
 }
 static int printjson(id obj) {
@@ -89,12 +95,16 @@ static id findwindow(NSArray *wins,uint32_t wid) {
 static bool focuswindow(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t wid) {
     NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if(!running || running.terminated) return false;
-    [running activateWithOptions:NSApplicationActivateIgnoringOtherApps];
-    AXUIElementPerformAction(win,kAXRaiseAction);
+    // Do not request activation when the exact window is already focused.
+    if(front(pid)&&focused(app)==wid) return true;
+    [running activateWithOptions:0];
+    AXError raised=AXUIElementPerformAction(win,kAXRaiseAction);
     for(int i=0;i<20&&!interrupted;++i) {
         if(front(pid)&&focused(app)==wid) return true;
         usleep(50000);
     }
+    fprintf(stderr,"focus refused: pid=%d window=%u front=%d focused=%u raise=%d\n",
+            pid,wid,(int)front(pid),focused(app),(int)raised);
     return false;
 }
 static bool key(pid_t pid,CGKeyCode code,CGEventFlags flags) {
@@ -167,6 +177,28 @@ static id findtab(AXUIElementRef win,NSString *title,bool *complete) {
             n,(int)*complete,(unsigned long)matches.count);
     return *complete&&matches.count==1?matches[0]:nil;
 }
+// Only choose a semantic action advertised by the uniquely matched AX tab.
+// If a press was attempted, do not retry with another stimulus.
+static bool tab_press(AXUIElementRef tab,bool *attempted) {
+    *attempted=false;
+    CFArrayRef names=NULL;
+    AXError listed=AXUIElementCopyActionNames(tab,&names);
+    if(listed!=kAXErrorSuccess || !names) {
+        if(names) CFRelease(names);
+        fprintf(stderr,"tab AX actions unavailable: %d\n",(int)listed);
+        return false;
+    }
+    bool press=CFArrayContainsValue(names,CFRangeMake(0,CFArrayGetCount(names)),kAXPressAction);
+    CFRelease(names);
+    if(!press) {
+        fprintf(stderr,"tab does not advertise AXPress\n");
+        return false;
+    }
+    *attempted=true;
+    AXError result=AXUIElementPerformAction(tab,kAXPressAction);
+    fprintf(stderr,"tab AXPress: %d\n",(int)result);
+    return result==kAXErrorSuccess;
+}
 static bool mouse(CGEventType type,CGPoint p) {
     CGEventRef e=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
     if(!e) return false; CGEventPost(kCGHIDEventTap,e); CFRelease(e); return true;
@@ -176,8 +208,14 @@ static bool drag(pid_t pid,uint32_t wid,CGRect tab,CGRect win) {
     // Leave the tab strip, but stay in the verified fixture's own window.
     // Browser-specific tear-off semantics are qualified by the runner.
     CGPoint b=CGPointMake(win.origin.x+win.size.width*.80,win.origin.y+win.size.height*.70);
-    if(hypot(a.x-b.x,a.y-b.y)<80 || !front(pid) ||
-       !point_owned(a,pid,wid)||!point_owned(b,pid,wid)||interrupted) return false;
+    fprintf(stderr,"drag: tab=(%.1f,%.1f,%.1f,%.1f) window=(%.1f,%.1f,%.1f,%.1f)\n",
+            tab.origin.x,tab.origin.y,tab.size.width,tab.size.height,
+            win.origin.x,win.origin.y,win.size.width,win.size.height);
+    if(hypot(a.x-b.x,a.y-b.y)<80 || !front(pid) || interrupted) {
+        fprintf(stderr,"drag refused: distance, foreground or interruption\n");
+        return false;
+    }
+    if(!point_owned(a,pid,wid)||!point_owned(b,pid,wid)) return false;
     if(!mouse(kCGEventMouseMoved,a)||!mouse(kCGEventLeftMouseDown,a)) return false;
     CGPoint last=a; bool ok=true;
     for(int i=1;i<=32;++i) {
@@ -274,14 +312,34 @@ int main(int argc,char **argv) {
             ok=tab&&complete&&frame((__bridge AXUIElementRef)tab,&tr)&&frame(win,&wr)&&front(pid)&&focused(app)==wid;
             if(!ok) fprintf(stderr,"tab match unavailable, ambiguous, incomplete or not focused\n");
             if(ok) {
+                if(!CGRectContainsRect(wr,tr)) {
+                    fprintf(stderr,"tab frame not contained in exact fixture window\n");
+                    CFRelease(app);
+                    return fail("fixture tab frame refused");
+                }
+                fprintf(stderr,"matched tab: role=%s frame=(%.1f,%.1f,%.1f,%.1f)\n",
+                        strattr((__bridge AXUIElementRef)tab,kAXRoleAttribute).UTF8String,
+                        tr.origin.x,tr.origin.y,tr.size.width,tr.size.height);
                 if([action isEqualToString:@"detach"]) {
                     ok=drag(pid,wid,tr,wr);
                     if(!ok) fprintf(stderr,"guarded drag refused or interrupted\n");
                 }
                 else {
-                    CGPoint p=CGPointMake(CGRectGetMidX(tr),CGRectGetMidY(tr));
-                    ok=point_owned(p,pid,wid)&&mouse(kCGEventMouseMoved,p)&&mouse(kCGEventLeftMouseDown,p);
-                    if(ok) ok=mouse(kCGEventLeftMouseUp,p);
+                    bool attempted=false;
+                    // AXPress is scoped to this verified tab, without global
+                    // pointer input. The runner separately verifies its title.
+                    ok=!interrupted&&front(pid)&&focused(app)==wid;
+                    if(ok) {
+                        ok=tab_press((__bridge AXUIElementRef)tab,&attempted);
+                        if(!attempted && !interrupted && front(pid) && focused(app)==wid) {
+                            CGPoint p=CGPointMake(CGRectGetMidX(tr),CGRectGetMidY(tr));
+                            fprintf(stderr,"select: guarded mouse fallback\n");
+                            ok=point_owned(p,pid,wid)&&mouse(kCGEventMouseMoved,p)&&
+                               !interrupted&&front(pid)&&focused(app)==wid&&point_owned(p,pid,wid)&&
+                               mouse(kCGEventLeftMouseDown,p);
+                            if(ok) ok=mouse(kCGEventLeftMouseUp,p);
+                        }
+                    }
                 }
             }
         } else if(ok&&[action isEqualToString:@"close"]&&argc==4) {
