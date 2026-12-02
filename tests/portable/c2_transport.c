@@ -139,7 +139,7 @@ static void protocol(void)
     b[0]=255;assert(!sa_command_valid(b,17));
 
     char version[32];uint32_t attrs=0;
-    unsigned char hs[12]={'2','.','1','.','3','3',0,0x80,0,0,0,'\n'};
+    unsigned char hs[12]={'2','.','1','.','3','4',0,0x80,0,0,0,'\n'};
     assert(sa_handshake_parse(hs,sizeof hs,version,sizeof version,&attrs));
     assert(strcmp(version,OSAX_VERSION)==0 && attrs==OSAX_ATTRIB_PLATFORM);
     for(size_t i=0;i<sizeof hs;++i) assert(!sa_handshake_parse(hs,i,version,sizeof version,&attrs));

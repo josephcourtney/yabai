@@ -25,6 +25,7 @@ from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
 from measure_c2_attribution import wait_ready, stop_child
 
 DRIVER = ROOT / "bin" / "qualification-ui-driver"
+DOCK = Path("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
 SOURCE_LABEL = "yabai-zen-qualification"
 RETURN_LABEL = "yabai-zen-qualification-return"
 
@@ -44,6 +45,15 @@ def run(*argv, timeout=8):
         raise Refused(f"{Path(str(argv[0])).name} {argv[1]} failed ({result.returncode}): "
                       f"{(result.stderr or result.stdout).strip()[:400]}")
     return result.stdout
+
+
+def dock_pid():
+    # Require one exact same-user native Dock process, not a name-only match.
+    raw=run("pgrep","-x","-u",str(os.getuid()),"Dock")
+    ids=[int(s) for s in raw.split()]
+    if len(ids)!=1 or process_executable(ids[0])!=DOCK.resolve():
+        raise Refused("cannot establish unique Dock process identity")
+    return ids[0]
 
 
 def json_run(*argv, timeout=8):
@@ -271,6 +281,8 @@ class Session:
         self.fixture_root=None
         self.original_space=None
         self.focus_requested=False
+        self.navigation_failed=False
+        self.dock_pid=None
         self.provisioned=[]
         self.known_generations={}
         self.session=None
@@ -278,7 +290,22 @@ class Session:
     def checkpoint(self):
         write_json(self.out/"report.json",self.report)
 
+    def check_dock(self):
+        if self.dock_pid is None:
+            return
+        try:
+            actual=dock_pid()
+        except (Refused,OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+            self.report["dock_failure"]={"expected":self.dock_pid,"error":str(exc)}
+            self.checkpoint()
+            raise Refused("Dock identity unavailable; refusing further desktop mutation") from exc
+        if actual!=self.dock_pid:
+            self.report["dock_failure"]={"expected":self.dock_pid,"observed":actual}
+            self.checkpoint()
+            raise Refused("Dock restarted; refusing further desktop mutation")
+
     def identity(self, *, check_browser=True):
+        self.check_dock()
         if (self.daemon_pid is None or find_scroot() or yabai_pids()!=[self.daemon_pid]
             or process_executable(self.daemon_pid)!=BINARY.resolve()):
             raise Refused("candidate daemon identity or isolation changed")
@@ -358,6 +385,13 @@ class Session:
         self.report["daemon_pid"]=self.daemon_pid
         self.report["build"]=json.loads(STAMP.read_text())
         self.report["driver_sha256"]=fingerprint(DRIVER)
+        self.dock_pid=dock_pid()
+        self.report["dock_pid"]=self.dock_pid
+        self.checkpoint()
+        if self.args.focus_backend=="yabai":
+            self.report["sa_health"]=run(BINARY,"--check-sa").strip()
+            self.checkpoint()
+            self.check_dock()
         self.report["diagnostics_initial"]=self.query("diagnostics","--status")
         self.check_session(self.report["diagnostics_initial"])
         probe=json_run(DRIVER,"probe")
@@ -439,6 +473,7 @@ class Session:
                 _,stats=converge(read,timeout=12)
                 step_record.update(result="passed",polling=stats)
             except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                self.navigation_failed=True
                 step_record.update(result="failed",error=str(exc))
                 raise
             finally:
@@ -469,16 +504,33 @@ class Session:
                 record["steps"].append(step)
                 self.focus_requested=True
                 self.checkpoint()
-                json_run(DRIVER,"space-step",direction)
-                observe(next_index,next_sid,label if next_sid==sid else None,step)
+                try:
+                    json_run(DRIVER,"space-step",direction)
+                    observe(next_index,next_sid,label if next_sid==sid else None,step)
+                except (Refused,Pending,OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+                    self.navigation_failed=True
+                    step.update(result="failed",error=str(exc))
+                    self.checkpoint()
+                    raise
                 expected=next_sid
         else:
             step={"requested":True,"expected":sid}
             record["steps"].append(step)
             self.focus_requested=True
             self.checkpoint()
-            run(BINARY,"-m","space","--focus",index)
-            observe(index,sid,label,step)
+            try:
+                # A matching payload is required on every explicitly privileged
+                # transition; no implicit fallback on an unhealthy payload.
+                step["sa_health"]=run(BINARY,"--check-sa").strip()
+                self.check_dock()
+                run(BINARY,"-m","space","--focus",index)
+                observe(index,sid,label,step)
+            except (Refused,Pending,OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+                self.navigation_failed=True
+                step.update(result="failed",error=str(exc))
+                self.checkpoint()
+                self.check_dock()
+                raise
 
     def fixture_scope(self):
         self.identity()
@@ -695,6 +747,7 @@ class Session:
         # original index/ID is unchanged. Do not move, destroy or relabel Spaces.
         if self.original_space is not None and (self.focus_requested or self.browser is not None or self.provisioned):
             try:
+                self.check_dock()
                 if find_scroot() or yabai_pids()!=[self.daemon_pid] or process_executable(self.daemon_pid)!=BINARY.resolve():
                     raise Refused("daemon identity changed before cleanup")
                 spaces=self.spaces()
@@ -730,6 +783,8 @@ class Session:
                 original=space_for(self.spaces(),*self.original_space)
                 focused=[s for s in self.spaces() if s.get("has-focus")]
                 if len(focused)==1 and focused[0]["id"] in {self.args.space_id,self.args.return_id} and not original.get("has-focus"):
+                    if self.navigation_failed:
+                        raise Refused("navigation failed; original focus requires manual restoration")
                     self.focus_space(*self.original_space,None,cleanup=True)
                 elif not original.get("has-focus") or not original.get("is-visible"):
                     raise Refused("original focus not restored; unexpected active Space, no further input")

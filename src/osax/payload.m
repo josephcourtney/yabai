@@ -608,8 +608,7 @@ static bool do_space_move(char *message)
         SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_source_space);
         SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), source_display_uuid, source_prev_space_id);
         set_ivar_value(source_display_space, "_currentSpace", [new_source_space retain]);
-        [ns_dest_space release];
-        [ns_source_space release];
+
     }
 
     asm__call_move_space(source_space, dest_space, dest_display_uuid, dock_spaces, move_space_fp);
@@ -627,7 +626,7 @@ static bool do_space_move(char *message)
         SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_dest_monitor_space);
         SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), dest_display_uuid, source_space_id);
         set_ivar_value(dest_display_space, "_currentSpace", [source_space retain]);
-        [ns_dest_monitor_space release];
+
     }
 
     CFRelease(source_display_uuid);
@@ -686,9 +685,10 @@ static bool do_space_create(char *message)
     return ok;
 }
 
+// Space controller objects are Dock-owned. Keep lookup and mutation on its main thread.
 static bool do_space_focus(char *message)
 {
-    if (dock_spaces == nil) return false;
+    if (![NSThread isMainThread] || dock_spaces == nil) return false;
 
     uint64_t dest_space_id;
     unpack(dest_space_id);
@@ -701,6 +701,12 @@ static bool do_space_focus(char *message)
                         ? ((id (*)(id, SEL, CFStringRef)) objc_msgSend)(dock_spaces, @selector(currentSpaceForDisplayUUID:), dest_display)
                         : ((id (*)(id, SEL, CFStringRef)) objc_msgSend)(dock_spaces, @selector(currentSpaceforDisplayUUID:), dest_display);
         uint64_t source_space_id = get_space_id(source_space);
+        // Do not begin a transition from inconsistent Dock/WindowServer state.
+        if (!source_space_id ||
+            SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(),dest_display)!=source_space_id) {
+            CFRelease(dest_display);
+            return false;
+        }
 
         if (source_space_id == dest_space_id) ok = true;
         else if (source_space_id) {
@@ -714,9 +720,9 @@ static bool do_space_focus(char *message)
                     SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_source_space);
                     SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), dest_display, dest_space_id);
                     set_ivar_value(display_space, "_currentSpace", [dest_space retain]);
-                    [ns_dest_space release];
-                    [ns_source_space release];
-                    ok = true;
+                    // This is a readback of the WindowServer effect, not proof
+                    // that yabai has processed its asynchronous notification.
+                    ok = SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(),dest_display)==dest_space_id;
                 }
             }
         }
@@ -781,7 +787,7 @@ static bool do_window_move(char *message)
 
     NSArray *window_list = @[ @(wid) ];
     bool ok = SLSReassociateWindowsSpacesByGeometry(SLSMainConnectionID(), (__bridge CFArrayRef) window_list) == kCGErrorSuccess;
-    [window_list release];
+
     return ok;
 }
 
@@ -1130,12 +1136,20 @@ static void do_handshake(int sockfd, uint64_t deadline)
     ipc_write_exact(sockfd, bytes, bytes_length+1, deadline);
 }
 
-static unsigned char handle_message(char *message)
+static unsigned char handle_message(char *message,uint64_t deadline)
 {
     enum sa_opcode op = *message++;
     switch (op) {
     case SA_OPCODE_SPACE_FOCUS: {
-        return do_space_focus(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+        __block unsigned char result=SA_ACK_REFUSED;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            // A queued operation whose deadline expired must not begin.
+            @autoreleasepool {
+                if(ipc_now_ms()<deadline)
+                    result=do_space_focus(message)?SA_ACK_ACCEPTED:SA_ACK_UNCONFIRMED;
+            }
+        });
+        return result;
     }
     case SA_OPCODE_SPACE_CREATE: {
         return do_space_create(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
@@ -1211,8 +1225,11 @@ static void payload_serve(int fd)
         char extra;
         if (ipc_recv(fd,&extra,1,deadline)!=0) return;
         uint32_t required=sa_required_attributes(body[2]) | OSAX_ATTRIB_PLATFORM;
-        if((payload_attributes()&required)==required && ipc_now_ms()<deadline)
-            result=handle_message((char *)body+2);
+        if((payload_attributes()&required)==required && ipc_now_ms()<deadline) {
+            // Do not acknowledge before draining the handler's autoreleased
+            // objects. A failed connection is unconfirmed at the client.
+            @autoreleasepool { result=handle_message((char *)body+2,deadline); }
+        }
     }
     ipc_write_exact(fd,&result,1,deadline);
 }

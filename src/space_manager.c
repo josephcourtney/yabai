@@ -1026,11 +1026,17 @@ enum space_op_error space_manager_focus_space(uint64_t sid)
     if (is_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
 
     if (scripting_addition_focus_space(sid)) {
+        if (display_space_id(new_did)!=sid) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
         if (focus_display) {
             display_manager_focus_display(new_did, sid);
         }
     } else {
-        space_manager_focus_space_using_gesture(new_did, sid);
+        // A disconnected or timed-out payload may already have applied a
+        // mutation. Never compound it with a gesture or desktop click.
+        if (scripting_addition_last_result()==SA_RESULT_UNCONFIRMED)
+            return SPACE_OP_ERROR_SCRIPTING_ADDITION;
+        if (!space_manager_focus_space_using_gesture(new_did, sid))
+            return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     }
 
     return SPACE_OP_ERROR_SUCCESS;
