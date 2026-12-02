@@ -15,7 +15,9 @@ static OBSERVER_CALLBACK(application_notification_handler)
     } else if (CFEqual(notification, kAXWindowResizedNotification)) {
         event_loop_post(&g_event_loop, WINDOW_RESIZED, (void *)(intptr_t) ax_window_id(element), 0);
     } else if (CFEqual(notification, kAXTitleChangedNotification)) {
-        event_loop_post(&g_event_loop, WINDOW_TITLE_CHANGED, (void *)(intptr_t) ax_window_id(element), 0);
+        // Carry element identity across the queue, not only a reusable numeric ID.
+        uint32_t wid=ax_window_id(element);
+        if (wid) event_loop_post(&g_event_loop, WINDOW_TITLE_CHANGED, (void *)CFRetain(element), (int)wid);
     } else if (CFEqual(notification, kAXMenuOpenedNotification)) {
         pid_t pid;
         if (AXUIElementGetPid(element, &pid) == kAXErrorSuccess)

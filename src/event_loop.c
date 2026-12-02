@@ -1120,24 +1120,114 @@ static EVENT_HANDLER(WINDOW_DEMINIMIZED)
     event_signal_push(SIGNAL_WINDOW_DEMINIMIZED, window);
 }
 
+#include "misc/title_observation.h"
+
+// One globally outstanding title read, per-window dirty bit, round-robin
+// selection. No mutable window/application pointer crosses to the worker.
+// A stuck AX call cannot stall the owner or accumulate worker submissions.
+struct title_job {
+    AXUIElementRef ref;
+    uintptr_t token;
+    uint64_t request, started, wall, cpu;
+    CFStringRef title;
+    AXError error;
+    bool success;
+};
+static dispatch_queue_t title_worker;
+static bool title_busy;
+static uintptr_t title_last_token;
+static uint64_t title_submitted,title_completed,title_applied,title_superseded,
+                title_expired,title_failed,title_gone,title_alloc_failed;
+
+static void title_read(struct title_job *job)
+{
+    uint64_t start=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    CFTypeRef value=NULL;
+    job->error=AXUIElementCopyAttributeValue(job->ref,kAXTitleAttribute,&value);
+    if (job->error==kAXErrorSuccess && value && CFGetTypeID(value)==CFStringGetTypeID()) {
+        job->title=(CFStringRef)value;
+        job->success=true;
+        value=NULL;
+    } else if (job->error==kAXErrorNoValue ||
+               job->error==kAXErrorAttributeUnsupported ||
+               (job->error==kAXErrorSuccess && !value)) {
+        // A definite absent title is different from transport failure.
+        job->success=true;
+    }
+    if (value) CFRelease(value);
+    job->wall=diag_elapsed(start,diag_now());
+    job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    event_loop_post(&g_event_loop,WINDOW_TITLE_RESULT,job,0);
+}
+
+static void title_pump(void)
+{
+    if (title_busy) return;
+    struct window *first=NULL,*next=NULL;
+    table_for (struct window *window,g_window_manager.window,{
+        if (window->title_dirty && window->ref &&
+            __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)==&window->id) {
+            if (!first || window->event_token<first->event_token) first=window;
+            if (window->event_token>title_last_token &&
+                (!next || window->event_token<next->event_token)) next=window;
+        }
+    })
+    struct window *window=next?next:first;
+    if (!window) return;
+    if (!title_worker) title_worker=dispatch_queue_create("yabai.title.observe",DISPATCH_QUEUE_SERIAL);
+    struct title_job *job=title_worker?calloc(1,sizeof(*job)):NULL;
+    if (!job) { ++title_alloc_failed; return; }
+    job->ref=(AXUIElementRef)CFRetain(window->ref);
+    job->token=window->event_token;
+    job->request=window->title_request;
+    job->started=diag_now();
+    window->title_dirty=false;
+    title_last_token=job->token;
+    title_busy=true;
+    ++title_submitted;
+    dispatch_async(title_worker,^{ title_read(job); });
+}
+
 static EVENT_HANDLER(WINDOW_TITLE_CHANGED)
 {
-    uint32_t window_id = (uint32_t)(intptr_t) context;
-    struct window *window = window_manager_find_window(&g_window_manager, window_id);
-    if (!window) return;
+    struct window *window=window_manager_find_window(&g_window_manager,(uint32_t)param1);
+    bool same=window && window->ref && CFEqual(window->ref,context) &&
+        __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)==&window->id;
+    CFRelease(context);
+    if (!same) return;
+    if (!++window->title_request) abort();
+    window->title_dirty=true;
+    title_pump();
+}
 
-    if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
-        debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window_id);
-        return;
+static EVENT_HANDLER(WINDOW_TITLE_RESULT)
+{
+    struct title_job *job=context;
+    struct window *window=event_window_for_token((void *)job->token);
+    bool live=window && __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)==&window->id;
+    enum title_outcome outcome=title_result_policy(job->token,window?window->event_token:0,
+        job->request,window?window->title_request:0,job->started,diag_now(),live,job->success);
+    ++title_completed;
+    switch (outcome) {
+        case TITLE_APPLIED:
+            if (window->title) CFRelease(window->title);
+            window->title=job->title;
+            job->title=NULL;
+            ++title_applied;
+            event_signal_push(SIGNAL_WINDOW_TITLE_CHANGED,window);
+            break;
+        case TITLE_SUPERSEDED: ++title_superseded; break;
+        case TITLE_EXPIRED: ++title_expired; break;
+        case TITLE_FAILED: ++title_failed; break;
+        case TITLE_GONE: ++title_gone; break;
     }
-
-    debug("%s: %s %d\n", __FUNCTION__, window->application->name, window->id);
-
-    if (window->title) CFRelease(window->title);
-
-    window->title = window_title(window);
-
-    event_signal_push(SIGNAL_WINDOW_TITLE_CHANGED, window);
+    if (diag_level()) diag_record(DIAG_API,DIAG_TITLE_WORKER,job->wall,job->cpu,
+        diag_elapsed(job->started,diag_now()),0,outcome);
+    if (job->title) CFRelease(job->title);
+    CFRelease(job->ref);
+    free(job);
+    title_busy=false;
+    title_pump();
 }
 
 // A WindowServer order notification is observed for Mission Control transfers
@@ -2086,6 +2176,7 @@ static EVENT_HANDLER(SYSTEM_WOKE)
 static EVENT_HANDLER(WINDOW_RECONCILE)
 {
     window_reconciliation_tick();
+    title_pump();
 }
 
 static EVENT_HANDLER(WINDOW_RECONCILE_RESULT)

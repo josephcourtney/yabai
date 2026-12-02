@@ -239,3 +239,7 @@ test-p0-portable:
     "$tmp/reconcile"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/reconcile_observation.c -o "$tmp/reconcile-sanitized"
     "$tmp/reconcile-sanitized"
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/title_observation.c -o "$tmp/title"
+    "$tmp/title"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/title_observation.c -o "$tmp/title-sanitized"
+    "$tmp/title-sanitized"

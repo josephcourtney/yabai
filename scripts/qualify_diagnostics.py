@@ -149,6 +149,14 @@ def main():
             "outcome":"measured" if recovery["completed"] else "unobservable",
             "worker_spans":[r for r in records if r["name"].startswith("reconcile_worker_")],
             "owner_spans":[r for r in records if r["name"] in ("WINDOW_RECONCILE","WINDOW_RECONCILE_RESULT","reconcile_owner_register")]}
+        titles = status["title_observations"]
+        check(0 <= titles["submitted"]-titles["completed"] <= 1, "title single-flight accounting")
+        check(titles["completed"]==sum(titles[k] for k in
+            ("applied","superseded","expired","failed","gone")), "title outcome accounting")
+        report["cases"]["title_observations"] = {"status":titles,
+            "outcome":"measured" if titles["completed"] else "unobservable",
+            "spans":[r for r in records if r["name"] in
+                ("WINDOW_TITLE_CHANGED","WINDOW_TITLE_RESULT","title_worker")]}
         if status["incident"]:
             # Preserve any naturally triggered incident. Only the disposable
             # daemon owned by this script is ever cleared.

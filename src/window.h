@@ -91,6 +91,8 @@ struct window
     uint32_t id;
     uint32_t *volatile id_ptr;
     uintptr_t event_token;
+    uint64_t title_request;
+    bool title_dirty;
     CFStringRef role;
     CFStringRef subrole;
     CFStringRef title;
