@@ -2468,6 +2468,7 @@ void window_reconciliation_result(void *context)
             struct diag_span span=diag_span_begin();
             struct window *window=window_create_with_observation(app,
                 (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&job->observation);
+            window->creation_path=WINDOW_CREATION_RECONCILED;
             struct window *registered=window_manager_register_window(&g_space_manager,
                 &g_window_manager,window,true);
             if (registered) { ++g_reconcile_registered; ++g_reconcile_metadata_revision; }

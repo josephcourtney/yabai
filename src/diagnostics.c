@@ -2,7 +2,7 @@
 #define DIAG_WINDOW_CAP 1024
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
-struct diag_window_row { uint32_t id; uint64_t generation,sid; int pid; unsigned flags; bool eligible,live_request; CGRect frame,requested; CGSize minimum; };
+struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; };
 struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
@@ -57,6 +57,9 @@ static void diag_capture(struct diag_snapshot *s)
         struct view *v=table_find(&g_window_manager.managed_window,&w->id);
         s->w[s->windows++]=((struct diag_window_row){.id=w->id,.generation=w->event_token,
             .sid=v?v->sid:0,.pid=w->application?w->application->pid:0,
+            .application_generation=w->application?w->application->reconcile_generation:0,
+            .observer_async=w->application && w->application->observer_async,
+            .creation_path=w->creation_path,
             .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
             .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum});
     })
@@ -139,8 +142,10 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
         (unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space,s->gesture?"true":"false",s->mission_control?"true":"false");
     for(unsigned i=0;i<s->windows;++i) {
         const struct diag_window_row *w=&s->w[i];
-        fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
-            i?",":"",w->id,(unsigned long long)w->generation,w->pid,(unsigned long long)w->sid,w->flags,w->eligible?"true":"false");
+        fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"application_generation\":%llu,\"observer_async\":%s,\"creation_path\":%u,\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
+            i?",":"",w->id,(unsigned long long)w->generation,w->pid,(unsigned long long)w->sid,
+            (unsigned long long)w->application_generation,w->observer_async?"true":"false",w->creation_path,
+            w->flags,w->eligible?"true":"false");
         diag_print_frame(rsp,w->frame);
         fputs(",\"last_live_requested\":",rsp);
         if(w->live_request) diag_print_frame(rsp,w->requested); else fputs("null",rsp);
@@ -239,12 +244,18 @@ static void diag_command(FILE *rsp,char *message)
         if(!app || !app->name || !string_equals(app->name,"Zen") || app->is_hidden || !app->is_observing) {
             daemon_fail(rsp,"qualification recovery requires registered visible Zen fixture\n"); return;
         }
+        int count=0;
+        uint32_t *members=space_window_list(sid,&count,true);
+        bool foreign=!members || count<=0 || count>64;
         unsigned owned=0;
-        bool foreign=false;
+        if(!foreign) for(int i=0;i<count;++i) {
+            struct window *window=window_manager_find_window(&g_window_manager,members[i]);
+            if(!window || window->application!=app || !qualification_window_in_space(members[i],sid))
+                foreign=true;
+            else ++owned;
+        }
         table_for (struct window *window,g_window_manager.window,{
-            if(window_space(window->id)==sid) {
-                if(window->application==app) ++owned; else foreign=true;
-            } else if(window->application==app) foreign=true;
+            if(window->application==app && !qualification_window_in_space(window->id,sid)) foreign=true;
         })
         if(!owned || foreign) {
             daemon_fail(rsp,"qualification recovery requires isolated fixture Space\n"); return;
@@ -308,7 +319,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -337,9 +348,10 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)window_creation_submitted,(unsigned long long)window_creation_completed,
         (unsigned long long)window_creation_applied,(unsigned long long)window_creation_fallback,
         (unsigned long long)window_creation_discarded,(unsigned long long)window_creation_inline,
+        (unsigned long long)window_creation_registration_failed,
         qualification_recovery.pid,(unsigned long long)qualification_recovery.generation,
         (unsigned long long)qualification_recovery.sid,(unsigned long long)qualification_recovery.armed_ns,
         qualification_recovery.suppressed_id,qualification_recovery.suppressed_count,
         (unsigned long long)qualification_recovery.suppressed_ns,qualification_recovery.recovered_id,
-        (unsigned long long)qualification_recovery.recovered_ns);
+        (unsigned long long)qualification_recovery.recovered_ns,(unsigned long long)qualification_recovery.retired_ns);
 }

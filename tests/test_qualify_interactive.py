@@ -272,3 +272,17 @@ def test_drag_and_mouse_fallback_require_independent_system_wide_ax_hit():
     assert drag.count("ax_hit_matches(a,pid,wid,tab_element)") == 2
     assert drag.rindex("ax_hit_matches(a,pid,wid,tab_element)")<drag.index("mouse(kCGEventLeftMouseDown,a)")
     assert select.count("ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)") == 2
+
+def test_recovery_witness_matches_exact_fixture_and_periodic_path():
+    w={"pid":123,"generation":101,"sid":2475,"suppressed_id":55,
+       "recovered_id":55,"suppressed_count":1,"armed_ns":100,
+       "suppressed_ns":200,"recovered_ns":1000200}
+    assert q.verify_recovery_witness(w,123,101,2475,55,3)["elapsed_ms"]==1
+    for args in [(456,101,2475,55,3),(123,102,2475,55,3),
+                 (123,101,2476,55,3),(123,101,2475,56,3),(123,101,2475,55,1)]:
+        with pytest.raises(q.Refused):
+            q.verify_recovery_witness(w,*args)
+    for changes in [{"suppressed_count":0},{"recovered_id":56},{"recovered_ns":199},
+                    {"recovered_ns":20_000_000_100}]:
+        with pytest.raises(q.Refused):
+            q.verify_recovery_witness({**w,**changes},123,101,2475,55,3)

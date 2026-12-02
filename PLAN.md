@@ -139,5 +139,6 @@ Record completed milestones only with reproducible evidence; source presence, bu
 ### Local interactive qualification automation (candidate)
 
 - [x] Add isolated Zen fixture runner, scoped native UI adapter, bounded convergence, optional explicitly selected empty-Space provisioning, private evidence and guarded cleanup (source implemented; native execution pending).
-- [ ] Qualify signed UI driver and isolated Zen launch, exact AX/CG/diagnostic identities, true tab tear-off, title worker, Space round trip and fixture cleanup on macOS; retain manual fallback.
+- [x] Qualify signed UI driver, isolated Zen launch, exact AX/CG/diagnostic identities, both true tab tear-offs, title worker and fixture cleanup: a4b4cc548723a00fbf783a6c633cd30875ba2ac8, 2026-12-02, passed_partial_coverage. Space round trip and cross-display focus remain separate.
+- [ ] P0 batch 3: live asynchronous application observer preparation/retirement and ordinary metadata preparation source implemented; qualify exact fixture observer incarnation, ordinary path provenance, and second-detachment suppression/recovery and retirement using --exercise-recovery. Inspect owner and worker latency separately, no promotion on functional pass alone.
 - [ ] Separate test-only missed-notification injection, worker lifecycle faults, automated Mission Control transfers, repeated/stress and resize fixtures. See docs/interactive-qualification.md.

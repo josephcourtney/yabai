@@ -84,6 +84,7 @@ struct application
     uint64_t reconcile_generation;
     CFIndex reconcile_offset;
     bool is_observing;
+    bool observer_async;
     bool is_hidden;
     bool ax_retry;
 };

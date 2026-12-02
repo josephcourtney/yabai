@@ -19,7 +19,7 @@ def test_detach_before_retirement_and_dead_window_cleanup():
     retire=EV.split("static void application_retire(",1)[1].split("static EVENT_HANDLER(APPLICATION_OBSERVER_RETIRED)",1)[0]
     term=EV.split("static EVENT_HANDLER(APPLICATION_TERMINATED)",1)[1].split("static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)",1)[0]
     assert retire.index("application_detach_observer")<retire.index("dispatch_async(application_retire_worker")
-    assert "application_retire_pending>=APPLICATION_OBSERVER_CAP" in retire
+    assert "application_retire_pending<APPLICATION_OBSERVER_CAP" in retire
     assert term.index("application_detach_observer(application)")<term.index("window_destroy(window)")
     assert "window_unobserve(window)" not in term
     assert "application_retire(application)" in term
@@ -45,10 +45,12 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     msg=(ROOT/"src/message.c").read_text()
     assert 'getenv("YABAI_QUAL_RECOVERY")' in EV
     assert 'string_equals(value,"1")' in EV
-    assert "QUALIFICATION_RECOVERY_LEASE_NS" in EV
-    assert "q->generation!=app->reconcile_generation" in EV
-    assert "q->suppressed_id!=id" in EV
-    assert "window_space(id)==q->sid" in EV
+    header=(ROOT/"src/misc/qualification_recovery.h").read_text()
+    assert "QUALIFICATION_RECOVERY_LEASE_NS" in header
+    assert "q->generation==generation" in header
+    assert "q->suppressed_id==id" in header
+    assert "qualification_window_in_space(id,q->sid)" in EV
+    assert "qualification_recovery_record_retired(&qualification_recovery,timing->pid,timing->generation" in EV
     assert "qualification_recovery.pid" in diag
     assert "qualification recovery requires isolated fixture Space" in diag
     assert "if(registered) qualification_recovery_note(app,candidate->id);" in msg

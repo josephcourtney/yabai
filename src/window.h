@@ -84,6 +84,11 @@ static char *window_property_str[] =
 #undef WINDOW_PROPERTY_ENTRY
 };
 
+enum window_creation_path {
+    WINDOW_CREATION_LEGACY=0, WINDOW_CREATION_PREPARED, WINDOW_CREATION_FALLBACK,
+    WINDOW_CREATION_RECONCILED, WINDOW_CREATION_INLINE
+};
+
 struct window
 {
     struct application *application;
@@ -91,6 +96,7 @@ struct window
     uint32_t id;
     uint32_t *volatile id_ptr;
     uintptr_t event_token;
+    enum window_creation_path creation_path;
     uint64_t title_request;
     bool title_dirty;
     CFStringRef role;

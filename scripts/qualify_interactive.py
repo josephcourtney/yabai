@@ -243,7 +243,24 @@ def verify_observations(space, windows, snapshot, observed, expected_count,
     return key, {"ids":sorted(ids), "generations":{str(w):internal[w]["generation"] for w in ids},
                  "windows":[windows[w] for w in sorted(ids)], "ax":list(ax.values()),
                  "cg":list(cg.values()), "geometry_delta":differences, "leaves":leaves,
-                 "revision":snapshot["revision"],"epoch":snapshot["epoch"]}
+                 "revision":snapshot["revision"],"epoch":snapshot["epoch"],
+                 "application_generations":{str(w):internal[w].get("application_generation",0) for w in ids},
+                 "observer_async":all(internal[w].get("observer_async") is True for w in ids),
+                 "creation_paths":{str(w):internal[w].get("creation_path",0) for w in ids}}
+
+
+def verify_recovery_witness(witness, pid, generation, sid, wid, creation_path):
+    """A global counter increment or an ordinary admission cannot qualify recovery."""
+    if (witness.get("pid"),witness.get("generation"),witness.get("sid"))!=(pid,generation,sid):
+        raise Refused("recovery fixture incarnation or Space differs")
+    if (witness.get("suppressed_id")!=wid or witness.get("recovered_id")!=wid or
+        witness.get("suppressed_count",0)<1 or creation_path!=3):
+        raise Refused("exact suppressed creation was not admitted by periodic recovery")
+    armed,suppressed,recovered=(witness.get(k,0) for k in ("armed_ns","suppressed_ns","recovered_ns"))
+    if not 0<armed<=suppressed<=recovered<armed+20_000_000_000:
+        raise Refused("recovery timestamps outside one-shot lease")
+    return {"result":"passed","window_id":wid,"elapsed_ms":(recovered-suppressed)/1e6,
+            "witness":witness}
 
 
 def validate_executable(bundle):
@@ -392,10 +409,16 @@ class Session:
     def start(self):
         # No automatic service changes. Start only our exact candidate when no daemon exists.
         pids=yabai_pids()
+        if self.args.exercise_recovery and pids:
+            raise Refused("recovery qualification requires an owned fresh daemon; stop existing daemon first")
         if not pids:
             run(sys.executable,ROOT/"scripts/qualify_runtime.py","preflight",timeout=65)
+            env=dict(os.environ)
+            env.pop("YABAI_QUAL_RECOVERY",None)
+            if self.args.exercise_recovery:
+                env["YABAI_QUAL_RECOVERY"]="1"
             self.daemon=subprocess.Popen([str(BINARY),"--diagnostic","--config",
-                str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
             self.daemon_pid=self.daemon.pid
             wait_ready(self.daemon,BINARY,evidence=self.report.setdefault("startup",{}))
         else:
@@ -632,6 +655,10 @@ class Session:
             if wid in self.known_generations and generation!=self.known_generations[wid]:
                 raise Refused("window incarnation changed between phases")
         self.known_generations.update(result["generations"])
+        generation=self.report.get("fixture_application_generation")
+        if generation and (not result["observer_async"] or
+            set(result["application_generations"].values())!={generation}):
+            raise Refused("fixture application observer incarnation changed")
         status=self.query("diagnostics","--status")
         self.check_session(status)
         check=self.query("diagnostics","--check","structural")
@@ -659,6 +686,12 @@ class Session:
         result,timing=self.sample(1,timeout=45)
         base=result["ids"][0]
         ids=self.phase("baseline",1,{base},{base:self.pages["base"]["title"]})
+        baseline=self.report["phases"]["baseline"]
+        generation=baseline["application_generations"].get(str(base),0)
+        if not generation or baseline.get("observer_async") is not True:
+            raise Refused("fixture application did not use asynchronous observer admission")
+        self.report["fixture_application_generation"]=generation
+        self.checkpoint()
         # Use deterministic local pages; no external network or real browsing data.
         for name in ("detach1","detach2"):
             self.report["active_phase"]="prepare-"+name
@@ -681,6 +714,13 @@ class Session:
             self.checkpoint()
             self.action("select",base,self.pages[name]["title"])
             self.sample(len(ids),ids,{base:self.pages[name]["title"]})
+            if self.args.exercise_recovery and name=="detach2":
+                self.fixture_scope()
+                armed=self.query("diagnostics","--qualification-arm-recovery",self.browser.pid)
+                if armed!={"armed":True,"pid":self.browser.pid,"sid":self.args.space_id}:
+                    raise Refused("recovery arm witness differs from fixture")
+                self.report["recovery_arm"]=armed
+                self.checkpoint()
             self.action("detach",base,self.pages[name]["title"])
             result,_=self.sample(len(ids)+1)
             new=set(result["ids"])-ids
@@ -688,6 +728,12 @@ class Session:
                 raise Refused("detachment did not preserve exact prior IDs")
             wid=new.pop()
             ids=self.phase(name,len(ids)+1,ids|{wid},{wid:self.pages[name]["title"]})
+            if self.args.exercise_recovery and name=="detach2":
+                phase=self.report["phases"][name]
+                self.report["recovery"]=verify_recovery_witness(
+                    phase["status"]["qualification_recovery"],self.browser.pid,generation,
+                    self.args.space_id,wid,phase["creation_paths"].get(str(wid)))
+                self.checkpoint()
             detached.append(wid)
         # Exercise title changes on an existing window and prove cache convergence.
         self.report["active_phase"]="titles"
@@ -718,8 +764,11 @@ class Session:
         after=final_status["reconciliation"]
         self.report["coverage"]={
             "title_worker":"exercised",
-            "periodic_recovery":"observed_admission" if after["registered"]>before["registered"] else "unexercised",
-            "deterministic_missed_notification":"not_implemented",
+            "periodic_recovery":"exact_recovery_passed" if self.args.exercise_recovery else
+                "observed_admission" if after["registered"]>before["registered"] else "unexercised",
+            "deterministic_missed_notification":"passed" if self.args.exercise_recovery else "not_requested",
+            "application_observer_admission":"exact_fixture_verified",
+            "window_creation_paths":{name:phase.get("creation_paths",{}) for name,phase in self.report["phases"].items()},
             "space_round_trip":"exercised" if self.args.return_index is not None else "unobservable",
         }
         self.report["active_phase"]=None
@@ -837,6 +886,25 @@ class Session:
             except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
                 errors.append(f"desktop cleanup: {exc}")
         if self.daemon is not None:
+            if self.report.get("recovery_arm"):
+                try:
+                    def retirement():
+                        self.identity(check_browser=False)
+                        status=self.query("diagnostics","--status")
+                        self.check_session(status)
+                        witness=status["qualification_recovery"]
+                        if (witness["pid"]!=self.browser.pid or
+                            witness["generation"]!=self.report["fixture_application_generation"]):
+                            raise Refused("retirement incarnation changed")
+                        if not witness["retired_ns"] or witness["retired_ns"]<witness["armed_ns"]:
+                            raise Pending("exact asynchronous fixture observer retirement not witnessed")
+                        return witness["retired_ns"],status
+                    status,timing=converge(retirement,timeout=10)
+                    self.report["observer_retirement"]={"result":"passed","polling":timing,
+                        "witness":status["qualification_recovery"]}
+                    self.report["diagnostics_cleanup"]=status
+                except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                    errors.append(f"observer retirement qualification: {exc}")
             try:
                 stop_child(self.daemon)
             except (OSError,subprocess.SubprocessError) as exc:
@@ -854,6 +922,8 @@ def main():
     p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
     p.add_argument("--focus-backend",choices=("keyboard","yabai","preselected"),default="keyboard",
                    help="keyboard: adjacent Ctrl-arrow shortcuts on one display; yabai: explicit candidate focus test; preselected: no navigation")
+    p.add_argument("--exercise-recovery",action="store_true",
+                   help="own a fresh daemon and deliberately suppress the second fixture detachment creation notification")
     p.add_argument("--allow-ui",action="store_true",help="explicitly permit fixture UI actions")
     p.add_argument("--provision-empty",action="store_true",help="temporarily label and set layout of explicitly selected empty Spaces; restore afterwards")
     a=p.parse_args()
@@ -877,7 +947,7 @@ def main():
     report={"schema":1,"result":"incomplete","phases":{},"active_phase":"preflight",
             "source":{"index":a.space_index,"id":a.space_id},
             "return":{"index":a.return_index,"id":a.return_id},
-            "geometry_tolerance_points":8,"focus_backend":a.focus_backend}
+            "geometry_tolerance_points":8,"focus_backend":a.focus_backend,"exercise_recovery":a.exercise_recovery}
     s=Session(a,out,report)
     def on_term(signum,frame):
         raise KeyboardInterrupt

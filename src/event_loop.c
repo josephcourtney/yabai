@@ -213,6 +213,12 @@ struct application_observer_job {
 static struct application_observer_job *application_observer_pending[APPLICATION_OBSERVER_CAP];
 static dispatch_queue_t application_observer_worker,application_retire_worker;
 static unsigned application_retire_pending;
+#include "misc/qualification_recovery.h"
+static struct qualification_recovery_state qualification_recovery;
+struct application_retire_result {
+    pid_t pid;
+    uint64_t generation,wall,cpu;
+};
 static uint64_t application_observer_submitted,application_observer_completed,
     application_observer_admitted,application_observer_failed,application_observer_stale,
     application_observer_deferred,application_retire_submitted,application_retire_completed,
@@ -235,31 +241,36 @@ static void application_retire(struct application *application)
     application_detach_observer(application);
     if (!application_retire_worker)
         application_retire_worker=dispatch_queue_create("yabai.application.retire",DISPATCH_QUEUE_SERIAL);
-    if (!application_retire_worker || application_retire_pending>=APPLICATION_OBSERVER_CAP) {
+    struct application_retire_result *timing=application_retire_worker &&
+        application_retire_pending<APPLICATION_OBSERVER_CAP?calloc(1,sizeof(*timing)):NULL;
+    if (!timing) {
         ++application_retire_inline;
         application_dispose_observer(application);
         application_destroy(application);
         return;
     }
+    timing->pid=application->pid;
+    timing->generation=application->reconcile_generation;
     ++application_retire_pending;
     ++application_retire_submitted;
     dispatch_async(application_retire_worker,^{
         uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
         application_dispose_observer(application);
         application_destroy(application);
-        uint64_t *timing=malloc(2*sizeof(*timing));
-        if(timing) { timing[0]=diag_elapsed(started,diag_now()); timing[1]=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)); }
+        timing->wall=diag_elapsed(started,diag_now());
+        timing->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
         event_loop_post(&g_event_loop,APPLICATION_OBSERVER_RETIRED,timing,0);
     });
 }
 
 static EVENT_HANDLER(APPLICATION_OBSERVER_RETIRED)
 {
-    uint64_t *timing=context;
-    assert(application_retire_pending);
+    struct application_retire_result *timing=context;
+    assert(application_retire_pending && timing);
     --application_retire_pending;
     ++application_retire_completed;
-    if(timing && diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_RETIRE_WORKER,timing[0],timing[1],0,0,0);
+    qualification_recovery_record_retired(&qualification_recovery,timing->pid,timing->generation,diag_now());
+    if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_RETIRE_WORKER,timing->wall,timing->cpu,0,0,0);
     free(timing);
 }
 
@@ -316,6 +327,7 @@ static EVENT_HANDLER(APPLICATION_OBSERVER_RESULT)
     if(current && job->ready) {
         ++application_observer_admitted;
         application->is_hidden=application_is_hidden(application);
+        application->observer_async=true;
         application_attach_observer(application);
         application_admit(process,application);
     } else {
@@ -804,10 +816,10 @@ static void window_created_finish(struct window *window);
 
 // Normal AX creation metadata uses the existing bounded collector. Keep
 // refresh/startup and rule-driven or non-default-origin creation synchronous.
-// A bounded single-flight candidate avoids reordering normal create bursts:
-// if another creation arrives, use the established owner path and invalidate
-// the pending metadata revision. Final rules and observation subscription are
-// still owner operations.
+// A single-flight candidate bounds outstanding work. Bursts use the
+// established owner path and can overtake preparation; strict metadata
+// invalidation forces a live read rather than stale admission. Final
+// rules and observation subscription are still owner operations.
 #include "misc/reconcile_observation.h"
 struct window_creation_job {
     AXUIElementRef ref,identity;
@@ -822,7 +834,7 @@ static dispatch_queue_t window_creation_worker;
 static struct window_creation_job *window_creation_pending;
 static uint64_t window_creation_submitted,window_creation_completed,
     window_creation_applied,window_creation_fallback,window_creation_discarded,
-    window_creation_inline;
+    window_creation_inline,window_creation_registration_failed;
 
 static bool creation_server_owner(uint32_t id,pid_t expected)
 {
@@ -835,50 +847,41 @@ static bool creation_server_owner(uint32_t id,pid_t expected)
 // Dormant unless a separately launched qualification daemon explicitly
 // enables it. Only one registered Zen incarnation and a labeled disposable
 // Space, one missing window ID, a finite lease; never an arbitrary event filter.
-struct qualification_recovery_state {
-    pid_t pid;
-    uint64_t generation,sid,armed_ns,suppressed_ns,recovered_ns;
-    uint32_t suppressed_id,recovered_id;
-    unsigned suppressed_count;
-};
-static struct qualification_recovery_state qualification_recovery;
-#define QUALIFICATION_RECOVERY_LEASE_NS UINT64_C(20000000000)
-
-static bool qualification_recovery_enabled(void)
+ static bool qualification_recovery_enabled(void)
 {
     const char *value=getenv("YABAI_QUAL_RECOVERY");
     return value && string_equals(value,"1");
 }
-static bool qualification_recovery_matches(struct application *app,uint32_t id)
+static bool qualification_window_in_space(uint32_t id,uint64_t sid)
+{
+    int count=0;
+    uint64_t *spaces=window_space_list(id,&count);
+    return spaces && count==1 && spaces[0]==sid;
+}
+static bool qualification_recovery_matches(struct application *app,uint32_t id,uint64_t now)
 {
     struct qualification_recovery_state *q=&qualification_recovery;
-    if(!qualification_recovery_enabled() || !app || q->pid!=app->pid ||
-       q->generation!=app->reconcile_generation || q->recovered_id ||
-       !reconcile_before(diag_now(),q->armed_ns,QUALIFICATION_RECOVERY_LEASE_NS) ||
-       (q->suppressed_id && q->suppressed_id!=id)) return false;
+    if(!app || !qualification_recovery_candidate(q,qualification_recovery_enabled() &&
+        diag_level()>=DIAG_STANDARD,app->pid,app->reconcile_generation,
+        g_space_manager.current_space_id,id,now)) return false;
     struct space_label *label=space_manager_get_label_for_space(&g_space_manager,q->sid);
     return label && string_equals(label->label,"yabai-zen-qualification") &&
-        g_space_manager.current_space_id==q->sid && !g_mission_control_mode &&
-        creation_server_owner(id,app->pid) && window_space(id)==q->sid;
+        space_is_visible(q->sid) && space_manager_active_space()==q->sid && !g_mission_control_mode &&
+        creation_server_owner(id,app->pid) && qualification_window_in_space(id,q->sid);
 }
 static bool qualification_recovery_suppress(struct application *app,uint32_t id)
 {
-    if(!qualification_recovery_matches(app,id)) return false;
-    struct qualification_recovery_state *q=&qualification_recovery;
-    if(!q->suppressed_id) {
-        q->suppressed_id=id;
-        q->suppressed_ns=diag_now();
-    }
-    ++q->suppressed_count;
-    return true;
+    uint64_t now=diag_now();
+    return qualification_recovery_matches(app,id,now) &&
+        qualification_recovery_record_suppressed(&qualification_recovery,true,app->pid,
+            app->reconcile_generation,g_space_manager.current_space_id,id,diag_now());
 }
 static void qualification_recovery_note(struct application *app,uint32_t id)
 {
-    struct qualification_recovery_state *q=&qualification_recovery;
-    if(q->suppressed_id==id && qualification_recovery_matches(app,id)) {
-        q->recovered_id=id;
-        q->recovered_ns=diag_now();
-    }
+    uint64_t now=diag_now();
+    if(qualification_recovery.suppressed_id==id && qualification_recovery_matches(app,id,now))
+        qualification_recovery_record_registered(&qualification_recovery,true,app->pid,
+            app->reconcile_generation,g_space_manager.current_space_id,id,diag_now());
 }
 
 static bool window_creation_submit(struct application *app,AXUIElementRef ref,uint32_t id)
@@ -928,18 +931,22 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     if(diag_level()) diag_record(DIAG_API,DIAG_WINDOW_CREATION_WORKER,job->wall,job->cpu,
         diag_elapsed(job->started,diag_now()),0,!current?2:prepared?0:1);
     if(prepared) {
-        ++window_creation_applied;
         ++g_reconcile_metadata_revision;
         struct window *window=window_create_with_observation(app,(AXUIElementRef)CFRetain(job->ref),
             job->id,&job->observation);
-        window_created_finish(window_manager_register_window(&g_space_manager,&g_window_manager,window,true));
+        window->creation_path=WINDOW_CREATION_PREPARED;
+        struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,true);
+        if(registered) ++window_creation_applied; else ++window_creation_registration_failed;
+        window_created_finish(registered);
     } else if(current && ax_window_id(job->ref)==job->id && ax_window_pid(job->ref)==job->pid) {
         // No stale metadata commit. Preserve the existing behavior of
         // reading live metadata on owner when preparation is unusable.
         ++window_creation_fallback;
         ++g_reconcile_metadata_revision;
-        window_created_finish(window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
-            app,(AXUIElementRef)CFRetain(job->ref),job->id,true));
+        struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
+            app,(AXUIElementRef)CFRetain(job->ref),job->id,true);
+        if(registered) registered->creation_path=WINDOW_CREATION_FALLBACK; else ++window_creation_registration_failed;
+        window_created_finish(registered);
     } else ++window_creation_discarded;
     window_ax_observation_dispose(&job->observation);
     CFRelease(job->ref);
@@ -964,8 +971,10 @@ static EVENT_HANDLER(WINDOW_AX_CREATED)
        window_creation_pending->generation==app->reconcile_generation) { CFRelease(ref); return; }
     if(window_creation_submit(app,ref,id)) return;
     ++window_creation_inline;
-    window_created_finish(window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
-        app,ref,id,true));
+    struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
+        app,ref,id,true);
+    if(registered) registered->creation_path=WINDOW_CREATION_INLINE; else ++window_creation_registration_failed;
+    window_created_finish(registered);
 }
 
 static EVENT_HANDLER(WINDOW_CREATED)
