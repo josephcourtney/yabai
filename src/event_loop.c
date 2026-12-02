@@ -201,6 +201,131 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
+// The owner issues exclusively detached observer jobs; a retained process
+// witnesses the incarnation. Workers never access registered model objects.
+#define APPLICATION_OBSERVER_CAP 64
+struct application_observer_job {
+    struct process *process;
+    struct application *application;
+    uint64_t started,wall,cpu;
+    bool ready;
+};
+static struct application_observer_job *application_observer_pending[APPLICATION_OBSERVER_CAP];
+static dispatch_queue_t application_observer_worker,application_retire_worker;
+static unsigned application_retire_pending;
+static uint64_t application_observer_submitted,application_observer_completed,
+    application_observer_admitted,application_observer_failed,application_observer_stale,
+    application_observer_deferred,application_retire_submitted,application_retire_completed,
+    application_retire_inline;
+
+static void application_launch_retry(struct process *process)
+{
+    process_retain(process);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        if (!__atomic_load_n(&process->terminated,__ATOMIC_ACQUIRE))
+            event_loop_post(&g_event_loop,APPLICATION_LAUNCHED,process,0);
+        process_destroy(process);
+    });
+}
+
+static void application_retire(struct application *application)
+{
+    application_detach_observer(application);
+    if (!application_retire_worker)
+        application_retire_worker=dispatch_queue_create("yabai.application.retire",DISPATCH_QUEUE_SERIAL);
+    if (!application_retire_worker || application_retire_pending>=APPLICATION_OBSERVER_CAP) {
+        ++application_retire_inline;
+        application_dispose_observer(application);
+        application_destroy(application);
+        return;
+    }
+    ++application_retire_pending;
+    ++application_retire_submitted;
+    dispatch_async(application_retire_worker,^{
+        uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+        application_dispose_observer(application);
+        application_destroy(application);
+        uint64_t *timing=malloc(2*sizeof(*timing));
+        if(timing) { timing[0]=diag_elapsed(started,diag_now()); timing[1]=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)); }
+        event_loop_post(&g_event_loop,APPLICATION_OBSERVER_RETIRED,timing,0);
+    });
+}
+
+static EVENT_HANDLER(APPLICATION_OBSERVER_RETIRED)
+{
+    uint64_t *timing=context;
+    assert(application_retire_pending);
+    --application_retire_pending;
+    ++application_retire_completed;
+    if(timing && diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_RETIRE_WORKER,timing[0],timing[1],0,0,0);
+    free(timing);
+}
+
+static void application_admit(struct process *process,struct application *application);
+
+static void application_observer_submit(struct process *process)
+{
+    unsigned slot=APPLICATION_OBSERVER_CAP;
+    for(unsigned i=0;i<APPLICATION_OBSERVER_CAP;++i) {
+        if(application_observer_pending[i] && application_observer_pending[i]->process==process) return;
+        if(!application_observer_pending[i] && slot==APPLICATION_OBSERVER_CAP) slot=i;
+    }
+    if(!application_observer_worker)
+        application_observer_worker=dispatch_queue_create("yabai.application.observe",DISPATCH_QUEUE_SERIAL);
+    struct application_observer_job *job=slot<APPLICATION_OBSERVER_CAP && application_observer_worker?calloc(1,sizeof(*job)):NULL;
+    if(!job) {
+        ++application_observer_deferred;
+        application_launch_retry(process);
+        return;
+    }
+    process_retain(process);
+    job->process=process;
+    job->application=application_create(process);
+    job->started=diag_now();
+    application_observer_pending[slot]=job;
+    ++application_observer_submitted;
+    dispatch_async(application_observer_worker,^{
+        uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+        if(!__atomic_load_n(&job->process->terminated,__ATOMIC_ACQUIRE))
+            job->ready=application_prepare_observer(job->application);
+        if(!job->ready) application_dispose_observer(job->application);
+        job->wall=diag_elapsed(started,diag_now());
+        job->cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+        event_loop_post(&g_event_loop,APPLICATION_OBSERVER_RESULT,job,0);
+    });
+}
+
+static EVENT_HANDLER(APPLICATION_OBSERVER_RESULT)
+{
+    struct application_observer_job *job=context;
+    struct process *process=job->process;
+    struct application *application=job->application;
+    unsigned slot=APPLICATION_OBSERVER_CAP;
+    for(unsigned i=0;i<APPLICATION_OBSERVER_CAP;++i)
+        if(application_observer_pending[i]==job) { slot=i; break; }
+    if(slot==APPLICATION_OBSERVER_CAP) abort();
+    application_observer_pending[slot]=NULL;
+    ++application_observer_completed;
+    bool current=!__atomic_load_n(&process->terminated,__ATOMIC_ACQUIRE) &&
+        !window_manager_find_application(&g_window_manager,process->pid) &&
+        psn_equals(&process->psn,&application->psn) && process->pid==application->pid;
+    if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_OBSERVER_WORKER,job->wall,job->cpu,
+        diag_elapsed(job->started,diag_now()),0,!current?2:job->ready?0:1);
+    if(current && job->ready) {
+        ++application_observer_admitted;
+        application->is_hidden=application_is_hidden(application);
+        application_attach_observer(application);
+        application_admit(process,application);
+    } else {
+        bool retry=current && application->ax_retry;
+        if(!current) ++application_observer_stale; else ++application_observer_failed;
+        application_retire(application);
+        if(retry) application_launch_retry(process);
+    }
+    process_destroy(process);
+    free(job);
+}
+
 static EVENT_HANDLER(APPLICATION_LAUNCHED)
 {
     struct process *process = context;
@@ -271,27 +396,12 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
     // simply ignore the event..
     //
 
-    struct application *application = window_manager_find_application(&g_window_manager, process->pid);
-    if (application) { return; } else { application = application_create(process); }
+    if (!window_manager_find_application(&g_window_manager,process->pid))
+        application_observer_submit(process);
+}
 
-    if (!application_observe(application)) {
-        bool ax_retry = application->ax_retry;
-
-        application_unobserve(application);
-        application_destroy(application);
-        debug("%s: could not observe notifications for %s (%d) (%d)\n", __FUNCTION__, process->name, process->pid, ax_retry);
-
-        if (ax_retry) {
-            __block ProcessSerialNumber psn = process->psn;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.1f * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                struct process *_process = process_manager_find_process(&g_process_manager, &psn);
-                if (_process) event_loop_post(&g_event_loop, APPLICATION_LAUNCHED, _process, 0);
-            });
-        }
-
-        return;
-    }
-
+static void application_admit(struct process *process,struct application *application)
+{
     if (window_manager_find_lost_front_switched_event(&g_window_manager, process->pid)) {
         event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, 0);
         window_manager_remove_lost_front_switched_event(&g_window_manager, process->pid);
@@ -383,7 +493,7 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)
     struct process *process = context;
     struct application *application = window_manager_find_application(&g_window_manager, process->pid);
 
-    if (!application) {
+    if (!application || !psn_equals(&application->psn,&process->psn)) {
         debug("%s: %s (%d) (not observed)\n", __FUNCTION__, process->name, process->pid);
         goto out;
     }
@@ -393,6 +503,9 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)
     open_menu_count -= application->open_menus;
     application->open_menus = 0;
     window_manager_remove_application(&g_window_manager, application->pid);
+    // Stop callbacks before destroying tracked windows. The dead process's
+    // per-window subscriptions die with its detached observer.
+    application_detach_observer(application);
 
     for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
         if (application == g_window_manager.applications_to_refresh[i]) {
@@ -448,12 +561,10 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)
 
         window_manager_remove_scratchpad_for_window(&g_window_manager, window, false);
         window_manager_remove_window(&g_window_manager, window->id);
-        window_unobserve(window);
         window_destroy(window);
     }
 
-    application_unobserve(application);
-    application_destroy(application);
+    application_retire(application);
 
     //
     // @cleanup
@@ -2254,7 +2365,7 @@ static void *event_loop_run(void *context)
                 case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
                 case WINDOW_MOVED: case WINDOW_RESIZED: case WINDOW_TITLE_CHANGED:
                 case WINDOW_MINIMIZED: case WINDOW_DEMINIMIZED:
-                case APPLICATION_LAUNCHED: case APPLICATION_TERMINATED:
+                case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT: case APPLICATION_TERMINATED:
                 case APPLICATION_VISIBLE: case APPLICATION_HIDDEN:
                 case SLS_WINDOW_ORDERED:
                     ++g_reconcile_metadata_revision; break;

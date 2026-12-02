@@ -110,6 +110,8 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_SLS_WINDOW_DISPLAY: return "SLSCopyManagedDisplayForWindow";
             case DIAG_SLS_RECT_DISPLAY: return "SLSCopyBestManagedDisplayForRect";
             case DIAG_TITLE_WORKER: return "title_worker";
+            case DIAG_APPLICATION_OBSERVER_WORKER: return "application_observer_worker";
+            case DIAG_APPLICATION_RETIRE_WORKER: return "application_retire_worker";
             case DIAG_RECONCILE_PREPARE: return "reconcile_worker_prepare";
             default: return "unknown_api";
         }
@@ -189,7 +191,7 @@ static void diag_trigger(unsigned type)
     // next eligible event or periodic tick. This is structural only.
     switch(type) {
         case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
-        case APPLICATION_TERMINATED: case APPLICATION_LAUNCHED:
+        case APPLICATION_TERMINATED: case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT:
         case SPACE_CHANGED: case SLS_SPACE_CREATED: case SLS_SPACE_DESTROYED:
         case DISPLAY_ADDED: case DISPLAY_REMOVED: case DISPLAY_MOVED:
         case DISPLAY_RESIZED: case MISSION_CONTROL_EXIT: case MISSION_CONTROL_RECONCILE:
@@ -275,7 +277,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -295,5 +297,10 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)title_submitted,(unsigned long long)title_completed,
         (unsigned long long)title_applied,(unsigned long long)title_superseded,
         (unsigned long long)title_expired,(unsigned long long)title_failed,
-        (unsigned long long)title_gone,(unsigned long long)title_alloc_failed);
+        (unsigned long long)title_gone,(unsigned long long)title_alloc_failed,
+        (unsigned long long)application_observer_submitted,(unsigned long long)application_observer_completed,
+        (unsigned long long)application_observer_admitted,(unsigned long long)application_observer_failed,
+        (unsigned long long)application_observer_stale,(unsigned long long)application_observer_deferred,
+        (unsigned long long)application_retire_submitted,(unsigned long long)application_retire_completed,
+        (unsigned long long)application_retire_inline);
 }

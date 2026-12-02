@@ -36,11 +36,11 @@ static OBSERVER_CALLBACK(application_notification_handler)
 }
 #pragma clang diagnostic pop
 
-bool application_observe(struct application *application)
+bool application_prepare_observer(struct application *application)
 {
     if (AXObserverCreate(application->pid, application_notification_handler, &application->observer_ref) == kAXErrorSuccess) {
         for (int i = 0; i < array_count(ax_application_notification); ++i) {
-            AXError result = AXObserverAddNotification(application->observer_ref, application->ref, ax_application_notification[i], application);
+            AXError result = AXObserverAddNotification(application->observer_ref, application->ref, ax_application_notification[i], NULL);
             if (result == kAXErrorSuccess || result == kAXErrorNotificationAlreadyRegistered) {
                 application->notification |= 1 << i;
             } else {
@@ -49,16 +49,32 @@ bool application_observe(struct application *application)
             }
         }
 
-        application->is_observing = true;
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(application->observer_ref), kCFRunLoopDefaultMode);
     }
 
     return (application->notification & AX_APPLICATION_ALL) == AX_APPLICATION_ALL;
 }
 
-void application_unobserve(struct application *application)
+void application_attach_observer(struct application *application)
+{
+    assert(application->observer_ref && !application->is_observing);
+    application->is_observing=true;
+    CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource(application->observer_ref),kCFRunLoopDefaultMode);
+}
+
+void application_detach_observer(struct application *application)
 {
     if (application->is_observing) {
+        application->is_observing=false;
+        CFRunLoopSourceInvalidate(AXObserverGetRunLoopSource(application->observer_ref));
+    }
+}
+
+// The observer is detached and exclusively owned by the caller. No callback
+// context refers to application memory (per-window contexts are tokens).
+void application_dispose_observer(struct application *application)
+{
+    assert(!application->is_observing);
+    if (application->observer_ref) {
         for (int i = 0; i < array_count(ax_application_notification); ++i) {
             if (!(application->notification & (1 << i))) continue;
 
@@ -66,10 +82,23 @@ void application_unobserve(struct application *application)
             application->notification &= ~(1 << i);
         }
 
-        application->is_observing = false;
-        CFRunLoopSourceInvalidate(AXObserverGetRunLoopSource(application->observer_ref));
         CFRelease(application->observer_ref);
+        application->observer_ref=NULL;
     }
+}
+
+// Startup discovery retains the original synchronous contract.
+bool application_observe(struct application *application)
+{
+    bool ok=application_prepare_observer(application);
+    if (ok) application_attach_observer(application);
+    return ok;
+}
+
+void application_unobserve(struct application *application)
+{
+    application_detach_observer(application);
+    application_dispose_observer(application);
 }
 
 uint32_t application_main_window(struct application *application)
