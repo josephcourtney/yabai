@@ -21,6 +21,12 @@ static inline bool reconcile_accept(uint64_t now, uint64_t start,
         config == current_config && epoch == current_epoch &&
         reconcile_before(now,start,RECONCILE_RESULT_AGE_NS);
 }
+static inline bool reconcile_prepare_accept(bool valid, bool prepared,
+    uint64_t revision, uint64_t current_revision, bool missing, uint64_t now, uint64_t started)
+{
+    return valid && prepared && revision==current_revision && missing &&
+        reconcile_before(now,started,RECONCILE_RESULT_AGE_NS);
+}
 // Caller supplies validated indices; avoid overflow even for malformed input.
 static inline uint64_t reconcile_next_offset(uint64_t offset,uint64_t count,uint64_t total)
 {

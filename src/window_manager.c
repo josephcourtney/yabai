@@ -1568,8 +1568,13 @@ struct window **window_manager_find_application_windows(struct window_manager *w
 
 struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm, struct application *application, AXUIElementRef window_ref, uint32_t window_id, bool one_shot_rules)
 {
-    struct window *window = window_create(application, window_ref, window_id);
+    return window_manager_register_window(sm,wm,window_create(application,window_ref,window_id),one_shot_rules);
+}
 
+struct window *window_manager_register_window(struct space_manager *sm, struct window_manager *wm,
+    struct window *window, bool one_shot_rules)
+{
+    struct application *application=window->application;
     char *window_title = window_title_ts(window);
     char *window_role = window_role_ts(window);
     char *window_subrole = window_subrole_ts(window);

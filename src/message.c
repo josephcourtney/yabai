@@ -2280,13 +2280,17 @@ struct reconcile_job {
     uint64_t config, epoch, app_generation, started, wall, cpu, list_wall, list_cpu, id_wall, id_cpu;
     uint32_t mission_generation;
     CFIndex offset, next_offset, total;
-    unsigned count;
+    unsigned count, selected;
     int outcome, ax_error;
+    bool preparing, prepared;
+    uint64_t prepare_revision, prepare_started, prepare_wall, prepare_cpu;
+    struct window_ax_observation observation;
     struct reconcile_candidate items[RECONCILE_PAGE_CAP];
 };
 
 static void reconcile_job_dispose(struct reconcile_job *job)
 {
+    window_ax_observation_dispose(&job->observation);
     for (unsigned i=0; i<job->count; ++i) CFRelease(job->items[i].ref);
     CFRelease(job->identity);
     free(job);
@@ -2353,6 +2357,18 @@ done:
     event_loop_post(&g_event_loop,WINDOW_RECONCILE_RESULT,job,0);
 }
 
+static uint64_t g_reconcile_prepared,g_reconcile_prepare_failed,g_reconcile_prepare_stale;
+static void reconcile_prepare(struct reconcile_job *job)
+{
+    uint64_t started=diag_now(),cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    struct reconcile_candidate *candidate=&job->items[job->selected];
+    job->prepared=window_ax_observation_collect(candidate->ref,job->identity,
+        candidate->id,job->pid,job->prepare_started,&job->observation);
+    job->prepare_wall=diag_elapsed(started,diag_now());
+    job->prepare_cpu=diag_elapsed(cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID));
+    event_loop_post(&g_event_loop,WINDOW_RECONCILE_RESULT,job,0);
+}
+
 // Owner only: select a visible Zen application fairly and submit a bounded
 // observation. The timer pending bit remains set until completion, so neither
 // repeated timer ticks nor a stalled AX call can create an unbounded backlog.
@@ -2403,34 +2419,63 @@ void window_reconciliation_result(void *context)
         job->epoch,diag_epoch,g_window_reconciliation_enabled,same,visible,
         g_mission_control_mode!=0 || job->mission_generation!=g_mission_control_reconcile_generation);
     int outcome=valid?job->outcome:RECONCILE_STALE;
+    if (!job->preparing) {
+        if (diag_level()) {
+            diag_record(DIAG_API,DIAG_RECONCILE_LIST,job->list_wall,job->list_cpu,0,0,job->ax_error);
+            diag_record(DIAG_API,DIAG_RECONCILE_IDS,job->id_wall,job->id_cpu,0,0,job->outcome);
+            diag_record(DIAG_API,DIAG_RECONCILE_WORKER,job->wall,job->cpu,
+                diag_elapsed(job->started,diag_now()),0,outcome);
+        }
+        if (valid && (job->outcome==RECONCILE_OK || job->outcome==RECONCILE_PARTIAL)) {
+            app->reconcile_offset=job->next_offset;
+            for (unsigned i=0;i<job->count;++i) {
+                if (!window_manager_find_window(&g_window_manager,job->items[i].id)) {
+                    app->reconcile_offset=(CFIndex)reconcile_next_offset(
+                        (uint64_t)job->items[i].index,1,(uint64_t)job->total);
+                    job->selected=i;
+                    job->preparing=true;
+                    job->prepare_revision=g_reconcile_metadata_revision;
+                    job->prepare_started=diag_now();
+                    dispatch_async(g_reconcile_worker,^{ reconcile_prepare(job); });
+                    return; // keep the single-flight bit through preparation
+                }
+            }
+        }
+    } else {
+        struct reconcile_candidate *candidate=&job->items[job->selected];
+        bool current=reconcile_prepare_accept(valid,job->prepared,
+            job->prepare_revision,g_reconcile_metadata_revision,
+            !window_manager_find_window(&g_window_manager,candidate->id),
+            diag_now(),job->prepare_started);
+        if (current) {
+            // Confirm WindowServer ownership independently, without another
+            // AX metadata read. PID and ID were also checked by the worker.
+            int connection=0;
+            pid_t pid=0;
+            current=SLSGetWindowOwner(g_connection,candidate->id,&connection)==kCGErrorSuccess &&
+                SLSConnectionGetPID(connection,&pid)==kCGErrorSuccess && pid==job->pid;
+        }
+        if (!job->prepared) ++g_reconcile_prepare_failed;
+        else if (!current) ++g_reconcile_prepare_stale;
+        else ++g_reconcile_prepared;
+        if (diag_level()) diag_record(DIAG_API,DIAG_RECONCILE_PREPARE,job->prepare_wall,
+            job->prepare_cpu,diag_elapsed(job->prepare_started,diag_now()),0,
+            current?RECONCILE_OK:job->prepared?RECONCILE_STALE:RECONCILE_AX_ERROR);
+        if (current) {
+            ++g_reconcile_attempts;
+            struct diag_span span=diag_span_begin();
+            struct window *window=window_create_with_observation(app,
+                (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&job->observation);
+            window_created_finish(window_manager_register_window(&g_space_manager,
+                &g_window_manager,window,true));
+            diag_span_end(span,DIAG_RECONCILE_REGISTER,0);
+        }
+    }
     ++g_reconcile_completed;
     if (!valid) ++g_reconcile_stale;
     if (job->outcome==RECONCILE_DEADLINE) ++g_reconcile_deadline;
     if (job->outcome==RECONCILE_AX_ERROR) ++g_reconcile_errors;
     if (job->outcome==RECONCILE_PARTIAL) ++g_reconcile_partial;
-    if (diag_level()) {
-        diag_record(DIAG_API,DIAG_RECONCILE_LIST,job->list_wall,job->list_cpu,0,0,job->ax_error);
-        diag_record(DIAG_API,DIAG_RECONCILE_IDS,job->id_wall,job->id_cpu,0,0,job->outcome);
-        diag_record(DIAG_API,DIAG_RECONCILE_WORKER,job->wall,job->cpu,
-            diag_elapsed(job->started,diag_now()),0,outcome);
-    }
-    if (valid && (job->outcome==RECONCILE_OK || job->outcome==RECONCILE_PARTIAL)) {
-        // At most one new registration per dispatch. Rotate after each
-        // attempt, including a failed registration, so an invalid AX item
-        // cannot indefinitely starve subsequent windows. Cursor is per app.
-        CFIndex next_offset=job->next_offset;
-        for (unsigned i=0;i<job->count;++i) {
-            if (!window_manager_find_window(&g_window_manager,job->items[i].id)) {
-                ++g_reconcile_attempts;
-                struct diag_span span=diag_span_begin();
-                EVENT_HANDLER_WINDOW_CREATED((void *)CFRetain(job->items[i].ref),(int)job->items[i].id);
-                diag_span_end(span,DIAG_RECONCILE_REGISTER,0);
-                next_offset=(CFIndex)reconcile_next_offset((uint64_t)job->items[i].index,1,(uint64_t)job->total);
-                break;
-            }
-        }
-        app->reconcile_offset=next_offset;
-    }
     reconcile_job_dispose(job);
     __atomic_store_n(&g_window_reconciliation_pending,false,__ATOMIC_RELEASE);
 }

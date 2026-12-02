@@ -140,7 +140,11 @@ def test_source_wiring_default_and_dedup():
     assert "WINDOW_RECONCILE_RESULT" in worker
     assert "reconcile_accept(" in result
     assert "window_manager_find_window(&g_window_manager,job->items[i].id)" in result
-    assert "EVENT_HANDLER_WINDOW_CREATED" in result
+    assert "dispatch_async(g_reconcile_worker,^{ reconcile_prepare(job); });" in result
+    assert "reconcile_prepare_accept(" in result
+    assert "window_create_with_observation" in result
+    assert "window_manager_register_window" in result
+    assert "window_created_finish" in result
     assert "reconcile_job_dispose(job)" in result
     assert "__atomic_store_n(&g_window_reconciliation_pending,false" in result
     assert "window_reconciliation_result(context);" in handler

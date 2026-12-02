@@ -110,6 +110,7 @@ static const char *diag_record_name(const struct diag_record *r)
             case DIAG_SLS_WINDOW_DISPLAY: return "SLSCopyManagedDisplayForWindow";
             case DIAG_SLS_RECT_DISPLAY: return "SLSCopyBestManagedDisplayForRect";
             case DIAG_TITLE_WORKER: return "title_worker";
+            case DIAG_RECONCILE_PREPARE: return "reconcile_worker_prepare";
             default: return "unknown_api";
         }
     }
@@ -274,7 +275,7 @@ static void diag_command(FILE *rsp,char *message)
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
     diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu}}\n",
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"profile\":%u,\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu}}\n",
         diag_session,diag_level(),(unsigned long long)diag_revision,(unsigned long long)diag_epoch,
         (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
         (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
@@ -288,6 +289,8 @@ static void diag_command(FILE *rsp,char *message)
         (unsigned long long)g_reconcile_stale,(unsigned long long)g_reconcile_deadline,
         (unsigned long long)g_reconcile_errors,(unsigned long long)g_reconcile_partial,
         (unsigned long long)g_reconcile_attempts,
+        (unsigned long long)g_reconcile_prepared,(unsigned long long)g_reconcile_prepare_failed,
+        (unsigned long long)g_reconcile_prepare_stale,
         (unsigned long long)title_submitted,(unsigned long long)title_completed,
         (unsigned long long)title_applied,(unsigned long long)title_superseded,
         (unsigned long long)title_expired,(unsigned long long)title_failed,

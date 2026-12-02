@@ -38,6 +38,7 @@ extern enum mission_control_mode g_mission_control_mode;
 // thread closes that race without polling or retile work during Mission Control.
 // A new Mission Control session invalidates callbacks from an earlier one.
 static uint32_t g_mission_control_reconcile_generation;
+static uint64_t g_reconcile_metadata_revision;
 
 static bool mission_control_mode_needs_space_reconcile(enum mission_control_mode mode)
 {
@@ -686,6 +687,8 @@ static EVENT_HANDLER(APPLICATION_HIDDEN)
     event_signal_push(SIGNAL_APPLICATION_HIDDEN, application);
 }
 
+static void window_created_finish(struct window *window);
+
 static EVENT_HANDLER(WINDOW_CREATED)
 {
     uint32_t window_id = ax_window_id(context);
@@ -701,6 +704,11 @@ static EVENT_HANDLER(WINDOW_CREATED)
     if (!application) { CFRelease(context); return; }
 
     struct window *window = window_manager_create_and_add_window(&g_space_manager, &g_window_manager, application, context, window_id, true);
+    window_created_finish(window);
+}
+
+static void window_created_finish(struct window *window)
+{
     if (!window) return;
 
     int rule_len = buf_len(g_window_manager.rules);
@@ -2238,6 +2246,19 @@ static void *event_loop_run(void *context)
             uint64_t started = diagnostic_level ? diag_now() : 0;
             uint64_t cpu_started = diagnostic_level ? diag_clock(CLOCK_THREAD_CPUTIME_ID) : 0;
             ++diag_revision;
+            // Conservative registration preparation invalidation. A change
+            // to any observed lifecycle/geometry/title can invalidate a
+            // not-yet-registered window, so retry rather than commit stale data.
+            switch (current.type) {
+                case WINDOW_CREATED: case WINDOW_DESTROYED: case SLS_WINDOW_DESTROYED:
+                case WINDOW_MOVED: case WINDOW_RESIZED: case WINDOW_TITLE_CHANGED:
+                case WINDOW_MINIMIZED: case WINDOW_DEMINIMIZED:
+                case APPLICATION_LAUNCHED: case APPLICATION_TERMINATED:
+                case APPLICATION_VISIBLE: case APPLICATION_HIDDEN:
+                case SLS_WINDOW_ORDERED:
+                    ++g_reconcile_metadata_revision; break;
+                default: break;
+            }
             if (current.type >= DISPLAY_ADDED && current.type <= DISPLAY_CHANGED) ++diag_epoch;
             if (current.type == SPACE_CHANGED || current.type == SLS_SPACE_CREATED || current.type == SLS_SPACE_DESTROYED) ++diag_epoch;
             switch (current.type) {

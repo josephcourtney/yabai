@@ -192,6 +192,18 @@ bool window_level_is_standard(struct window *window);
 bool window_is_unknown(struct window *window);
 bool window_observe(struct window *window);
 void window_unobserve(struct window *window);
+// Immutable AX-only preparation. Strings are owned by the observation;
+// window creation retains them, and the worker result disposes its own refs.
+struct window_ax_observation {
+    CGRect frame;
+    CFStringRef role, subrole, title;
+    bool parent_is_application, minimized, movable, resizable, fullscreen;
+};
+bool window_ax_observation_collect(AXUIElementRef ref, AXUIElementRef app,
+    uint32_t id, pid_t pid, uint64_t started, struct window_ax_observation *out);
+void window_ax_observation_dispose(struct window_ax_observation *out);
+struct window *window_create_with_observation(struct application *application, AXUIElementRef window_ref,
+    uint32_t window_id, const struct window_ax_observation *observation);
 struct window *window_create(struct application *application, AXUIElementRef window_ref, uint32_t window_id);
 void window_destroy(struct window *window);
 

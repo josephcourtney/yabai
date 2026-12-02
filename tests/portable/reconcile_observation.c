@@ -23,6 +23,12 @@ int main(void)
     assert(reconcile_next_offset(500,128,400)==0);
     assert(reconcile_next_offset(UINT64_MAX-1,128,UINT64_MAX)==0);
     assert(reconcile_next_offset(0,0,0)==0);
+    assert(reconcile_prepare_accept(true,true,2,2,true,101,100));
+    assert(!reconcile_prepare_accept(false,true,2,2,true,101,100));
+    assert(!reconcile_prepare_accept(true,false,2,2,true,101,100));
+    assert(!reconcile_prepare_accept(true,true,2,3,true,101,100));
+    assert(!reconcile_prepare_accept(true,true,2,2,false,101,100));
+    assert(!reconcile_prepare_accept(true,true,2,2,true,100+RECONCILE_RESULT_AGE_NS,100));
     puts("reconciliation: deadline, config, epoch, identity, transition and pagination guards passed");
     return 0;
 }

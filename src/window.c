@@ -1090,7 +1090,87 @@ bool window_is_unknown(struct window *window)
     return result;
 }
 
-struct window *window_create(struct application *application, AXUIElementRef window_ref, uint32_t window_id)
+// AX-only read phase. No global model, temporary-storage allocator, SLS
+// connection, observer registration, rule evaluation or effect is touched.
+#include "misc/reconcile_observation.h"
+void window_ax_observation_dispose(struct window_ax_observation *out)
+{
+    if (out->role) CFRelease(out->role);
+    if (out->subrole) CFRelease(out->subrole);
+    if (out->title) CFRelease(out->title);
+    memset(out,0,sizeof(*out));
+}
+
+static bool observation_copy(AXUIElementRef ref, CFStringRef attr, CFTypeID type,
+    uint64_t started, bool optional, CFTypeRef *out)
+{
+    *out=NULL;
+    if (!reconcile_before(diag_now(),started,RECONCILE_BUDGET_NS)) return false;
+    CFTypeRef value=NULL;
+    AXError error=AXUIElementCopyAttributeValue(ref,attr,&value);
+    bool success=error==kAXErrorSuccess && value && CFGetTypeID(value)==type;
+    bool absent=optional && !value && (error==kAXErrorNoValue ||
+        error==kAXErrorAttributeUnsupported || error==kAXErrorSuccess);
+    if (success) *out=value;
+    else if (value) CFRelease(value);
+    return success || absent;
+}
+
+static bool observation_settable(AXUIElementRef ref,CFStringRef attr,uint64_t started,bool *out)
+{
+    if (!reconcile_before(diag_now(),started,RECONCILE_BUDGET_NS)) return false;
+    Boolean value=false;
+    AXError error=AXUIElementIsAttributeSettable(ref,attr,&value);
+    *out=error==kAXErrorSuccess && value;
+    return error==kAXErrorSuccess || error==kAXErrorAttributeUnsupported || error==kAXErrorNoValue;
+}
+
+bool window_ax_observation_collect(AXUIElementRef ref, AXUIElementRef app,
+    uint32_t id,pid_t pid,uint64_t started,struct window_ax_observation *out)
+{
+    CFTypeRef value=NULL;
+    uint32_t actual_id=0;
+    pid_t actual_pid=0;
+    if (!observation_copy(ref,kAXPositionAttribute,AXValueGetTypeID(),started,false,&value)) goto failed;
+    bool position=AXValueGetValue(value,kAXValueTypeCGPoint,&out->frame.origin);
+    CFRelease(value); value=NULL;
+    if (!position || !observation_copy(ref,kAXSizeAttribute,AXValueGetTypeID(),started,false,&value)) goto failed;
+    bool size=AXValueGetValue(value,kAXValueTypeCGSize,&out->frame.size);
+    CFRelease(value); value=NULL;
+    if (!size || !isfinite(out->frame.origin.x) || !isfinite(out->frame.origin.y) ||
+        !isfinite(out->frame.size.width) || !isfinite(out->frame.size.height) ||
+        out->frame.size.width<0 || out->frame.size.height<0) goto failed;
+    if (!observation_copy(ref,kAXRoleAttribute,CFStringGetTypeID(),started,false,&value)) goto failed;
+    out->role=(CFStringRef)value; value=NULL;
+    if (!observation_copy(ref,kAXSubroleAttribute,CFStringGetTypeID(),started,true,&value)) goto failed;
+    out->subrole=(CFStringRef)value; value=NULL;
+    if (!observation_copy(ref,kAXTitleAttribute,CFStringGetTypeID(),started,true,&value)) goto failed;
+    out->title=(CFStringRef)value; value=NULL;
+    if (!observation_copy(ref,kAXParentAttribute,AXUIElementGetTypeID(),started,true,&value)) goto failed;
+    out->parent_is_application=!value || CFEqual(value,app);
+    if (value) CFRelease(value); value=NULL;
+    if (!observation_copy(ref,kAXMinimizedAttribute,CFBooleanGetTypeID(),started,true,&value)) goto failed;
+    out->minimized=value && CFBooleanGetValue(value);
+    if (value) CFRelease(value); value=NULL;
+    if (!observation_copy(ref,kAXFullscreenAttribute,CFBooleanGetTypeID(),started,true,&value)) goto failed;
+    out->fullscreen=value && CFBooleanGetValue(value);
+    if (value) CFRelease(value); value=NULL;
+    if (!observation_settable(ref,kAXPositionAttribute,started,&out->movable) ||
+        !observation_settable(ref,kAXSizeAttribute,started,&out->resizable)) goto failed;
+    if (!reconcile_before(diag_now(),started,RECONCILE_BUDGET_NS) ||
+        _AXUIElementGetWindow(ref,&actual_id)!=kAXErrorSuccess || actual_id!=id ||
+        !reconcile_before(diag_now(),started,RECONCILE_BUDGET_NS) ||
+        AXUIElementGetPid(ref,&actual_pid)!=kAXErrorSuccess || actual_pid!=pid ||
+        !reconcile_before(diag_now(),started,RECONCILE_BUDGET_NS)) goto failed;
+    return true;
+failed:
+    if (value) CFRelease(value);
+    window_ax_observation_dispose(out);
+    return false;
+}
+
+struct window *window_create_with_observation(struct application *application, AXUIElementRef window_ref,
+    uint32_t window_id, const struct window_ax_observation *observation)
 {
     struct window *window = malloc(sizeof(struct window));
     memset(window, 0, sizeof(struct window));
@@ -1103,29 +1183,37 @@ struct window *window_create(struct application *application, AXUIElementRef win
     if (!generation) abort(); // Never alias a previous observer registration.
     window->event_token = (uintptr_t)(((uint64_t)generation << 32) | window_id);
     window->id_ptr = &window->id;
-    window->frame = window_ax_frame(window);
-    window->role = window_ax_role(window);
-    window->subrole = window_ax_subrole(window);
-    window->title = window_title(window);
-    window->is_root = !window_parent(window->id) || window_is_root(window);
+    if (observation) {
+        window->frame=observation->frame;
+        window->role=observation->role?(CFStringRef)CFRetain(observation->role):NULL;
+        window->subrole=observation->subrole?(CFStringRef)CFRetain(observation->subrole):NULL;
+        window->title=observation->title?(CFStringRef)CFRetain(observation->title):NULL;
+    } else {
+        window->frame = window_ax_frame(window);
+        window->role = window_ax_role(window);
+        window->subrole = window_ax_subrole(window);
+        window->title = window_title(window);
+    }
+    window->is_root = !window_parent(window->id) ||
+        (observation?observation->parent_is_application:window_is_root(window));
 
     if (window_shadow(window->id)) {
         window_set_flag(window, WINDOW_SHADOW);
     }
 
-    if (window_is_minimized(window)) {
+    if (observation?observation->minimized:window_is_minimized(window)) {
         window_set_flag(window, WINDOW_MINIMIZE);
     }
 
-    if (window_ax_can_move(window)) {
+    if (observation?observation->movable:window_ax_can_move(window)) {
         window_set_flag(window, WINDOW_MOVABLE);
     }
 
-    if (window_ax_can_resize(window)) {
+    if (observation?observation->resizable:window_ax_can_resize(window)) {
         window_set_flag(window, WINDOW_RESIZABLE);
     }
 
-    if ((window_is_fullscreen(window)) ||
+    if ((observation?observation->fullscreen:window_is_fullscreen(window)) ||
         (space_is_fullscreen(window_space(window->id)))) {
         window_set_flag(window, WINDOW_FULLSCREEN);
     }
@@ -1135,6 +1223,11 @@ struct window *window_create(struct application *application, AXUIElementRef win
     }
 
     return window;
+}
+
+struct window *window_create(struct application *application, AXUIElementRef window_ref, uint32_t window_id)
+{
+    return window_create_with_observation(application,window_ref,window_id,NULL);
 }
 
 void window_destroy(struct window *window)
