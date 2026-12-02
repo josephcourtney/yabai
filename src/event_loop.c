@@ -1098,8 +1098,9 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     // unresolved worker ID. Recheck only on the owner fallback path.
     if(same && !job->resolved) {
         ++window_creation_identity_failed;
-        job->id=ax_window_id(job->ref);
-        job->resolved=job->id && ax_window_pid(job->ref)==job->pid;
+        uint32_t id=ax_window_id(job->ref);
+        job->resolved=id && (!job->id || job->id==id) && ax_window_pid(job->ref)==job->pid;
+        if(job->resolved) job->id=id;
     }
     bool current=same && job->resolved && !window_manager_find_window(&g_window_manager,job->id) &&
         creation_server_owner(job->id,job->pid);

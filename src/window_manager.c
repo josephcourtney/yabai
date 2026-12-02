@@ -1474,10 +1474,10 @@ struct application *window_manager_focused_application(struct window_manager *wm
     ProcessSerialNumber psn = {0};
     _SLPSGetFrontProcess(&psn);
 
-    pid_t pid;
-    GetProcessPID(&psn, &pid);
-
-    return window_manager_find_application(wm, pid);
+    pid_t pid=0;
+    if(GetProcessPID(&psn,&pid)!=noErr || pid<=0) return NULL;
+    struct application *application=window_manager_find_application(wm,pid);
+    return application && psn_equals(&application->psn,&psn)?application:NULL;
 }
 
 struct window *window_manager_focused_window(struct window_manager *wm)

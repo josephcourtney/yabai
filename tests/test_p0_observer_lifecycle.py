@@ -40,6 +40,7 @@ def test_normal_creation_worker_validates_incarnation_and_falls_back_to_live_met
     assert "_AXUIElementGetWindow(job->ref,&id)" in submit
     assert "window_create_with_observation" in result
     assert "ax_window_id(job->ref)==job->id" in result
+    assert "(!job->id || job->id==id)" in result
     assert "window_manager_create_and_add_window" in result
     assert "window_ax_observation_dispose" in result
 

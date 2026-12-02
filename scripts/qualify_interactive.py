@@ -768,6 +768,9 @@ class Session:
                 "observed_admission" if after["registered"]>before["registered"] else "unexercised",
             "deterministic_missed_notification":"passed" if self.args.exercise_recovery else "not_requested",
             "application_observer_admission":"exact_fixture_verified",
+            "initial_metadata_prepared":"exercised" if baseline["creation_paths"].get(str(base))==5 else "not_exercised",
+            "ordinary_metadata_prepared":"exercised" if self.report["phases"]["ordinary"]["creation_paths"].get(str(ordinary))==1 else "not_exercised",
+            "first_detach_metadata_prepared":"exercised" if self.report["phases"]["detach1"]["creation_paths"].get(str(detached[0]))==1 else "not_exercised",
             "window_creation_paths":{name:phase.get("creation_paths",{}) for name,phase in self.report["phases"].items()},
             "space_round_trip":"exercised" if self.args.return_index is not None else "unobservable",
         }
