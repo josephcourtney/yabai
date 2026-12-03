@@ -108,7 +108,7 @@ class Guide:
         self.audible = audible
         self.speech = speech if speech is not None else (Speech() if audible else None)
 
-    def emit(self, phase, message, *, requirements=(), remaining=None, status=None):
+    def emit(self, phase, message, *, requirements=(), remaining=None, status=None, persist=True):
         rows = [asdict(r) for r in requirements]
         record = {"monotonic_ns": time.monotonic_ns(), "wall_ns": time.time_ns(),
                   "elapsed_s": round(self.clock()-self.started, 3), "phase": phase,
@@ -128,7 +128,7 @@ class Guide:
                 record["audio_error"]=self.speech.error
         if self.audible and self.mode != "json" and status in ("countdown","ready","failed","passed") and (prior is None or prior[-1]!=status):
             print("\a",end="",file=self.stream,flush=True)
-        if self.sink:
+        if self.sink and persist:
             self.sink(record)
         if self.mode == "json":
             print(json.dumps(record), file=self.stream, flush=True)
@@ -154,7 +154,7 @@ class Guide:
             message+=" Test and cleanup finished. You may return to the terminal."
         if packaging_error:
             message+=" Evidence archive failed."
-        self.emit("complete",message,status="passed" if passed else "failed")
+        self.emit("complete",message,status="passed" if passed else "failed",persist=False)
 
     def prepare(self, evaluate, *, countdown=15, stability=1, timeout=120, interval=.25):
         """Repeatedly read the SAME predicates used by the final execution guard.
