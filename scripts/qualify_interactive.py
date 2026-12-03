@@ -606,11 +606,19 @@ class Session:
         probe=json_run(DRIVER,"probe")
         self.report["permissions"]=probe
         self.checkpoint()
-        if not probe.get("ax_trusted") or not probe.get("event_post_allowed"):
-            raise Refused("native UI driver requires Accessibility/event posting permission")
-        if run(BINARY,"-m","config","window_reconciliation").strip()!="on":
-            raise Refused("periodic reconciliation must be enabled")
+        reconciliation=run(BINARY,"-m","config","window_reconciliation").strip()
         self.report["capture_probe"]=self.evidence.probe()
+        checks=[
+            requirement("build_provenance","Rebuild the clean checked-out candidate",True,True),
+            requirement("daemon_identity","Use the exact verified candidate",True,True),
+            requirement("accessibility","Authorize the signed UI driver",True,bool(probe.get("ax_trusted"))),
+            requirement("event_post","Authorize native event posting",True,bool(probe.get("event_post_allowed"))),
+            requirement("reconciliation","Enable periodic reconciliation","on",reconciliation),
+            requirement("screen_capture","Optionally authorize the capture helper",True,bool(self.report["capture_probe"].get("available")),mandatory=False)]
+        self.guide.emit("preflight","Verified candidate and capabilities",requirements=checks,
+                        status="passed" if all(r.ready for r in checks) else "failed")
+        if not all(r.ready for r in checks):
+            raise Refused("mandatory native preflight requirements not satisfied")
         self.guide.emit("prepare",f"Select disposable Space {self.args.space_index} (ID {self.args.space_id}); leave other windows outside it.")
         if not getattr(self.args,"noninteractive",False):
             self.guide.prepare(self.preparation_requirements,countdown=self.args.countdown,
