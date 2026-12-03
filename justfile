@@ -111,8 +111,8 @@ auto state="on":
 
 # Read-only staged Zen tab-detachment qualification in a disposable BSP Space.
 # Requires a verified running daemon; only the local state JSON is written.
-qualify-zen phase space_index space_id state="/tmp/yabai-zen-qualification.json": qualify-running
-    python3 ./scripts/qualify_zen_reconciliation.py {{quote(phase)}} --binary ./bin/yabai --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --state {{quote(state)}}
+qualify-zen phase space_index space_id state="/tmp/yabai-zen-qualification.json" *options: qualify-running
+    python3 ./scripts/qualify_zen_reconciliation.py {{quote(phase)}} --binary ./bin/yabai --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --state {{quote(state)}} {{options}}
 
 # Record WindowServer errors during an idle interval (no desktop mutation).
 ws-idle phase seconds="30":
@@ -144,8 +144,8 @@ qualify-layers: qualify-running
 # Mutates ONLY an active BSP/stack Space labeled yabai-layer-qualification,
 # with EXACTLY the two specified managed Kitty test windows. It can reorder them.
 # The persistent Space ID prevents silent retargeting after macOS reindexes Spaces.
-qualify-layer-cycle space space_id kitty1 kitty2: qualify-running
-    python3 ./scripts/qualify_layout_layers.py --cycle-index {{quote(space)}} --expected-space-id {{quote(space_id)}} --test-window-ids {{quote(kitty1)}} {{quote(kitty2)}} --allow-layout-mutation
+qualify-layer-cycle space space_id kitty1 kitty2 *options: qualify-running
+    python3 ./scripts/qualify_layout_layers.py --cycle-index {{quote(space)}} --expected-space-id {{quote(space_id)}} --test-window-ids {{quote(kitty1)}} {{quote(kitty2)}} --allow-layout-mutation {{options}}
 
 # Stop the existing launchd service explicitly.
 stop-installed:
@@ -265,6 +265,22 @@ build-qualification-ui-driver:
 
 qualification-ui-probe:
     ./bin/qualification-ui-driver probe
+
+# Capture is optional evidence, never an input or daemon permission dependency.
+build-qualification-capture:
+    mkdir -p bin
+    xcrun swiftc -O -parse-as-library scripts/qualification_capture.swift -framework ScreenCaptureKit -framework CoreGraphics -framework ImageIO -o bin/qualification-capture
+    codesign --force --sign {{quote(sign_id)}} bin/qualification-capture
+    codesign --verify --verbose=2 bin/qualification-capture
+
+qualification-capture-probe:
+    ./bin/qualification-capture probe
+
+build-qualification-helpers: build-qualification-ui-driver build-qualification-capture
+
+# Independent fixture-only qualification, without any yabai daemon.
+qualify-zen-fixture output *options:
+    python3 scripts/qualify_zen_fixture.py --allow-ui --output {{quote(output)}} {{options}}
 
 # Explicitly designated empty BSP Space; optional second empty labeled Space.
 # No normal browser profile, installed service, SA or Dock changes.
