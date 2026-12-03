@@ -343,3 +343,38 @@ def test_navigation_requires_exact_chrome_ancestry_and_bounded_tab_observation()
     assert "kAXSelectedAttribute" in tabs and "kAXValueAttribute" in tabs
     assert "++n>512" in tabs and "ui_before(deadline)" in tabs
     assert "depth>=18" in tabs and "todo.count+children.count>1024" in tabs
+
+def test_action_preflight_retry_is_read_only_and_narrow():
+    import subprocess
+    def result(code,err="",out=""):
+        return subprocess.CompletedProcess([],code,stdout=out,stderr=err)
+    calls=[]
+    def execute(argv,**kwargs):
+        calls.append(argv)
+        return result(75,"AX window inventory error=-25204\n")
+    with pytest.raises(q.Pending,match="temporarily unavailable"):
+        q.inspect_before_action(123,execute=execute)
+    assert calls==[[str(q.DRIVER),"inspect","123"]]
+    for code,err in [(1,"AX window inventory exceeds cap"),(75,"other failure"),(1,"AX window inventory error=-25204")]:
+        with pytest.raises(q.Refused):
+            q.inspect_before_action(123,execute=lambda *a,**kw:result(code,err))
+    def timeout(*a,**kw):
+        raise subprocess.TimeoutExpired("inspect",2)
+    with pytest.raises(q.Pending,match="timed out"):
+        q.inspect_before_action(123,execute=timeout)
+    assert q.inspect_before_action(123,execute=lambda *a,**kw:result(0,out='{"pid":123}'))=={"pid":123}
+
+def test_action_preflight_requires_exact_inventory():
+    ws={11:window()}
+    native={"pid":123,"complete":True,"ax":[{"id":11}],"cg":[{"id":11}]}
+    assert q.verify_action_inventory(native,ws,123,11)[0]==(11,)
+    with pytest.raises(q.Pending,match="incomplete"):
+        q.verify_action_inventory({**native,"complete":False},ws,123,11)
+    with pytest.raises(q.Pending,match="incomplete"):
+        q.verify_action_inventory({**native,"ax":[]},ws,123,11)
+    with pytest.raises(q.Refused,match="unexpected"):
+        q.verify_action_inventory({**native,"ax":[{"id":11},{"id":12}]},ws,123,11)
+    with pytest.raises(q.Refused,match="duplicate"):
+        q.verify_action_inventory({**native,"ax":[{"id":11},{"id":11}]},ws,123,11)
+    with pytest.raises(q.Refused,match="PID"):
+        q.verify_action_inventory({**native,"pid":456},ws,123,11)

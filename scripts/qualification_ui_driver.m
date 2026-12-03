@@ -528,8 +528,21 @@ int main(int argc,char **argv) {
         AXUIElementRef app=AXUIElementCreateApplication(pid);
         if(!app) return fail("AX application unavailable");
         AXUIElementSetMessagingTimeout(app,.20f);
-        NSArray *wins=arrattr(app,kAXWindowsAttribute);
-        if(!wins||wins.count>64) { CFRelease(app); return fail("AX window list unavailable or exceeds cap"); }
+        CFTypeRef raw_windows=NULL;
+        AXError inventory_status=AXUIElementCopyAttributeValue(app,kAXWindowsAttribute,&raw_windows);
+        if(inventory_status!=kAXErrorSuccess) {
+            if(raw_windows) CFRelease(raw_windows);
+            CFRelease(app);
+            fprintf(stderr,"AX window inventory error=%d\n",(int)inventory_status);
+            // Only inspect (read-only) can advertise a transient failure.
+            return argc==3&&!strcmp(argv[1],"inspect")&&inventory_status==kAXErrorCannotComplete?75:1;
+        }
+        if(!raw_windows||CFGetTypeID(raw_windows)!=CFArrayGetTypeID()) {
+            if(raw_windows) CFRelease(raw_windows);
+            CFRelease(app); return fail("AX window inventory has invalid type");
+        }
+        NSArray *wins=CFBridgingRelease(raw_windows);
+        if(wins.count>64) { CFRelease(app); return fail("AX window inventory exceeds cap"); }
         NSString *action=[NSString stringWithUTF8String:argv[1]];
         if([action isEqualToString:@"inspect"]&&argc==3) {
             NSMutableArray *ax=[NSMutableArray array],*cg=[NSMutableArray array];

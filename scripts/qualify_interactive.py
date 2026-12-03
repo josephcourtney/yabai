@@ -60,6 +60,33 @@ def json_run(*argv, timeout=8):
     return json.loads(run(*argv, timeout=timeout))
 
 
+def inspect_before_action(pid, *, execute=subprocess.run):
+    """Retryable status is reserved for read-only AX cannot-complete or timeout."""
+    try:
+        result=execute([str(DRIVER),"inspect",str(pid)],capture_output=True,text=True,timeout=2)
+    except subprocess.TimeoutExpired as exc:
+        raise Pending("native action preflight inspection timed out") from exc
+    if result.returncode==75 and result.stderr.strip()=="AX window inventory error=-25204":
+        raise Pending("native action preflight AX inventory temporarily unavailable")
+    if result.returncode:
+        raise Refused(f"native action preflight refused ({result.returncode}): {result.stderr.strip()[:400]}")
+    return json.loads(result.stdout)
+
+
+def verify_action_inventory(native, ws, pid, wid):
+    if native.get("pid")!=pid:
+        raise Refused("native action preflight fixture PID mismatch")
+    ax=[w["id"] for w in native["ax"]]
+    cg=[w["id"] for w in native["cg"]]
+    if len(ax)!=len(set(ax)) or len(cg)!=len(set(cg)):
+        raise Refused("native action preflight duplicate window IDs")
+    if (set(ax)|set(cg))-set(ws):
+        raise Refused("native action preflight unexpected window outside verified inventory")
+    if not native.get("complete") or set(ax)!=set(ws) or set(cg)!=set(ws) or wid not in ax:
+        raise Pending("native action preflight inventory incomplete")
+    return tuple(sorted(ws)),native
+
+
 def write_json(path, value):
     """Private atomic checkpoint; interrupted runs retain the last complete report."""
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".report-",
@@ -677,18 +704,32 @@ class Session:
         return converge(read,timeout=timeout)
 
     def action(self,name,wid,*args):
+        preflight={"name":name,"id":wid,"result":"pending","attempts":0}
+        self.report["last_action_preflight"]=preflight
+        self.checkpoint()
+        def read():
+            preflight["attempts"]+=1
+            try:
+                _,ws=self.fixture_scope()
+                if wid not in ws or ws[wid].get("pid")!=self.browser.pid:
+                    raise Refused("action target is not in fixture inventory")
+                if not ws[wid].get("has-ax-reference"):
+                    raise Refused("action target is not AX registered")
+                self.check_session(self.query("diagnostics","--status"))
+                native=inspect_before_action(self.browser.pid)
+                return verify_action_inventory(native,ws,self.browser.pid,wid)
+            except Pending as exc:
+                preflight["last_pending"]=str(exc)
+                self.checkpoint()
+                raise
         try:
-            _,ws=self.fixture_scope()
-        except Pending as exc:
-            raise Refused("cannot establish safe action scope") from exc
-        if wid not in ws or ws[wid].get("pid")!=self.browser.pid:
-            raise Refused("action target is not in fixture inventory")
-        if not ws[wid].get("has-ax-reference"):
-            raise Refused("action target is not AX registered")
-        self.check_session(self.query("diagnostics","--status"))
-        native=json_run(DRIVER,"inspect",self.browser.pid)
-        if not native.get("complete") or native.get("pid")!=self.browser.pid or wid not in {w["id"] for w in native["ax"]} or wid not in {w["id"] for w in native["cg"]}:
-            raise Refused("action target is not independently visible and AX-resolved")
+            _,timing=converge(read,timeout=6,stable=1)
+            preflight.update(result="passed",polling=timing)
+        except (Refused,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            preflight.update(result="failed",error=str(exc))
+            raise
+        finally:
+            self.checkpoint()
         action={"name":name,"id":wid,"result":"pending"}
         if args:
             action["fixture_argument"]=args[0]
