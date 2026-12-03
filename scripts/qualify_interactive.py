@@ -23,8 +23,11 @@ import uuid
 from qualify_runtime import find_scroot, process_executable, yabai_pids
 from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
 from measure_c2_attribution import wait_ready, stop_child
+from qualification_guidance import Guide, Requirement, State, requirement, add_options
+from qualification_evidence import Evidence
 
 DRIVER = ROOT / "bin" / "qualification-ui-driver"
+CAPTURE = ROOT / "bin" / "qualification-capture"
 DOCK = Path("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")
 SOURCE_LABEL = "yabai-zen-qualification"
 RETURN_LABEL = "yabai-zen-qualification-return"
@@ -415,9 +418,70 @@ class Session:
         self.provisioned=[]
         self.known_generations={}
         self.session=None
+        self.evidence=Evidence(out,CAPTURE,getattr(args,"screenshots","off"))
+        self.guide=Guide(sink=self.evidence.event,mode=getattr(args,"progress","plain"))
+        self._last_phase=None
 
     def checkpoint(self):
         write_json(self.out/"report.json",self.report)
+        phase=self.report.get("active_phase")
+        if phase!=self._last_phase:
+            self._last_phase=phase
+            self.guide.emit(phase or "complete","Phase changed",status="running")
+
+    def preparation_requirements(self):
+        self.identity()
+        self.check_session(self.query("diagnostics","--status"))
+        spaces=self.spaces()
+        s=space_for(spaces,self.args.space_index,self.args.space_id)
+        label=s.get("label")
+        permitted=label in ("",SOURCE_LABEL) if self.args.provision_empty else label==SOURCE_LABEL
+        rows=[
+            requirement("source_space","Use the exact disposable Space",self.args.space_id,s["id"]),
+            requirement("empty_space","Move all existing windows out of the disposable Space",0,len(s["windows"])),
+            requirement("source_label","Use an unlabeled or explicitly authorized disposable Space",True,permitted),
+            requirement("source_layout","Use BSP, or explicitly permit temporary provisioning",True,
+                        self.args.provision_empty or s["type"]=="bsp"),
+        ]
+        if self.args.focus_backend=="preselected":
+            rows.extend([
+                requirement("focus","Select the requested disposable Space",True,s.get("has-focus") is True),
+                requirement("visible","Make the requested Space visible on its display",True,s.get("is-visible") is True)])
+        elif self.args.focus_backend=="keyboard":
+            try:
+                keyboard_route(spaces,s)
+                route=True
+            except Refused:
+                route=False
+            rows.append(requirement("keyboard_route","Select a supported single-display source route",True,route))
+        if self.args.return_index is not None:
+            dest=space_for(spaces,self.args.return_index,self.args.return_id)
+            rows.extend([requirement("return_empty","Empty the return Space",0,len(dest["windows"])),
+                         requirement("return_label","Use an authorized return Space",True,
+                                     dest.get("label") in ("",RETURN_LABEL) if self.args.provision_empty else dest.get("label")==RETURN_LABEL)])
+        return rows
+
+    def capture(self,stage,wid=None):
+        if self.evidence.policy=="off":
+            return
+        try:
+            self.identity()
+            status=self.query("diagnostics","--status")
+            self.check_session(status)
+            windows=[]
+            if self.browser is not None:
+                observed=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
+                if observed.get("pid")==self.browser.pid and observed.get("complete"):
+                    cg={w["id"] for w in observed["cg"]}
+                    windows=[w for w in observed["ax"] if w["id"] in cg and (wid is None or w["id"]==wid)]
+            if self.evidence.policy=="window" and not windows:
+                self.evidence._record({"stage":stage,"status":"unavailable","reason":"no independently verified fixture window"})
+                return
+            self.evidence.capture(stage,pid=self.browser.pid if self.browser else None,windows=windows,
+                context={k:status.get(k) for k in ("session","sequence","revision","epoch","incident")})
+        except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            self.evidence._record({"stage":stage,"status":"unavailable","reason":str(exc)[:200]})
+
 
     def check_dock(self):
         if self.dock_pid is None:
@@ -536,6 +600,15 @@ class Session:
             raise Refused("native UI driver requires Accessibility/event posting permission")
         if run(BINARY,"-m","config","window_reconciliation").strip()!="on":
             raise Refused("periodic reconciliation must be enabled")
+        self.report["capture_probe"]=self.evidence.probe()
+        self.guide.emit("prepare",f"Select disposable Space {self.args.space_index} (ID {self.args.space_id}); leave other windows outside it.")
+        if not getattr(self.args,"noninteractive",False):
+            self.guide.prepare(self.preparation_requirements,countdown=self.args.countdown,
+                               timeout=self.args.prepare_timeout)
+        rows=self.preparation_requirements()
+        if not rows or not all(r.ready for r in rows):
+            raise Refused("final preparation requirements not satisfied")
+        self.guide.emit("prepare","Preparation requirements verified",requirements=rows,status="ready")
         spaces=self.spaces()
         focused=[s for s in spaces if s.get("has-focus") is True]
         if len(focused)!=1:
@@ -569,6 +642,7 @@ class Session:
         if self.args.return_index is not None:
             self.destination(spaces)
         self.focus_space(source["index"],source["id"],SOURCE_LABEL)
+        self.capture("pre-launch")
         self.fixture_root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-"))
         profile,self.pages=create_profile(self.fixture_root,uuid.uuid4().hex[:12])
         # No remote forwarding, no existing profile, no killall or name-based cleanup.
@@ -683,6 +757,7 @@ class Session:
         return s,ws
 
     def sample(self,count,ids=None,titles=None,*,timeout=15):
+        deadline=time.monotonic()+timeout
         def read():
             s,ws=self.fixture_scope()
             snap=self.query("diagnostics","--snapshot")
@@ -700,12 +775,28 @@ class Session:
                 "cg_ids":sorted(w["id"] for w in observed.get("cg",[])),
                 "native_complete":observed.get("complete"),"native_front":observed.get("front"),
                 "native_focused":observed.get("focused")}
-            return verify_observations(s,ws,snap["snapshot"],observed,count,ids,titles)
+            try:
+                result=verify_observations(s,ws,snap["snapshot"],observed,count,ids,titles)
+            except (Pending,Refused) as exc:
+                self.guide.emit(self.report.get("active_phase") or "observe",str(exc),
+                    requirements=[requirement("cached_count","Expected fixture window count",count,len(ws)),
+                                  requirement("ax_count","Expected AX window count",count,len(observed["ax"])),
+                                  requirement("cg_count","Expected CG window count",count,len(observed["cg"])),
+                                  Requirement("assertions","Converge exact identities and invariants",True,False,
+                                              State.PENDING if isinstance(exc,Pending) else State.UNSATISFIED)],
+                    remaining=deadline-time.monotonic(),status="waiting")
+                raise
+            self.guide.emit(self.report.get("active_phase") or "observe","Independent observation checks satisfied",
+                requirements=[requirement("assertions","Exact fixture checks",True,True)],
+                remaining=deadline-time.monotonic(),status="observed")
+            return result
         return converge(read,timeout=timeout)
 
     def action(self,name,wid,*args):
         if name=="new-tab" and self.args.tab_backend=="keyboard":
             name="new-tab-keyboard"
+        self.guide.emit(self.report.get("active_phase") or "action",f"Prepare {name} on fixture window {wid}",status="running")
+        self.capture(f"before-{name}",wid)
         preflight={"name":name,"id":wid,"result":"pending","attempts":0}
         self.report["last_action_preflight"]=preflight
         self.checkpoint()
@@ -764,6 +855,8 @@ class Session:
             if json.loads(result.stdout).get("submitted") is not True:
                 raise Refused("native action submission not confirmed")
             action["result"]="submitted"
+            self.guide.emit(self.report.get("active_phase") or "action",f"{name} submitted; observing outcome",status="submitted")
+            self.capture(f"after-{name}")
         except (Refused,OSError,ValueError,subprocess.SubprocessError) as exc:
             action.update(result="failed",error=str(exc))
             raise
@@ -791,6 +884,8 @@ class Session:
         write_json(self.out/f"{name}-history.json",history)
         self.report["phases"][name]={"result":"passed",**result,
             "polling":timing,"status":status,"history_overwritten":history["overwritten"]}
+        self.guide.emit(name,"Phase passed",status="passed")
+        self.capture(f"settled-{name}")
         self.checkpoint()
 
     def phase(self,name,count,ids=None,titles=None,timeout=15):
@@ -1088,7 +1183,10 @@ def main():
                    help="after completing functional phases, require independently observed fit to each intended tile")
     p.add_argument("--allow-ui",action="store_true",help="explicitly permit fixture UI actions")
     p.add_argument("--provision-empty",action="store_true",help="temporarily label and set layout of explicitly selected empty Spaces; restore afterwards")
+    add_options(p)
     a=p.parse_args()
+    if not math.isfinite(a.countdown) or not math.isfinite(a.prepare_timeout) or not 0<=a.countdown<=300 or not 0<a.prepare_timeout<=900:
+        p.error("invalid countdown or preparation timeout")
     if sys.platform!="darwin" or not a.allow_ui:
         p.error("macOS and explicit --allow-ui required")
     if min(a.space_index,a.space_id)<1 or (a.return_index is None)!=(a.return_id is None):
@@ -1125,13 +1223,27 @@ def main():
         report["error"]=str(exc) or type(exc).__name__
         report["failure_class"]=classify_failure(report)
         s.failure_evidence()
+        s.capture("failure")
         s.checkpoint()
         print(f"FAIL: {report['error']}",file=sys.stderr)
     finally:
-        report["cleanup"]=s.cleanup()
+        s.guide.emit("cleanup","Restoring only owned resources",status="running")
+        try:
+            report["cleanup"]=s.cleanup()
+        except (Exception,KeyboardInterrupt) as exc:
+            report["cleanup"]={"result":"failed","errors":[str(exc) or type(exc).__name__]}
         if report["cleanup"]["result"]!="passed":
             report["result"]="failed"
+        s.guide.emit("cleanup","Cleanup finished",status=report["cleanup"]["result"])
         s.checkpoint()
+        try:
+            archive=s.evidence.finalize(report,archive=not a.no_archive)
+            if archive:
+                print(f"Evidence archive: {archive}")
+        except (OSError,ValueError,RuntimeError) as exc:
+            report["packaging_error"]=str(exc)
+            s.checkpoint()
+            print(f"Evidence packaging failed; private directory retained: {out}",file=sys.stderr)
     print(f"{report['result']}: {out/'report.json'}")
     return 0 if report["result"].startswith("passed") else 1
 
