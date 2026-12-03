@@ -300,10 +300,14 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert "ok=new_tab_menu(pid,app,win,wid," in c
     assert "tabs.count==old_tabs.count+1" in tab
     assert "!contains_ax(old_tabs,selected[0])" in tab
-    assert "contains_ax(tabs,previous)" in tab
-    assert "all_old" in tab
-    assert tab.index("distinct newly selected tab verified")<tab.index("return navigate")
-    assert "key(pid,17,kCGEventFlagMaskCommand)" not in c
+    assert "old_tabs_preserved(old_tabs,titles,tabs)" in tab
+    assert "same_ax(selected[0],previous)" in tab
+    assert tab.index("deferred search overlay verified")<tab.index("submitted=navigate(pid,app,wid,url,field)")
+    assert tab.index("submitted=navigate(pid,app,wid,url,field)")<tab.index("distinct newly selected tab verified after URL")
+    assert c.count("key(pid,17,kCGEventFlagMaskCommand)")==1
+    assert "if(!existing_field&&!key(pid,37,kCGEventFlagMaskCommand))" in nav
+    assert "overlay value not empty; input withheld" in tab
+    assert "post-submit tab preservation/selection not witnessed" in tab
     assert "focused(app)!=wid" in nav and "focus changed during URL input" in nav
     assert "Return submitted" in nav
     assert "same_ax(field,focused_chrome_field(app,pid,wid))" in nav
@@ -378,3 +382,17 @@ def test_action_preflight_requires_exact_inventory():
         q.verify_action_inventory({**native,"ax":[{"id":11},{"id":11}]},ws,123,11)
     with pytest.raises(q.Refused,match="PID"):
         q.verify_action_inventory({**native,"pid":456},ws,123,11)
+
+
+def test_deferred_zen_overlay_requires_observed_semantics_and_scope():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    overlay=c.split("static id new_tab_overlay(",1)[1].split("static bool old_tabs_preserved(",1)[0]
+    preserved=c.split("static bool old_tabs_preserved(",1)[1].split("static bool new_tab_menu(",1)[0]
+    for required in ("focused_chrome_field", "same_ax(field,prior)", "AXComboBox",
+                     "Search...", "CGRectContainsRect", "AXToolbar", "Navigation", "AXList",
+                     'snapshot[@"complete"]'):
+        assert required in overlay
+    assert "contains_ax(tabs,old)" in preserved
+    assert "kAXTitleAttribute" in preserved
+    runner=(ROOT/"scripts/qualify_interactive.py").read_text()
+    assert '"CHROME_FINAL "' in runner
