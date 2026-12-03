@@ -10,6 +10,10 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import os
+import tempfile
+from qualification_guidance import Guide, Requirement, State, add_options, requirement
+from qualification_evidence import Evidence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def command(binary, *args):
     result = subprocess.run(
-        [str(binary), *args], capture_output=True, text=True, check=False
+        [str(binary), *args], capture_output=True, text=True, check=False, timeout=8
     )
     if result.returncode:
         raise RuntimeError(
@@ -108,20 +112,46 @@ def validate_disposable_space(space, windows, space_index, expected_space_id, ex
     return expected
 
 
-def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window_ids):
+def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window_ids, *, guide=None, args=None, evidence=None, report=None):
     # Guard against testing an installed or unexpectedly running daemon.
     subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "qualify_runtime.py"), "running"],
         check=True,
     )
     command(binary, "--check-sa")
-    spaces, windows = snapshot(binary)
-    space = next((s for s in spaces if s["index"] == space_index), None)
-    if space is None:
-        raise RuntimeError(f"Space index {space_index} not found")
-    ids = validate_disposable_space(
-        space, windows, space_index, expected_space_id, expected_window_ids
-    )
+    def read():
+        spaces, windows = snapshot(binary)
+        space = next((s for s in spaces if s["index"] == space_index), None)
+        if space is None:
+            raise RuntimeError(f"Space index {space_index} not found")
+        ids = validate_disposable_space(space,windows,space_index,expected_space_id,expected_window_ids)
+        return space,windows,ids
+
+    def evaluate():
+        try:
+            s,ws,ids=read()
+        except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            return [Requirement("disposable_scope","Select labeled Space with exactly two managed Kitty test windows",
+                                "verified",str(exc),State.PENDING)]
+        return [requirement("space_id","Select exact disposable Space",expected_space_id,s["id"]),
+                requirement("windows","Keep exactly the two specified managed Kitty windows",sorted(expected_window_ids),sorted(ids)),
+                requirement("focus","Select the Space",True,bool(s.get("has-focus"))),
+                requirement("layout","Use BSP or stack",True,s["type"] in ("bsp","stack"))]
+    if guide:
+        guide.emit("prepare",f"Select Space {space_index} (ID {expected_space_id}) with the two specified disposable Kitty windows.")
+        if not args.noninteractive:
+            guide.prepare(evaluate,countdown=args.countdown,timeout=args.prepare_timeout)
+    space,windows,ids=read()
+    def capture(stage,windows):
+        if evidence is not None and evidence.policy in ("display","all"):
+            scoped=[{"id":w["id"],"frame":[w["frame"][k] for k in ("x","y","w","h")]}
+                    for w in windows if w["id"] in ids and w.get("space")==space_index]
+            if len(scoped)==len(ids):
+                evidence.capture(stage,windows=scoped,context={"space_id":expected_space_id})
+    capture("before-cycle",windows)
+    # Recheck the exact mutation guard after capture and immediately before IPC.
+    subprocess.run([sys.executable,str(ROOT/"scripts"/"qualify_runtime.py"),"running"],check=True,timeout=65)
+    space,windows,ids=read()
     initial_layout = space["type"]
 
     float_windows = []
@@ -131,6 +161,8 @@ def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window
         # Attempt restoration even if the request itself reports an error.
         did_change = True
         command(binary, "-m", "space", str(space_index), "--layout", "float")
+        if guide:
+            guide.emit("float","Waiting for float layout settlement",remaining=pause,status="running")
         time.sleep(pause)
         mid_spaces, float_windows = snapshot(binary)
         current = next((s for s in mid_spaces if s["id"] == space["id"]), None)
@@ -138,9 +170,16 @@ def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window
             raise RuntimeError("Space did not enter float layout")
         if set(current.get("windows", [])) != ids:
             raise RuntimeError("Test Space window membership changed during cycle")
+        capture("floating",float_windows)
     finally:
         if did_change:
             # Restore even if querying or the float-state assertion fails.
+            # Restore only the original Space and exact owned window set.
+            current_spaces,current_windows=snapshot(binary)
+            current=next((s for s in current_spaces if s["index"]==space_index),None)
+            if (current is None or current["id"]!=expected_space_id or
+                current.get("label")!=DISPOSABLE_SPACE_LABEL or set(current.get("windows",[]))!=ids):
+                raise RuntimeError("Space scope changed; refusing restoration")
             command(binary, "-m", "space", str(space_index), "--layout", initial_layout)
             time.sleep(pause)
 
@@ -157,12 +196,20 @@ def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window
         and restored.get("type") == initial_layout
         and all(v["present"] and v["sub_level"] < 0 for v in final_levels.values())
     )
-    print(json.dumps({
+    capture("restored",end_windows)
+    result={
         "space_index": space_index, "space_id": space["id"],
         "initial_layout": initial_layout, "candidate_window_ids": sorted(ids),
         "while_floating": float_levels, "after_restore": final_levels,
         "float_layer_pass": float_ok, "retile_pass": retile_ok,
-    }, indent=2))
+    }
+    if report is not None:
+        report["phases"]["cycle"]={"result":"passed" if float_ok and retile_ok else "failed",**result}
+    if guide:
+        guide.emit("cycle","Layout cycle evaluated",requirements=[
+            requirement("float_layer","Restore normal layer when floating",True,float_ok),
+            requirement("retile","Lower windows when retiled",True,retile_ok)],status="passed" if float_ok and retile_ok else "failed")
+    print(json.dumps(result,indent=2))
     return 0 if float_ok and retile_ok else 1
 
 
@@ -174,6 +221,8 @@ def main():
     parser.add_argument("--test-window-ids", nargs=2, type=int, metavar=("W1", "W2"))
     parser.add_argument("--allow-layout-mutation", action="store_true")
     parser.add_argument("--pause", type=float, default=1.0)
+    add_options(parser)
+    parser.add_argument('--output',type=Path,help='fresh private evidence directory')
     args = parser.parse_args()
     if args.cycle_index is not None:
         if not args.allow_layout_mutation:
@@ -184,18 +233,33 @@ def main():
             parser.error("Space and window IDs must be positive")
         if args.pause < 0.2:
             parser.error("--pause must be at least 0.2 seconds")
+        os.umask(0o077)
+        out=args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix="yabai-layer-cycle-"))
+        if args.output:
+            out.mkdir(mode=0o700)
+        evidence=Evidence(out,ROOT/"bin"/"qualification-capture","off" if args.screenshots=="window" else args.screenshots)
+        guide=Guide(sink=evidence.event,mode=args.progress)
+        report={"schema":1,"kind":"layer-cycle","result":"incomplete","phases":{}}
         try:
-            return qualify_cycle(
-                args.binary, args.cycle_index, args.pause,
-                args.expected_space_id, args.test_window_ids
-            )
-        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
-            print(f"FAIL: {exc}", file=sys.stderr)
+            code=qualify_cycle(args.binary,args.cycle_index,args.pause,args.expected_space_id,args.test_window_ids,
+                               guide=guide,args=args,evidence=evidence,report=report)
+            report["result"]="passed" if code==0 else "failed"
+            return code
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,KeyboardInterrupt) as exc:
+            report.update(result="failed",error=str(exc) or type(exc).__name__)
+            print(f"FAIL: {exc}",file=sys.stderr)
             return 2
+        finally:
+            try:
+                archive=evidence.finalize(report,archive=not args.no_archive)
+                print(f"Evidence: {archive or out}",file=sys.stderr)
+            except (OSError,ValueError) as exc:
+                print(f"Packaging failed: {exc}; evidence directory: {out}",file=sys.stderr)
 
     try:
         spaces, windows = snapshot(args.binary)
         flagged = float_space_anomalies(spaces, windows)
+        Guide(mode=args.progress).emit("layer-audit","Read-only audit completed",status="observed")
         print(json.dumps({"potential_stale_sublayers": flagged}, indent=2))
         return 0  # An audit finding is not proof of a defect or a test failure.
     except (OSError, ValueError, RuntimeError) as exc:
