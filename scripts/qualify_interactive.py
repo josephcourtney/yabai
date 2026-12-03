@@ -464,6 +464,10 @@ class Session:
     def capture(self,stage,wid=None):
         if self.evidence.policy=="off":
             return
+        if self.report.get("recovery_arm") and not self.report.get("recovery"):
+            # Do not insert screenshot waits into the one-shot recovery lease.
+            self.evidence._record({"stage":stage,"status":"unavailable","reason":"deferred during exact recovery lease"})
+            return
         try:
             self.identity()
             status=self.query("diagnostics","--status")
@@ -561,6 +565,7 @@ class Session:
             raise Refused("provisioned Space failed postcondition")
 
     def start(self):
+        self.guide.emit("preflight",f"Prepare disposable Space {self.args.space_index} (ID {self.args.space_id}); no external sleep is needed.",status="running")
         # No automatic service changes. Start only our exact candidate when no daemon exists.
         pids=yabai_pids()
         if self.args.exercise_recovery and pids:
@@ -949,6 +954,7 @@ class Session:
                     phase["status"]["qualification_recovery"],self.browser.pid,generation,
                     self.args.space_id,wid,phase["creation_paths"].get(str(wid)))
                 self.checkpoint()
+                self.capture("settled-recovery")
             detached.append(wid)
         # Exercise title changes on an existing window and prove cache convergence.
         self.report["active_phase"]="titles"
