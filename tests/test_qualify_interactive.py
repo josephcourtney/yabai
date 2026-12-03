@@ -296,11 +296,19 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert 'isEqualToString:command' in menu
     assert menu.count("AXUIElementPerformAction(")==1
     assert tab.count('fixture_file_command(pid,app,wid,@"New Tab")')==1
-    assert "if(observed)" in tab and "i<12" in tab
-    assert "ok=new_tab_menu(pid,app,wid," in c
+    assert "observed&&observed!=wid" in tab and "i<12" in tab
+    assert "ok=new_tab_menu(pid,app,win,wid," in c
+    assert "tabs.count==old_tabs.count+1" in tab
+    assert "!contains_ax(old_tabs,selected[0])" in tab
+    assert "contains_ax(tabs,previous)" in tab
+    assert "all_old" in tab
+    assert tab.index("distinct newly selected tab verified")<tab.index("return navigate")
     assert "key(pid,17,kCGEventFlagMaskCommand)" not in c
     assert "focused(app)!=wid" in nav and "focus changed during URL input" in nav
     assert "Return submitted" in nav
+    assert "same_ax(field,focused_chrome_field(app,pid,wid))" in nav
+    assert nav.index("exact fixture URL verified")<nav.index("key(pid,36,0)")
+    assert "Return withheld" in nav
 
 def test_layout_geometry_separates_independent_agreement_from_fit():
     snap={"nodes":[{"sid":2475,"windows":[11],"raw_area":[0,31,420,495],"zoom":-1},
@@ -325,3 +333,13 @@ def test_layout_geometry_separates_independent_agreement_from_fit():
 def test_layout_geometry_missing_area_is_unobservable():
     assert q.layout_geometry_evidence(2475,{"nodes":[{"sid":2475,"windows":[11]}]},
                                       {11:{"frame":[0,0,10,10]}})["result"]=="unobservable"
+
+def test_navigation_requires_exact_chrome_ancestry_and_bounded_tab_observation():
+    c=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    field=c.split("static id focused_chrome_field(",1)[1].split("static bool same_ax(",1)[0]
+    tabs=c.split("static NSDictionary *selected_tabs(",1)[1].split("static bool contains_ax(",1)[0]
+    assert "owner!=pid" in field and "axid(e)==wid" in field and 'isEqualToString:@"AXWebArea"' in field
+    assert "i<24" in field
+    assert "kAXSelectedAttribute" in tabs and "kAXValueAttribute" in tabs
+    assert "++n>512" in tabs and "ui_before(deadline)" in tabs
+    assert "depth>=18" in tabs and "todo.count+children.count>1024" in tabs

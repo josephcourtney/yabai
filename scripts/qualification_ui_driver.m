@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 // AX->CG ID bridge, already used by yabai. CG inventory is independently sampled.
 extern AXError _AXUIElementGetWindow(AXUIElementRef, uint32_t *);
@@ -219,6 +220,46 @@ static bool key(pid_t pid,CGKeyCode code,CGEventFlags flags) {
     CGEventPostToPid(pid,down); CGEventPostToPid(pid,up);
     CFRelease(down); CFRelease(up); return true;
 }
+static uint64_t ui_now(void) {
+    struct timespec t;
+    if(clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
+    return (uint64_t)t.tv_sec*1000000000ULL+(uint64_t)t.tv_nsec;
+}
+static bool ui_before(uint64_t deadline) {
+    uint64_t now=ui_now();
+    return now && now<deadline && !interrupted;
+}
+// Exact focused element must belong to the fixture window's chrome,
+// not a field in web content. No guessed address-bar coordinates.
+static id focused_chrome_field(AXUIElementRef app,pid_t pid,uint32_t wid) {
+    if(!front(pid)||focused(app)!=wid) return nil;
+    id field=attr(app,kAXFocusedUIElementAttribute);
+    if(!axelement(field)) return nil;
+    NSString *role=strattr((__bridge AXUIElementRef)field,kAXRoleAttribute);
+    if(![role isEqualToString:@"AXTextField"] && ![role isEqualToString:@"AXComboBox"]) return nil;
+    NSMutableSet *seen=[NSMutableSet set];
+    id current=field;
+    for(unsigned i=0;i<24&&axelement(current);++i) {
+        if([seen containsObject:current]) return nil;
+        [seen addObject:current];
+        AXUIElementRef e=(__bridge AXUIElementRef)current;
+        pid_t owner=0;
+        if(AXUIElementGetPid(e,&owner)!=kAXErrorSuccess || owner!=pid) return nil;
+        NSString *r=strattr(e,kAXRoleAttribute);
+        if([r isEqualToString:@"AXWebArea"]) return nil;
+        if([r isEqualToString:@"AXWindow"]) return axid(e)==wid?field:nil;
+        current=attr(e,kAXParentAttribute);
+    }
+    return nil;
+}
+static bool same_ax(id a,id b) {
+    return axelement(a)&&axelement(b)&&CFEqual((__bridge CFTypeRef)a,(__bridge CFTypeRef)b);
+}
+static bool field_has_fixture_url(id field,NSString *url) {
+    NSString *value=strattr((__bridge AXUIElementRef)field,kAXValueAttribute);
+    // Deliberately require the exact typed value before submitting Return.
+    return [value isEqualToString:url];
+}
 static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
     if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
         fprintf(stderr,"navigate: invalid fixture URL\n"); return false;
@@ -227,15 +268,23 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
         fprintf(stderr,"navigate: initial focus refused expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
     }
     if(!key(pid,37,kCGEventFlagMaskCommand)) { fprintf(stderr,"navigate: Cmd-L submission failed\n"); return false; }
-    usleep(100000);
-    if(interrupted||!front(pid)||focused(app)!=wid) {
-        fprintf(stderr,"navigate: focus changed after Cmd-L expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
+    id field=nil;
+    uint64_t deadline=ui_now()+1500000000ULL;
+    while(ui_before(deadline)&&front(pid)&&focused(app)==wid) {
+        field=focused_chrome_field(app,pid,wid);
+        if(field) break;
+        usleep(50000);
     }
+    if(!field) {
+        fprintf(stderr,"navigate: no focused fixture chrome text field after Cmd-L\n"); return false;
+    }
+    fprintf(stderr,"navigate: focused chrome field verified\n");
     UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) { fprintf(stderr,"navigate: Unicode buffer allocation failed\n"); return false; }
     [url getCharacters:chars range:NSMakeRange(0,url.length)];
     bool ok=true;
     for(NSUInteger offset=0;offset<url.length&&ok;offset+=16) {
-        if(interrupted||!front(pid)||focused(app)!=wid) {
+        if(interrupted||!front(pid)||focused(app)!=wid ||
+           !same_ax(field,focused_chrome_field(app,pid,wid))) {
             fprintf(stderr,"navigate: focus changed during URL input offset=%lu\n",(unsigned long)offset); ok=false; break;
         }
         NSUInteger count=MIN((NSUInteger)16,url.length-offset);
@@ -251,30 +300,98 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
     }
     free(chars);
     if(!ok) return false;
-    usleep(100000);
-    if(interrupted||!front(pid)||focused(app)!=wid) {
-        fprintf(stderr,"navigate: focus changed before Return expected=%u observed=%u front=%d\n",wid,focused(app),(int)front(pid)); return false;
+    deadline=ui_now()+1500000000ULL;
+    bool value_verified=false;
+    while(ui_before(deadline)&&front(pid)&&focused(app)==wid) {
+        if(!same_ax(field,focused_chrome_field(app,pid,wid))) break;
+        if(field_has_fixture_url(field,url)) { value_verified=true; break; }
+        usleep(50000);
     }
+    if(!value_verified || interrupted || !front(pid) || focused(app)!=wid ||
+       !same_ax(field,focused_chrome_field(app,pid,wid)) || !field_has_fixture_url(field,url)) {
+        fprintf(stderr,"navigate: exact URL/focus not verified; Return withheld\n"); return false;
+    }
+    fprintf(stderr,"navigate: exact fixture URL verified\n");
     bool submitted=key(pid,36,0);
     fprintf(stderr,"navigate: Return submitted=%d\n",(int)submitted);
     return submitted;
 }
-static bool new_tab_menu(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url) {
+// Inspect selected semantic tab controls only; not arbitrary buttons or
+// labels. Require the previous selected element to survive creation, and
+// exactly one distinct selected tab. Never infer selection from a title.
+static NSDictionary *selected_tabs(AXUIElementRef win,uint64_t deadline) {
+    NSMutableArray *todo=[NSMutableArray arrayWithObject:@[(__bridge id)win,@0]];
+    NSMutableSet *seen=[NSMutableSet set];
+    NSMutableArray *tabs=[NSMutableArray array],*selected=[NSMutableArray array];
+    unsigned n=0;
+    while(todo.count) {
+        if(!ui_before(deadline)||++n>512) return nil;
+        NSArray *entry=todo.lastObject; [todo removeLastObject];
+        id v=entry[0]; unsigned depth=[entry[1] unsignedIntValue];
+        if(!axelement(v)||[seen containsObject:v]) continue;
+        [seen addObject:v];
+        AXUIElementRef el=(__bridge AXUIElementRef)v;
+        NSString *role=strattr(el,kAXRoleAttribute);
+        if(!role.length) return nil;
+        if([role isEqualToString:@"AXWebArea"]) continue;
+        if([@[@"AXRadioButton",@"AXTabButton",@"AXTab"] containsObject:role]) {
+            id state=attr(el,kAXSelectedAttribute);
+            if(![state isKindOfClass:[NSNumber class]] && [role isEqualToString:@"AXRadioButton"])
+                state=attr(el,kAXValueAttribute);
+            if([state isKindOfClass:[NSNumber class]] &&
+               ([state doubleValue]==0.0||[state doubleValue]==1.0)) {
+                [tabs addObject:v];
+                if([state boolValue]) [selected addObject:v];
+                continue;
+            }
+        }
+        NSArray *children=arrattr(el,kAXChildrenAttribute);
+        if(depth>=18) { if(children.count) return nil; continue; }
+        if(children.count>512||todo.count+children.count>1024) return nil;
+        for(id child in children.reverseObjectEnumerator) [todo addObject:@[child,@(depth+1)]];
+    }
+    if(!ui_before(deadline)) return nil;
+    return @{@"tabs":tabs,@"selected":selected};
+}
+static bool contains_ax(NSArray *elements,id target) {
+    for(id el in elements) if(same_ax(el,target)) return true;
+    return false;
+}
+static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t wid,NSString *url) {
     if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
         fprintf(stderr,"new-tab: invalid fixture URL\n"); return false;
     }
+    NSDictionary *before=selected_tabs(win,ui_now()+3000000000ULL);
+    NSArray *old_tabs=before[@"tabs"],*old_selected=before[@"selected"];
+    if(!before||old_selected.count!=1||!front(pid)||focused(app)!=wid) {
+        fprintf(stderr,"new-tab: initial semantic tab selection unavailable count=%lu\n",(unsigned long)old_selected.count); return false;
+    }
+    id previous=old_selected[0];
+    fprintf(stderr,"new-tab: before tabs=%lu selected=1\n",(unsigned long)old_tabs.count);
     if(!fixture_file_command(pid,app,wid,@"New Tab")) return false;
-    // Allow a transient AX focus read during menu dismissal. Observe only:
-    // never repeat the tab-creation command or activate another window.
-    usleep(150000);
-    for(unsigned i=0;i<12&&!interrupted;++i) {
+    uint64_t deadline=ui_now()+4000000000ULL;
+    for(unsigned i=0;i<12&&ui_before(deadline);++i) {
         if(!front(pid)) { fprintf(stderr,"new-tab: foreground changed after AXPress\n"); return false; }
         uint32_t observed=focused(app);
-        if(observed==wid) return navigate(pid,app,wid,url);
-        if(observed) { fprintf(stderr,"new-tab: unexpected focused window=%u expected=%u\n",observed,wid); return false; }
+        if(observed&&observed!=wid) { fprintf(stderr,"new-tab: unexpected focused window=%u expected=%u\n",observed,wid); return false; }
+        if(observed==wid) {
+            NSDictionary *after=selected_tabs(win,deadline);
+            NSArray *tabs=after[@"tabs"],*selected=after[@"selected"];
+            if(after && selected.count==1 && tabs.count==old_tabs.count+1 &&
+               contains_ax(tabs,previous) && !contains_ax(old_tabs,selected[0])) {
+                bool all_old=true;
+                for(id old in old_tabs) if(!contains_ax(tabs,old)) { all_old=false; break; }
+                if(all_old&&front(pid)&&focused(app)==wid) {
+                    fprintf(stderr,"new-tab: distinct newly selected tab verified tabs=%lu\n",(unsigned long)tabs.count);
+                    return navigate(pid,app,wid,url);
+                }
+            }
+            fprintf(stderr,"new-tab: selection observation tabs=%lu selected=%lu complete=%d\n",
+                (unsigned long)tabs.count,(unsigned long)selected.count,after!=nil);
+        }
         usleep(50000);
     }
-    fprintf(stderr,"new-tab: no exact focus witness after AXPress\n");
+    fprintf(stderr,"new-tab: distinct selected tab not witnessed; navigation withheld\n");
     return false;
 }
 static bool tabrole(NSString *role) {
@@ -445,7 +562,7 @@ int main(int argc,char **argv) {
         if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
         else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
         else if(ok&&[action isEqualToString:@"new-tab"]&&argc==5) {
-            ok=new_tab_menu(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
+            ok=new_tab_menu(pid,app,win,wid,[NSString stringWithUTF8String:argv[4]]);
         } else if(ok&&([action isEqualToString:@"select"]||[action isEqualToString:@"detach"])&&argc==5) {
             bool complete=false;
             id tab=findtab(win,[NSString stringWithUTF8String:argv[4]],&complete);

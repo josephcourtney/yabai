@@ -700,7 +700,7 @@ class Session:
         try:
             result=subprocess.run([str(DRIVER),name,str(self.browser.pid),str(wid),*args],
                                   capture_output=True,text=True,timeout=20)
-            action["driver_stderr"]=result.stderr.strip()[:1000]
+            action["driver_stderr"]=result.stderr.strip()[:4000]
             action["returncode"]=result.returncode
             if result.returncode:
                 raise Refused(f"native {name} failed: {action['driver_stderr']}")
