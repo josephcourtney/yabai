@@ -202,7 +202,7 @@ def main() -> int:
     if args.output:
         out.mkdir(mode=0o700)
     evidence=Evidence(out,ROOT/"bin"/"qualification-capture","off" if args.screenshots=="window" else args.screenshots)
-    guide=Guide(sink=evidence.event,mode=args.progress)
+    guide=Guide(sink=evidence.event,mode=args.progress,audible=args.audible)
     report={"schema":1,"kind":"manual-staged-zen","result":"incomplete","phases":{}}
     instructions={"baseline":"Open an ordinary Zen window on the designated BSP Space.",
                   "ordinary":"Create exactly one additional ordinary Zen window.",
