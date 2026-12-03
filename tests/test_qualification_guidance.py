@@ -244,3 +244,29 @@ def test_capture_circuit_breaker_is_run_scoped_and_no_fallback(tmp_path,failure)
     fresh_root.mkdir()
     fresh=Evidence(fresh_root,helper,"window",execute=execute)
     assert fresh.capture_disabled_reason is None
+
+
+@pytest.mark.parametrize("code,stdout,expected",[(0,"1057\n2048\n",[1057,2048]),(1,"",[])])
+def test_borders_process_inventory(monkeypatch,code,stdout,expected):
+    import qualify_runtime
+    def command(*args,**kw):
+        assert args==("pgrep","-x","borders")
+        assert kw=={"check":False,"timeout":3}
+        return subprocess.CompletedProcess(args,code,stdout=stdout,stderr="")
+    monkeypatch.setattr(qualify_runtime,"command",command)
+    assert qualify_runtime.borders_pids()==expected
+
+
+def test_borders_inventory_failure_is_not_treated_as_absence(monkeypatch):
+    import qualify_runtime
+    monkeypatch.setattr(qualify_runtime,"command",lambda *args,**kw:
+                        subprocess.CompletedProcess(args,2,stdout="",stderr="failure"))
+    with pytest.raises(RuntimeError,match="borders process inventory failed"):
+        qualify_runtime.borders_pids()
+
+
+def test_capture_initialization_precedes_framework_calls():
+    source=(Path(__file__).resolve().parents[1]/"scripts/qualification_capture.swift").read_text()
+    assert "@MainActor" in source
+    assert source.index("CGMainDisplayID()") < source.index("SCShareableContent.excludingDesktopWindows")
+    assert source.index("CGWindowListCopyWindowInfo") < source.index("SCContentFilter(desktopIndependentWindow:")
