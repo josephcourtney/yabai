@@ -6,6 +6,7 @@ from enum import Enum
 import json
 import math
 import sys
+import subprocess
 import time
 
 
@@ -42,9 +43,62 @@ class NotReady(RuntimeError):
     pass
 
 
+class Speech:
+    """Bounded, nonactivating audio. Never wait for speech during a test."""
+    def __init__(self, *, spawn=subprocess.Popen):
+        self.spawn=spawn
+        self.child=None
+        self.error=None
+
+    def say(self, message, *, final=False):
+        if self.error:
+            return
+        try:
+            if self.child is not None and self.child.poll() is None:
+                self.child.terminate()
+            self.child=self.spawn(["/usr/bin/say", "-r", "205", message[:350]],
+                                  stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if final:
+                try:
+                    self.child.wait(timeout=18)
+                except subprocess.TimeoutExpired:
+                    self.child.terminate()
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.error=str(exc)
+
+
+def spoken_update(record, prior):
+    """Speak transitions, changed blockers and countdown milestones, not every poll."""
+    phase,status=record["phase"],record["status"]
+    remaining=record["remaining_s"]
+    rows=record["requirements"]
+    previous_phase,previous_message,previous_rows,previous_remaining,previous_status=prior or (None,None,"[]",None,None)
+    if phase=="complete":
+        return record["message"]
+    if status=="waiting" and phase=="prepare":
+        blockers=[r["instruction"] for r in rows if r["mandatory"] and r["state"] not in (State.SATISFIED,State.NOT_APPLICABLE)]
+        previous_blockers=[r["instruction"] for r in json.loads(previous_rows) if r["mandatory"] and r["state"] not in ("SATISFIED","NOT_APPLICABLE")]
+        if status!=previous_status or blockers!=previous_blockers or (remaining is not None and previous_remaining is not None and remaining//20!=previous_remaining//20):
+            return "Countdown paused. "+(" ".join(blockers) or record["message"])
+    elif status=="countdown":
+        if previous_status!="countdown":
+            return f"Requirements satisfied. Starting in {remaining} seconds. Do not touch the keyboard or mouse."
+        if remaining is not None and previous_remaining is not None:
+            crossed=[m for m in (10,5,3,2,1) if remaining<=m<previous_remaining]
+            if crossed:
+                return str(min(crossed))
+    elif status=="ready" and previous_status!="ready":
+        return "Test starting. Do not interact with the desktop."
+    elif status=="failed" and (phase!=previous_phase or status!=previous_status):
+        return "Test error. Do not interact until cleanup finishes. "+record["message"][:160]
+    elif status in ("running","passed","submitted") and (phase!=previous_phase or status!=previous_status):
+        return (phase.replace("-"," ")+". "+record["message"])[:180]
+    return None
+
+
 class Guide:
     def __init__(self, *, sink=None, stream=None, mode="plain", clock=time.monotonic,
-                 sleep=time.sleep, audible=False):
+                 sleep=time.sleep, audible=False, speech=None):
         self.sink = sink
         self.stream = sys.stderr if stream is None else stream
         self.mode = mode
@@ -52,6 +106,7 @@ class Guide:
         self.started = clock()
         self.last = None
         self.audible = audible
+        self.speech = speech if speech is not None else (Speech() if audible else None)
 
     def emit(self, phase, message, *, requirements=(), remaining=None, status=None):
         rows = [asdict(r) for r in requirements]
@@ -65,6 +120,12 @@ class Guide:
             return
         prior = self.last
         self.last = key
+        if self.speech:
+            message=spoken_update(record,prior)
+            if message:
+                self.speech.say(message,final=phase=="complete")
+            if self.speech.error:
+                record["audio_error"]=self.speech.error
         if self.audible and self.mode != "json" and status in ("countdown","ready","failed","passed") and (prior is None or prior[-1]!=status):
             print("\a",end="",file=self.stream,flush=True)
         if self.sink:
@@ -77,10 +138,23 @@ class Guide:
                 heading += f" ({record['remaining_s']} s remaining)"
             print(heading, file=self.stream, flush=True)
             for row in rows:
-                print(f"  {row['id']}: {row['state']} | expected={row['expected']} | observed={row['observed']}",
+                print(f"  {row['id']}: {row['state'].value} | expected={row['expected']} | observed={row['observed']}",
                       file=self.stream, flush=True)
                 if row["state"] not in ("SATISFIED", "NOT_APPLICABLE"):
                     print(f"    {row['instruction']}", file=self.stream, flush=True)
+
+    def finish(self,result,error=None,cleanup=None,packaging_error=None):
+        passed=result.startswith("passed")
+        message="Qualification passed." if passed else "Qualification failed."
+        if error:
+            message+=" "+str(error)[:130]+"."
+        if cleanup and cleanup.get("result")!="passed":
+            message+=" Cleanup incomplete. Review the report before continuing."
+        else:
+            message+=" Test and cleanup finished. You may return to the terminal."
+        if packaging_error:
+            message+=" Evidence archive failed."
+        self.emit("complete",message,status="passed" if passed else "failed")
 
     def prepare(self, evaluate, *, countdown=15, stability=1, timeout=120, interval=.25):
         """Repeatedly read the SAME predicates used by the final execution guard.
@@ -138,7 +212,7 @@ def add_options(parser):
     parser.add_argument("--countdown", type=float, default=15, help="continuous ready countdown in seconds")
     parser.add_argument("--prepare-timeout", type=float, default=120, help="bounded operator preparation interval")
     parser.add_argument("--progress", choices=("plain", "json", "quiet"), default="plain")
-    parser.add_argument("--audible", action="store_true", help="emit terminal bell at readiness/result transitions")
+    parser.add_argument("--audible", action="store_true", help="speak readiness, countdown, phase changes and final outcome using macOS say")
     parser.add_argument("--noninteractive", action="store_true", help="no countdown; same immediate safety guards")
     parser.add_argument("--screenshots", choices=("off", "window", "display", "all"), default="window",
                         help="capture scope; display/all explicitly authorize broader desktop pixels")
