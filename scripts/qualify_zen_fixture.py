@@ -105,10 +105,20 @@ class Fixture:
         foreign=[w for w in windows if w["pid"]!=self.browser.pid]
         misplaced=[w for w in d["windows"] if w["pid"]==self.browser.pid and not inside(bounds,w["frame"])]
         if topology!=self.topology or foreign or misplaced:
-            self.report["scope_refusal"]={"target":target,"topology":topology,"expected_topology":self.topology,
+            reasons=[]
+            if topology!=self.topology:
+                reasons.append("display topology changed")
+            if foreign:
+                reasons.append("foreign window intersects target: "+", ".join(
+                    f"{w.get('owner','unknown')} #{w['id']} PID {w['pid']}" for w in foreign[:5]))
+            if misplaced:
+                reasons.append("fixture window outside target: "+", ".join(
+                    f"#{w['id']} frame {w['frame']}" for w in misplaced[:5]))
+            self.report["scope_refusal"]={"target":target,"target_bounds":bounds,"topology":topology,
+                                          "expected_topology":self.topology,"reasons":reasons,
                                           "foreign_windows":foreign,"misplaced_fixture_windows":misplaced}
             self.checkpoint()
-            raise Refused("display topology changed, foreign window intersects target, or fixture window outside target; no mutation")
+            raise Refused("; ".join(reasons)+"; no mutation")
         try:
             observed=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
         except (Refused,subprocess.TimeoutExpired) as exc:
@@ -154,6 +164,9 @@ class Fixture:
                 if not obs.get("complete") or obs.get("pid")!=self.browser.pid:
                     raise Refused("fixture capture inventory unavailable")
                 cg={w["id"] for w in obs["cg"]}
+                # Do not invoke native capture for a placement-refused window.
+                if self.report.get("scope_refusal",{}).get("misplaced_fixture_windows"):
+                    raise Refused("window capture withheld after unverified fixture placement")
                 ax={w["id"]:w for w in obs["ax"] if w["id"] in cg}
             else:
                 _,ax=self.native()
