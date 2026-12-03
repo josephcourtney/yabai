@@ -481,8 +481,13 @@ class Session:
             if self.evidence.policy=="window" and not windows:
                 self.evidence._record({"stage":stage,"status":"unavailable","reason":"no independently verified fixture window"})
                 return
-            self.evidence.capture(stage,pid=self.browser.pid if self.browser else None,windows=windows,
-                context={k:status.get(k) for k in ("session","sequence","revision","epoch","incident")})
+            context={k:status.get(k) for k in ("session","sequence","revision","epoch","incident")}
+            phase=self.report.get("phases",{}).get(self.report.get("active_phase"),{})
+            phase_status=phase.get("status",{})
+            if stage.startswith("settled-") and all(phase_status.get(k)==status.get(k) for k in ("session","revision","epoch")):
+                context["layout_geometry"]=phase.get("layout_geometry")
+                context["geometry_observation_sequence"]=phase_status.get("sequence")
+            self.evidence.capture(stage,pid=self.browser.pid if self.browser else None,windows=windows,context=context)
         except (Refused,Pending,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
             self.evidence._record({"stage":stage,"status":"unavailable","reason":str(exc)[:200]})
 
