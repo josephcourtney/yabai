@@ -62,8 +62,9 @@ struct QualificationCapture {
         if mode == "window" {
             let pid = try unsigned(args[1])
             let wid = try unsigned(args[2])
+            guard let owner = Int32(exactly: pid) else { throw Refusal("PID exceeds native range") }
             let matches = content.windows.filter {
-                $0.windowID == wid && $0.owningApplication?.processID == Int32(exactly: pid) &&
+                $0.windowID == wid && $0.owningApplication?.processID == owner &&
                 $0.isOnScreen && $0.windowLayer == 0
             }
             guard matches.count == 1, let window = matches.first else {
