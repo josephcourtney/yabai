@@ -2,7 +2,7 @@
 """One-command, fail-closed Mission Control diagnostic session.
 
 The Mission Control drag itself remains manual; all other stages are automated.
-Temporarily pauses a recognized Homebrew service and restores it on teardown.
+Requires explicit disposable Space/window identities and no existing daemon.
 """
 from __future__ import annotations
 
@@ -13,10 +13,14 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tarfile
+import os
+import math
 import time
 
 from mission_control_assertions import assess_transfer
+from qualification_guidance import Guide, Requirement, State, add_options, requirement
+from qualification_evidence import Evidence
+from qualify_runtime import yabai_pids, process_executable, find_scroot
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "yabai"
@@ -32,36 +36,6 @@ def require(*args: str, timeout: int = 90) -> str:
     if result.returncode:
         raise RuntimeError(f"{' '.join(args)} failed ({result.returncode}): {result.stderr or result.stdout}")
     return result.stdout
-
-
-def pause_installed_service(folder: Path) -> bool:
-    result = run("pgrep", "-x", "yabai")
-    if result.returncode == 1:
-        return False
-    if result.returncode:
-        raise RuntimeError("cannot inspect existing yabai daemon")
-    launch = require("launchctl", "list")
-    if "com.koekeishiya.yabai" not in launch:
-        raise RuntimeError("existing yabai daemon is not a recognized launchd service")
-    installed = Path("/opt/homebrew/bin/yabai")
-    if not installed.is_file():
-        raise RuntimeError("installed yabai executable unavailable")
-    require(str(installed), "--stop-service")
-    for _ in range(40):
-        if run("pgrep", "-x", "yabai").returncode == 1:
-            (folder / "service-state.txt").write_text("Service stopped; restart required.\n")
-            return True
-        time.sleep(0.25)
-    raise RuntimeError("installed service did not stop")
-
-
-def resume_installed_service(folder: Path) -> None:
-    result = run("/opt/homebrew/bin/yabai", "--start-service")
-    (folder / "service-restoration.txt").write_text(
-        f"exit={result.returncode}\\n{result.stdout}{result.stderr}"
-    )
-    if result.returncode:
-        print("WARNING: installed service restart failed", file=sys.stderr)
 
 
 def wait_for_message_socket(proc: subprocess.Popen[bytes], folder: Path, timeout: float = 45.0) -> None:
@@ -103,10 +77,15 @@ def wait_for_message_socket(proc: subprocess.Popen[bytes], folder: Path, timeout
 def snapshot(folder: Path, name: str, space_indices: tuple[int, int] | None = None) -> None:
     for kind in ("spaces", "windows", "displays"):
         result = run(str(BINARY), "-m", "query", "--" + kind, timeout=15)
-        (folder / f"{name}-{kind}.json").write_text(result.stdout)
         if result.returncode:
             raise RuntimeError(f"{name} {kind} query failed: {result.stderr}")
-        json.loads(result.stdout)
+        data=json.loads(result.stdout)
+        if kind=="spaces":
+            data=[s for s in data if s["index"] in space_indices]
+        elif kind=="windows":
+            data=[{k:w[k] for k in ("id","space","frame","is-floating","is-minimized","is-sticky") if k in w}
+                  for w in data if w.get("space") in space_indices]
+        (folder/f"{name}-{kind}.json").write_text(json.dumps(data,indent=2)+"\n")
     if space_indices:
         for index in space_indices:
             result = run(str(BINARY), "-m", "space", str(index), "--dump-layout", timeout=15)
@@ -176,143 +155,196 @@ def stop_daemon(proc: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, help="Output directory; default is timestamped /tmp directory")
-    parser.add_argument("--source", type=int, required=True, help="Source Space index")
-    parser.add_argument("--destination", type=int, required=True, help="Destination Space index")
-    parser.add_argument("--allow-layout-mutation", action="store_true",
-                        help="Explicitly permit temporary BSP configuration of both Spaces")
-    parser.add_argument("--skip-build", action="store_true", help="Use an already stamped binary")
-    parser.add_argument("--trials", type=int, default=1, help="Number of manual transfers per daemon session")
-    parser.add_argument("--reverse", action="store_true", help="Alternate transfer direction each trial")
-    parser.add_argument("--settle", type=float, default=5.5, help="Seconds after the manual drag")
-    args = parser.parse_args()
-    if sys.platform != "darwin":
-        parser.error("requires macOS")
-    if not sys.stdin.isatty():
-        parser.error("interactive terminal required for the Mission Control drag")
-    if args.source == args.destination or min(args.source, args.destination) < 1:
-        parser.error("source and destination must be distinct positive Space indices")
-    if not args.allow_layout_mutation:
-        parser.error("explicit --allow-layout-mutation is required")
-    if not 1 <= args.trials <= 20:
-        parser.error("--trials must be between 1 and 20")
-    if args.settle < 1.2:
-        parser.error("--settle must be at least 1.2 seconds")
-
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    folder = (args.out or Path("/tmp") / f"yabai-mc-{stamp}").resolve()
-    if folder.exists():
-        parser.error(f"output directory already exists: {folder}")
-    folder.mkdir(parents=True)
-    proc = None
-    resume_service = False
-    original: dict[int, tuple[int, str]] = {}
-    try:
-        (folder / "head.txt").write_text(require("git", "rev-parse", "HEAD"))
-        if not args.skip_build:
-            print("Running tests and building qualification binary...", flush=True)
-            for cmd in (("just", "test-local"), ("just", "build")):
-                require(*cmd, timeout=900)
-        resume_service = pause_installed_service(folder)
-        print("Checking that no yabai daemon is already running...", flush=True)
-        (folder / "preflight.log").write_text(
-            require("python3", "scripts/qualify_runtime.py", "preflight", timeout=90)
-        )
-        log = (folder / "daemon.log").open("wb")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out",type=Path)
+    parser.add_argument("--source",type=int,required=True)
+    parser.add_argument("--destination",type=int,required=True)
+    parser.add_argument("--source-id",type=int,required=True)
+    parser.add_argument("--destination-id",type=int,required=True)
+    parser.add_argument("--test-window-ids",nargs="+",type=int,required=True)
+    parser.add_argument("--allow-layout-mutation",action="store_true")
+    parser.add_argument("--skip-build",action="store_true")
+    parser.add_argument("--trials",type=int,default=1)
+    parser.add_argument("--reverse",action="store_true")
+    parser.add_argument("--settle",type=float,default=5.5)
+    add_options(parser)
+    args=parser.parse_args()
+    if sys.platform!="darwin" or not args.allow_layout_mutation or args.noninteractive:
+        parser.error("requires macOS, explicit layout authorization and manual drag")
+    if (args.source==args.destination or args.source_id==args.destination_id or
+        min(args.source,args.destination,args.source_id,args.destination_id,*args.test_window_ids)<1 or
+        len(set(args.test_window_ids))!=len(args.test_window_ids) or len(args.test_window_ids)<2):
+        parser.error("require distinct positive persistent Space and fixture window IDs")
+    if (not 1<=args.trials<=20 or not math.isfinite(args.settle) or args.settle<1.2 or
+        not math.isfinite(args.prepare_timeout) or not 0<args.prepare_timeout<=900 or
+        not math.isfinite(args.countdown) or not 0<=args.countdown<=300):
+        parser.error("invalid trial count or duration")
+    os.umask(0o077)
+    stamp=dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    folder=(args.out or Path("/tmp")/f"yabai-mc-{stamp}").resolve()
+    folder.mkdir(mode=0o700)
+    evidence=Evidence(folder,ROOT/"bin"/"qualification-capture","off" if args.screenshots=="window" else args.screenshots)
+    guide=Guide(sink=evidence.event,mode=args.progress,audible=args.audible)
+    report={"schema":1,"kind":"manual-mission-control","result":"incomplete","phases":{}}
+    proc=None
+    original={}
+    expected={args.source:args.source_id,args.destination:args.destination_id}
+    labels={args.source:"yabai-mc-qualification-source",args.destination:"yabai-mc-qualification-destination"}
+    ids=set(args.test_window_ids)
+    def identity():
+        if proc is None or proc.poll() is not None or yabai_pids()!=[proc.pid] or find_scroot() or process_executable(proc.pid)!=BINARY.resolve():
+            raise RuntimeError("exact isolated candidate identity changed")
+    def guard(*, bsp=False):
+        identity()
+        pair=selected_spaces(args.source,args.destination)
+        for s in pair:
+            index=s["index"]
+            if s["id"]!=expected[index] or s.get("label")!=labels[index]:
+                raise RuntimeError("disposable Space identity/label changed")
+            if bsp and s["type"]!="bsp":
+                raise RuntimeError("Space no longer BSP")
+        memberships=[set(s["windows"]) for s in pair]
+        if memberships[0]&memberships[1] or set.union(*memberships)!=ids:
+            raise RuntimeError("exact fixture membership changed")
+        return pair
+    def readiness(src_idx,bsp):
         try:
-            proc = subprocess.Popen(
-                [str(BINARY), "--verbose", "--config", str(CONFIG)],
-                cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
-            )
-        finally:
-            log.close()
-        wait_for_message_socket(proc, folder)
-        (folder / "running.log").write_text(
-            require("python3", "scripts/qualify_runtime.py", "running", timeout=90)
-        )
-        source, destination = selected_spaces(args.source, args.destination)
-        original = {
-            args.source: (source["id"], source["type"]),
-            args.destination: (destination["id"], destination["type"]),
-        }
-        (folder / "original-layouts.json").write_text(json.dumps(original, indent=2))
-        print("Temporarily configuring selected Spaces as BSP...", flush=True)
+            pair=guard(bsp=bsp)
+            src=next(s for s in pair if s["index"]==src_idx)
+            return [requirement("space_ids","Verify explicitly labeled disposable Spaces",sorted(expected.values()),sorted(s["id"] for s in pair)),
+                    requirement("fixture_windows","Use only declared fixture windows",sorted(ids),sorted(set().union(*(set(s["windows"]) for s in pair)))),
+                    requirement("source_focus","Select source Space",True,bool(src.get("has-focus"))),
+                    requirement("source_visible","Make source visible",True,bool(src.get("is-visible"))),
+                    requirement("source_windows","Keep at least two source windows to exercise retile",True,len(src["windows"])>=2)]
+        except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            return [Requirement("scope","Verify source/destination labels and exact fixture membership","verified",str(exc),State.PENDING)]
+    def capture(stage,pair):
+        if evidence.policy=="off":
+            return
+        try:
+            identity()
+            ws=json.loads(require(str(BINARY),"-m","query","--windows",timeout=8))
+            src=next((s for s in pair if s.get("has-focus") and s.get("is-visible")),None)
+            if src is None:
+                raise RuntimeError("no verified visible fixture Space")
+            scoped=[{"id":w["id"],"frame":[w["frame"][k] for k in ("x","y","w","h")]}
+                    for w in ws if w["id"] in ids and w.get("space")==src["index"]]
+            if not scoped:
+                raise RuntimeError("no scoped visible fixture window")
+            evidence.capture(stage,windows=scoped,context={"space_ids":list(expected.values())})
+        except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+            evidence._record({"stage":stage,"status":"unavailable","reason":str(exc)[:200]})
+    def interrupt(signum,frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,interrupt)
+    try:
+        report["head"]=require("git","rev-parse","HEAD").strip()
+        guide.emit("preflight","Stop existing yabai manually; use explicitly labeled disposable Spaces.",status="running")
+        if not args.skip_build:
+            for cmd in (("just","test-local"),("just","build")):
+                require(*cmd,timeout=900)
+        (folder/"preflight.log").write_text(require("python3","scripts/qualify_runtime.py","preflight",timeout=90))
+        # No automatic service stop/start, no user configuration.
+        proc=subprocess.Popen([str(BINARY),"--diagnostic","--config",str(CONFIG)],cwd=ROOT,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+        wait_for_message_socket(proc,folder)
+        (folder/"running.log").write_text(require("python3","scripts/qualify_runtime.py","running",timeout=90))
+        guide.emit("prepare",f"Select source Space {args.source} with all declared fixture windows in the two test Spaces.")
+        guide.prepare(lambda:readiness(args.source,False),countdown=args.countdown,timeout=args.prepare_timeout)
+        if not all(r.ready for r in readiness(args.source,False)):
+            raise RuntimeError("final setup guard failed")
+        pair=guard()
+        original={s["index"]:(s["id"],s["type"]) for s in pair}
         for index in original:
-            set_layout(index, "bsp")
-        verified = selected_spaces(args.source, args.destination)
-        for space, index in zip(verified, (args.source, args.destination)):
-            if space["id"] != original[index][0] or space["type"] != "bsp":
-                raise RuntimeError(f"Space {index} BSP setup verification failed")
-        print(f"Verified BSP source {args.source} (ID {source['id']}) and "
-              f"destination {args.destination} (ID {destination['id']}).")
-        trial_results = []
-        for trial in range(1, args.trials + 1):
-            src_idx, dst_idx = args.source, args.destination
-            if args.reverse and trial % 2 == 0:
-                src_idx, dst_idx = dst_idx, src_idx
-            src, dst = selected_spaces(src_idx, dst_idx)
-            if src["id"] != original[src_idx][0] or dst["id"] != original[dst_idx][0]:
-                raise RuntimeError("Space identities changed between trials")
-            prefix = f"trial-{trial:02d}"
-            snapshot(folder, prefix + "-before", (src_idx, dst_idx))
-            print(f"\nTrial {trial}/{args.trials}: Mission Control drag ONE window "
-                  f"from Space {src_idx} to Space {dst_idx}.")
-            input("Press Enter AFTER the transfer is complete (or Ctrl+C to abort): ")
-            time.sleep(args.settle)
-            snapshot(folder, prefix + "-after", (src_idx, dst_idx))
-            before_spaces = json.loads((folder / f"{prefix}-before-spaces.json").read_text())
-            after_spaces = json.loads((folder / f"{prefix}-after-spaces.json").read_text())
-            after_windows = json.loads((folder / f"{prefix}-after-windows.json").read_text())
-            dumps = {
-                sid: json.loads((folder / f"{prefix}-after-bsp-{idx}.json").read_text())
-                for idx, sid in ((src_idx, src["id"]), (dst_idx, dst["id"]))
-            }
-            try:
-                result = assess_transfer(
-                    before_spaces, after_spaces, after_windows, dumps, src["id"], dst["id"]
-                )
-            except (ValueError, KeyError, TypeError) as exc:
-                (folder / f"{prefix}-result.json").write_text(json.dumps({
-                    "result": "FAIL", "reason": str(exc),
-                    "source_index": src_idx, "destination_index": dst_idx,
-                }, indent=2) + "\n")
-                raise RuntimeError(f"{prefix}: {exc}") from exc
-            trial_results.append(result)
-            (folder / f"{prefix}-result.json").write_text(json.dumps(result, indent=2) + "\n")
-            print(f"PASS {prefix}: window {result['moved_window_id']} transferred; "
-                  "BSP membership, leaf counts and non-overlap verified.", flush=True)
-        (folder / "result.txt").write_text(
-            f"PASS {len(trial_results)}/{args.trials} BSP transfer trials.\n"
-        )
-        return 0
-    except (KeyboardInterrupt, EOFError):
-        (folder / "result.txt").write_text("ABORTED: transfer not confirmed.\n")
-        return 130
-    except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
-        (folder / "result.txt").write_text(f"FAILED: {exc}\n")
-        print(f"FAIL: {exc}", file=sys.stderr)
-        return 1
-    finally:
+            guard()
+            set_layout(index,"bsp")
+        guard(bsp=True)
+        for trial in range(1,args.trials+1):
+            src_idx,dst_idx=(args.destination,args.source) if args.reverse and trial%2==0 else (args.source,args.destination)
+            prefix=f"trial-{trial:02d}"
+            guide.emit(prefix,f"Select source Space {src_idx}; after countdown drag exactly ONE test window in Mission Control to Space {dst_idx}.")
+            guide.prepare(lambda:readiness(src_idx,True),countdown=args.countdown,timeout=args.prepare_timeout)
+            pair=guard(bsp=True)
+            capture(prefix+"-before",pair)
+            if not all(r.ready for r in readiness(src_idx,True)):
+                raise RuntimeError("final drag prerequisite changed")
+            snapshot(folder,prefix+"-before",(src_idx,dst_idx))
+            before=json.loads((folder/f"{prefix}-before-spaces.json").read_text())
+            src0=set(next(s for s in before if s["index"]==src_idx)["windows"])
+            dst0=set(next(s for s in before if s["index"]==dst_idx)["windows"])
+            guide.emit(prefix,f"DRAG NOW: move one window from Space {src_idx} to {dst_idx}, exit Mission Control.",status="waiting")
+            end=time.monotonic()+args.prepare_timeout
+            stable_since=None
+            moved=None
+            while time.monotonic()<end:
+                pair=guard(bsp=True)
+                src=set(next(s for s in pair if s["index"]==src_idx)["windows"])
+                dst=set(next(s for s in pair if s["index"]==dst_idx)["windows"])
+                candidate=src0-src
+                valid=len(candidate)==1 and src==src0-candidate and dst==dst0|candidate
+                if valid:
+                    if moved!=candidate:
+                        stable_since=time.monotonic()
+                        moved=candidate
+                    if time.monotonic()-stable_since>=args.settle:
+                        break
+                elif src==src0 and dst==dst0:
+                    stable_since=None
+                    moved=None
+                else:
+                    raise RuntimeError("unexpected or reversed transfer; refusing to accept")
+                guide.emit(prefix,"Waiting for exact transfer and settlement",requirements=[
+                    requirement("transfer","Move exactly one source window",True,valid)],
+                    remaining=end-time.monotonic(),status="waiting")
+                time.sleep(.5)
+            else:
+                raise RuntimeError("manual transfer deadline expired")
+            snapshot(folder,prefix+"-after",(src_idx,dst_idx))
+            after=json.loads((folder/f"{prefix}-after-spaces.json").read_text())
+            windows=json.loads((folder/f"{prefix}-after-windows.json").read_text())
+            dumps={expected[i]:json.loads((folder/f"{prefix}-after-bsp-{i}.json").read_text()) for i in (src_idx,dst_idx)}
+            result=assess_transfer(before,after,windows,dumps,expected[src_idx],expected[dst_idx])
+            report["phases"][prefix]={"result":"passed","witness":result}
+            guide.emit(prefix,"Exact transfer and BSP assertions passed",status="passed")
+            capture(prefix+"-after",guard(bsp=True))
+        report["result"]="passed"
+    except (Exception,KeyboardInterrupt) as exc:
+        report.update(result="failed",error=str(exc) or type(exc).__name__)
+        guide.emit("failure",report["error"],status="failed")
         if proc is not None:
-            if proc.poll() is None and original:
-                restore_layouts(original, folder)
-            stop_daemon(proc)
-        if resume_service:
-            resume_installed_service(folder)
-        if (folder / "daemon.log").exists():
-            lines = (folder / "daemon.log").read_text(errors="replace").splitlines()
-            (folder / "events.log").write_text(
-                "\n".join(line for line in lines if any(
-                    token in line for token in ("MC_TRACE", "MISSION_CONTROL", "SPACE_CHANGED", "WINDOW_MOVED")
-                )) + "\n"
-            )
-        archive = folder.with_suffix(".tar.gz")
-        with tarfile.open(archive, "w:gz") as tar:
-            tar.add(folder, arcname=folder.name)
-        print(f"Evidence: {archive}", flush=True)
-        print("Test daemon stopped; previous service restarted when applicable.", flush=True)
+            try:
+                capture("failure",guard())
+            except Exception:
+                pass
+    finally:
+        errors=[]
+        if proc is not None:
+            try:
+                if original:
+                    guard()
+                    for index,(_,layout) in original.items():
+                        pair=guard()
+                        current=next(s for s in pair if s["index"]==index)
+                        if current["type"]!=layout:
+                            set_layout(index,layout)
+                    if any(s["type"]!=original[s["index"]][1] for s in guard()):
+                        raise RuntimeError("layout restoration not verified")
+            except (Exception,KeyboardInterrupt) as exc:
+                errors.append(str(exc) or type(exc).__name__)
+            try:
+                stop_daemon(proc)
+            except (Exception,KeyboardInterrupt) as exc:
+                errors.append(str(exc) or type(exc).__name__)
+        report["cleanup"]={"result":"failed" if errors else "passed","errors":errors}
+        if errors:
+            report["result"]="failed"
+        try:
+            archive=evidence.finalize(report,archive=not args.no_archive)
+            print(f"Evidence: {archive or folder}")
+        except (OSError,ValueError) as exc:
+            print(f"Packaging failed: {exc}; directory: {folder}",file=sys.stderr)
+    return 0 if report["result"]=="passed" else 1
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     raise SystemExit(main())
