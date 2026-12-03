@@ -27,11 +27,11 @@ class Fixture:
         self.report = {"schema": 1, "kind": "fixture-only", "result": "incomplete",
                        "phases": {}, "actions": [], "driver_sha256": digest(DRIVER)}
         self.evidence = Evidence(out, CAPTURE, args.screenshots)
-        self.guide = Guide(sink=self.evidence.event, mode=args.progress)
+        self.guide = Guide(sink=self.evidence.event, mode=args.progress,audible=args.audible)
         self.browser = None
         self.root = None
-        self.dock = dock_pid()
-        self.exe = validate_executable(args.zen_app)
+        self.dock = None
+        self.exe = None
 
     def checkpoint(self):
         write_json(self.out/"report.json", self.report)
@@ -56,7 +56,10 @@ class Fixture:
         d=self.desktop()
         if d["display_count"]!=1 or any(w["pid"]!=self.browser.pid for w in d["windows"]):
             raise Refused("unexpected display or foreign visible window; no mutation")
-        observed=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
+        try:
+            observed=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
+        except (Refused,subprocess.TimeoutExpired) as exc:
+            raise Pending("native fixture inventory unavailable") from exc
         ax={w["id"]:w for w in observed["ax"]}
         cg={w["id"] for w in observed["cg"]}
         visible={w["id"] for w in d["windows"]}
@@ -104,7 +107,7 @@ class Fixture:
         # Recheck independent scope after optional capture.
         def ready():
             obs,ax=self.native()
-            if wid not in ax or not obs.get("front") or obs.get("focused")!=wid:
+            if wid not in ax or not obs.get("front") or (name!="select" and obs.get("focused")!=wid):
                 raise Refused("exact focused fixture target not witnessed")
             return tuple(sorted(ax)),obs
         converge(ready,timeout=6,stable=1)
@@ -136,6 +139,8 @@ class Fixture:
             self.checkpoint()
 
     def run(self):
+        self.dock=dock_pid()
+        self.exe=validate_executable(self.args.zen_app)
         self.guide.emit("prepare","Select a completely empty disposable Space on the single active display")
         if not self.args.noninteractive:
             self.guide.prepare(self.ready,countdown=self.args.countdown,timeout=self.args.prepare_timeout)
