@@ -20,7 +20,7 @@ import tempfile
 import time
 import uuid
 
-from qualify_runtime import find_scroot, process_executable, yabai_pids
+from qualify_runtime import find_scroot, process_executable, yabai_pids, borders_pids
 from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
 from measure_c2_attribution import wait_ready, stop_child
 from qualification_guidance import Guide, Requirement, State, requirement, add_options
@@ -437,6 +437,7 @@ class Session:
         label=s.get("label")
         permitted=label in ("",SOURCE_LABEL) if self.args.provision_empty else label==SOURCE_LABEL
         rows=[
+            requirement("borders","Stop the borders service temporarily before launching the fixture",[],borders_pids()),
             requirement("source_space","Use the exact disposable Space",self.args.space_id,s["id"]),
             requirement("empty_space","Move all existing windows out of the disposable Space",0,len(s["windows"])),
             requirement("source_label","Use an unlabeled or explicitly authorized disposable Space",True,permitted),
@@ -668,6 +669,8 @@ class Session:
         source=self.source(self.spaces())
         if source["windows"] or not source.get("has-focus") or not source.get("is-visible"):
             raise Refused("fixture Space changed before browser launch")
+        if borders_pids():
+            raise Refused("borders started before fixture launch; stop it temporarily and retry")
         self.browser=subprocess.Popen([str(self.browser_exe),"-no-remote","-profile",
             str(profile),"-new-window",self.pages["base"]["url"]],
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
