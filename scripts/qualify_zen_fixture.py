@@ -17,8 +17,44 @@ import uuid
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, converge, json_run,
                                  create_profile, validate_executable, dock_pid, write_json)
 from qualify_runtime import yabai_pids, find_scroot, process_executable
-from qualification_guidance import Guide, add_options, requirement
-from qualification_evidence import Evidence, digest
+from qualification_guidance import Guide, Requirement, State, add_options, requirement
+from qualification_evidence import Evidence, digest, valid_rect
+
+
+def display_scope(desktop, target):
+    """Return exact target, topology and all intersecting ordinary windows.
+    Other displays may host the terminal. A straddling foreign window is not exempt.
+    Mirrored/ambiguous/invalid geometry cannot establish isolation.
+    """
+    displays=desktop["displays"]
+    if len(displays)!=desktop["display_count"] or len({d["id"] for d in displays})!=len(displays):
+        raise Refused("display inventory incomplete or duplicate")
+    if not all(valid_rect(d["bounds"]) for d in displays):
+        raise Refused("invalid display bounds")
+    if target is None:
+        if len(displays)!=1:
+            raise Refused("multiple displays: specify --display-id from qualification-capture-probe")
+        target=displays[0]["id"]
+    matches=[d for d in displays if d["id"]==target]
+    if len(matches)!=1:
+        raise Refused("specified display not available")
+    bounds=matches[0]["bounds"]
+    def intersects(a,b):
+        return min(a[0]+a[2],b[0]+b[2])>max(a[0],b[0]) and min(a[1]+a[3],b[1]+b[3])>max(a[1],b[1])
+    if any(d["id"]!=target and intersects(bounds,d["bounds"]) for d in displays):
+        raise Refused("overlapping display geometry")
+    windows=desktop["windows"]
+    if any(not valid_rect(w.get("frame")) for w in windows) or len({w["id"] for w in windows})!=len(windows):
+        raise Refused("incomplete or ambiguous desktop window geometry")
+    scoped=[w for w in windows if intersects(bounds,w["frame"])]
+    topology=sorted((d["id"],tuple(d["bounds"])) for d in displays)
+    return target,bounds,topology,scoped
+
+
+def inside(bounds,frame):
+    x,y,w,h=bounds
+    a,b,c,d=frame
+    return a>=x and b>=y and a+c<=x+w and b+d<=y+h
 
 
 class Fixture:
@@ -32,6 +68,8 @@ class Fixture:
         self.root = None
         self.dock = None
         self.exe = None
+        self.target = args.display_id
+        self.topology = None
 
     def checkpoint(self):
         write_json(self.out/"report.json", self.report)
@@ -47,24 +85,39 @@ class Fixture:
     def ready(self):
         d=self.desktop()
         probe=json_run(DRIVER,"probe",timeout=3)
-        return [requirement("display_count","Use one active display for independent fixture isolation",1,d["display_count"]),
-                requirement("empty_desktop","Select an empty disposable Space",0,len(d["windows"])),
+        try:
+            target,bounds,topology,windows=display_scope(d,self.target)
+        except Refused as exc:
+            self.report["last_preparation"]={"display_count":d.get("display_count"),"displays":d.get("displays"),"error":str(exc)}
+            return [Requirement("display_scope","Specify an exact available nonmirrored display","verified",str(exc),State.UNOBSERVABLE)]
+        px,py=d["pointer"]
+        x,y,w,h=bounds
+        self.report["last_preparation"]={"display_id":target,"topology":topology,"scoped_windows":windows}
+        return [requirement("display_scope","Keep the chosen display and topology stable",topology,topology),
+                requirement("empty_display_space","Select an empty disposable Space on the target display",0,len(windows)),
+                requirement("pointer","Move pointer onto the target display",True,x<=px<x+w and y<=py<y+h),
                 requirement("accessibility","Authorize the native UI driver",True,bool(probe.get("ax_trusted"))),
                 requirement("event_post","Authorize native event posting",True,bool(probe.get("event_post_allowed")))]
 
     def native(self):
         d=self.desktop()
-        if d["display_count"]!=1 or any(w["pid"]!=self.browser.pid for w in d["windows"]):
-            raise Refused("unexpected display or foreign visible window; no mutation")
+        target,bounds,topology,windows=display_scope(d,self.target)
+        foreign=[w for w in windows if w["pid"]!=self.browser.pid]
+        misplaced=[w for w in d["windows"] if w["pid"]==self.browser.pid and not inside(bounds,w["frame"])]
+        if topology!=self.topology or foreign or misplaced:
+            self.report["scope_refusal"]={"target":target,"topology":topology,"expected_topology":self.topology,
+                                          "foreign_windows":foreign,"misplaced_fixture_windows":misplaced}
+            self.checkpoint()
+            raise Refused("display topology changed, foreign window intersects target, or fixture window outside target; no mutation")
         try:
             observed=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
         except (Refused,subprocess.TimeoutExpired) as exc:
             raise Pending("native fixture inventory unavailable") from exc
         ax={w["id"]:w for w in observed["ax"]}
         cg={w["id"] for w in observed["cg"]}
-        visible={w["id"] for w in d["windows"]}
+        visible={w["id"] for w in windows}
         if (observed.get("pid")!=self.browser.pid or not observed.get("complete") or
-            len(ax)!=len(observed["ax"]) or len(cg)!=len(observed["cg"]) or len(visible)!=len(d["windows"]) or set(ax)!=cg or cg!=visible):
+            len(ax)!=len(observed["ax"]) or len(cg)!=len(observed["cg"]) or len(visible)!=len(windows) or set(ax)!=cg or cg!=visible):
             raise Pending("independent AX/CG/desktop inventory not converged")
         return observed,ax
 
@@ -84,6 +137,7 @@ class Fixture:
             return (tuple(sorted(ax)),tuple(sorted((w, v.get("title")) for w,v in ax.items()))),observed
         observed,timing=converge(read,timeout=timeout)
         self.report["phases"][name]={"result":"passed","native":observed,"polling":timing}
+        self.guide.emit(name,"Phase verified",status="passed")
         self.checkpoint()
         self.capture("settled-"+name)
         return {w["id"] for w in observed["ax"]}
@@ -141,7 +195,7 @@ class Fixture:
     def run(self):
         self.dock=dock_pid()
         self.exe=validate_executable(self.args.zen_app)
-        self.guide.emit("prepare","Select a completely empty disposable Space on the single active display")
+        self.guide.emit("prepare","Select an empty disposable Space on the target display. Keep the terminal on another display if available.",status="running")
         if not self.args.noninteractive:
             self.guide.prepare(self.ready,countdown=self.args.countdown,timeout=self.args.prepare_timeout)
         if not all(r.ready for r in self.ready()):
@@ -150,6 +204,10 @@ class Fixture:
         profile,self.pages=create_profile(self.root,uuid.uuid4().hex[:12])
         if not all(r.ready for r in self.ready()):
             raise Refused("desktop changed before fixture launch")
+        prepared=self.report["last_preparation"]
+        self.target=prepared["display_id"]
+        self.topology=prepared["topology"]
+        self.guide.emit("launch","Launching isolated Zen. Leave keyboard and mouse untouched.",status="running")
         self.browser=subprocess.Popen([str(self.exe),"-no-remote","-profile",str(profile),
                                        "-new-window",self.pages["base"]["url"]],
                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -219,12 +277,15 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
+    p.add_argument("--display-id",type=int,help="exact CG display ID; required when multiple displays are active")
     p.add_argument("--tab-backend",choices=("menu","keyboard"),default="menu")
     p.add_argument("--allow-ui",action="store_true")
     add_options(p)
     a=p.parse_args()
     if sys.platform!="darwin" or not a.allow_ui or not DRIVER.is_file():
         p.error("requires macOS, signed UI driver and explicit --allow-ui")
+    if a.display_id is not None and a.display_id<=0:
+        p.error("positive display ID required")
     if not math.isfinite(a.countdown) or not math.isfinite(a.prepare_timeout) or not 0<=a.countdown<=300 or not 0<a.prepare_timeout<=900:
         p.error("invalid countdown or preparation timeout")
     os.umask(0o077)
@@ -238,9 +299,11 @@ def main():
         f.run()
     except (Exception,KeyboardInterrupt) as exc:
         f.report.update(result="failed",error=str(exc) or type(exc).__name__)
+        f.guide.emit("failure",f.report["error"],status="failed")
         if f.browser is not None:
             f.capture("failure")
     finally:
+        f.guide.emit("cleanup","Cleaning up fixture-owned resources. Do not interact yet.",status="running")
         f.report["cleanup"]=f.cleanup()
         if f.report["cleanup"]["result"]!="passed":
             f.report["result"]="failed"
@@ -252,6 +315,7 @@ def main():
         except (OSError,ValueError) as exc:
             f.report["packaging_error"]=str(exc)
             f.checkpoint()
+    f.guide.finish(f.report["result"], f.report.get("error"), f.report.get("cleanup"), f.report.get("packaging_error"))
     print(f"{f.report['result']}: {out/'report.json'}")
     return 0 if f.report["result"]=="passed" else 1
 
