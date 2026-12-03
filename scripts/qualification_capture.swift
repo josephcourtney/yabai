@@ -26,6 +26,13 @@ struct QualificationCapture {
     static func main() async {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
+            // A fresh CLI process may not have initialized CoreGraphics even
+            // when another process's permission probe succeeded. Establish the
+            // display connection on the main actor before any SCK operation.
+            let mainDisplay = CGMainDisplayID()
+            guard mainDisplay != 0, CGDisplayIsActive(mainDisplay) != 0 else {
+                throw Refusal("CoreGraphics main display unavailable")
+            }
             if args == ["probe"] {
                 var count: UInt32 = 0
                 guard CGGetActiveDisplayList(0, nil, &count) == .success, count <= 32 else {
