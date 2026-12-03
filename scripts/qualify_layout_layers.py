@@ -238,7 +238,7 @@ def main():
         if args.output:
             out.mkdir(mode=0o700)
         evidence=Evidence(out,ROOT/"bin"/"qualification-capture","off" if args.screenshots=="window" else args.screenshots)
-        guide=Guide(sink=evidence.event,mode=args.progress)
+        guide=Guide(sink=evidence.event,mode=args.progress,audible=args.audible)
         report={"schema":1,"kind":"layer-cycle","result":"incomplete","phases":{}}
         try:
             code=qualify_cycle(args.binary,args.cycle_index,args.pause,args.expected_space_id,args.test_window_ids,
@@ -259,7 +259,7 @@ def main():
     try:
         spaces, windows = snapshot(args.binary)
         flagged = float_space_anomalies(spaces, windows)
-        Guide(mode=args.progress).emit("layer-audit","Read-only audit completed",status="observed")
+        Guide(mode=args.progress,audible=args.audible).emit("layer-audit","Read-only audit completed",status="observed")
         print(json.dumps({"potential_stale_sublayers": flagged}, indent=2))
         return 0  # An audit finding is not proof of a defect or a test failure.
     except (OSError, ValueError, RuntimeError) as exc:
