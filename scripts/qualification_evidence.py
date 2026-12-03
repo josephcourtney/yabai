@@ -6,6 +6,7 @@ import html
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import stat
 import subprocess
@@ -55,12 +56,16 @@ class Evidence:
         self.capture_dir.mkdir(mode=0o700)
 
     def event(self, row):
-        payload = json.dumps(row, sort_keys=True, allow_nan=False) + "\n"
-        if (self.timeline.stat().st_size if self.timeline.exists() else 0) + len(payload.encode()) > MAX_TIMELINE:
+        try:
+            payload = json.dumps(row, sort_keys=True, allow_nan=False) + "\n"
+            if (self.timeline.stat().st_size if self.timeline.exists() else 0) + len(payload.encode()) > MAX_TIMELINE:
+                self.dropped_events += 1
+                return
+            with self.timeline.open("a", encoding="utf-8") as f:
+                f.write(payload)
+        except (OSError, ValueError, TypeError):
+            # Evidence IO must not prevent guarded cleanup or change a verdict.
             self.dropped_events += 1
-            return
-        with self.timeline.open("a", encoding="utf-8") as f:
-            f.write(payload)
 
     def probe(self):
         if self.policy == "off":
@@ -163,6 +168,9 @@ class Evidence:
                                      "capture_limit_reached": len(self.images) >= MAX_CAPTURES or self.bytes >= MAX_CAPTURE_BYTES,
                                      "helper_sha256": digest(self.helper) if self.helper.is_file() else None}
         json_write(self.root/"report.json", report)
+        json_write(self.root/"environment.json", {"system":platform.system(),
+                   "release":platform.release(),"architecture":platform.machine(),
+                   "python":platform.python_version()})
         atomic_text(self.root/"report.html", render_report(report))
         files = inventory(self.root, exclude={"manifest.json"})
         json_write(self.root/"manifest.json", {"schema": 1, "result": report.get("result"),
@@ -299,4 +307,4 @@ def render_report(report):
             "<h2>Phases</h2><table><tr><th>Phase</th><th>Result</th></tr>"+phases+
             "</table><h2>Visual evidence</h2><p>Private pixels; inspect before sharing.</p><ul>"+images+
             "</ul><h2>Structured evidence</h2><p><a href='report.json'>Report</a> · "
-            "<a href='manifest.json'>Manifest</a> · <a href='timeline.jsonl'>Timeline</a></p></html>")
+            "<a href='manifest.json'>Manifest</a> · <a href='environment.json'>Environment</a> · <a href='timeline.jsonl'>Timeline</a></p></html>")
