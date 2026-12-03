@@ -365,6 +365,14 @@ Additional scenarios: single display, three displays, differing backing scales, 
 
 Tests should differentiate **no window movement during preview**, **the intended final placement**, and **error-free cleanup**. A successful CLI response alone is not runtime acceptance.
 
+### Guided qualification and visual evidence (approved 2026-12-03)
+
+All interactive qualification uses one state-aware controller: operator instructions, independently observed expected/actual prerequisites and explicit outcomes, stable-readiness countdown with reset/final guard, single stimulus, bounded convergence, cleanup and private evidence packaging. UI presentation consumes the same predicates as safety gates; it never steals focus or makes an unobservable requirement pass. Fixture-only acceptance must precede attribution to the daemon. Read-only/noninteractive recipes share the evaluator without needless countdowns.
+
+The qualification harness defaults to authorized fixture-window screenshots at relevant state transitions, with broader display scope explicitly authorized and missing capture recorded. Raw pixels and annotations are supplementary to AX/CG/internal state witnesses. An independent signed capture helper records time interval, identity, revision/epoch/sequence, scope, transforms, status and latency, and writes bounded private artifacts outside the daemon owner path. Preserve originals, label derived overlays and temporal mismatch; package structured histories and images with manifests and human-readable results on success or failure. Runtime diagnostics remain capture-off by default; explicit manual, incident and buffered policies are optional, rate/storage bounded and local-only with separate consent, deletion and export controls. No screenshot request may cause a mutation, block the owner or weaken existing qualification/performance gates.
+
+See [interactive qualification](docs/interactive-qualification.md), [runtime diagnostics](docs/runtime-diagnostics-design.md) and GQ1–GQ5 in [PLAN.md](PLAN.md). GQ1–GQ3 precede the next grouped P0.5 acceptance; GQ4–GQ5 integrate and qualify the optional runtime capability alongside O5–O6. Existing Q1–Q6 gate names and semantics are unchanged.
+
 ## 11. Development boundaries
 
 - The standalone feature integrations described in [PLAN.md](PLAN.md) finish before implementation of the intent-driven interaction redesign begins. Passive diagnostics is an independent prerequisite/enabler and does not require the interaction redesign.
