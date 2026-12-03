@@ -1241,6 +1241,7 @@ def main():
         report["result"]="failed"
         report["error"]=str(exc) or type(exc).__name__
         report["failure_class"]=classify_failure(report)
+        s.guide.emit("failure",report["error"],status="failed")
         s.failure_evidence()
         s.capture("failure")
         s.checkpoint()
@@ -1263,6 +1264,7 @@ def main():
             report["packaging_error"]=str(exc)
             s.checkpoint()
             print(f"Evidence packaging failed; private directory retained: {out}",file=sys.stderr)
+    s.guide.finish(report["result"],report.get("error"),report.get("cleanup"),report.get("packaging_error"))
     print(f"{report['result']}: {out/'report.json'}")
     return 0 if report["result"].startswith("passed") else 1
 
