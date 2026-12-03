@@ -138,8 +138,8 @@ ws-analyze file:
     python3 ./scripts/diagnose_windowserver.py analyze {{quote(file)}}
 
 # Read-only audit of potential stale sublayers on floating Spaces.
-qualify-layers: qualify-running
-    python3 ./scripts/qualify_layout_layers.py
+qualify-layers *options: qualify-running
+    python3 ./scripts/qualify_layout_layers.py {{options}}
 
 # Mutates ONLY an active BSP/stack Space labeled yabai-layer-qualification,
 # with EXACTLY the two specified managed Kitty test windows. It can reorder them.
@@ -157,12 +157,12 @@ start-installed:
 
 # Test a sequence of Mission Control Space transfers with one test daemon.
 # The operator performs each drag; setup, assertions and teardown are automatic.
-mc-test source destination trials="1":
-    python3 ./scripts/qualify_mission_control.py --source {{quote(source)}} --destination {{quote(destination)}} --trials {{quote(trials)}} --allow-layout-mutation
+mc-test source destination trials="1" *options:
+    python3 ./scripts/qualify_mission_control.py --source {{quote(source)}} --destination {{quote(destination)}} --trials {{quote(trials)}} --allow-layout-mutation {{options}}
 
 # Alternate source/destination direction on every second trial.
-mc-test-reverse source destination trials="2":
-    python3 ./scripts/qualify_mission_control.py --source {{quote(source)}} --destination {{quote(destination)}} --trials {{quote(trials)}} --reverse --allow-layout-mutation
+mc-test-reverse source destination trials="2" *options:
+    python3 ./scripts/qualify_mission_control.py --source {{quote(source)}} --destination {{quote(destination)}} --trials {{quote(trials)}} --reverse --allow-layout-mutation {{options}}
 
 # C0/O0: compile a public, read-only AX/CG capability probe (no permission prompts).
 c0-observer:
