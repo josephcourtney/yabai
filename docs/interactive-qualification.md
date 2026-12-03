@@ -34,6 +34,45 @@ Keep existing report.json and history files compatible during migration. Each ru
 
 Offline gates: fake clock/readers, countdown reset/final guard, unknowns/foreign identity, signal/timeout, mocked capture errors, transform/annotation tests, evidence manifest/archive security and compatibility. Group native checks after GQ1–GQ3 source completion: permission denied/granted and revoked, isolated scope, high-DPI/multi-display, visible instructions/countdown, interrupted cleanup, fixture-only Zen create/select/navigate/detach, then full P0.5 with existing exact recovery witness. Do not claim performance acceptance from a visually correct run.
 
+## GQ1–GQ3 candidate usage (2026-12-03; native acceptance pending)
+
+Shared controller, screenshot helper, evidence writer and automated/independent/staged Zen, layer-cycle and manual Mission Control entry points are implemented in source. The focused portable guidance/evidence tests passed 11/11 against the exact Git blobs in a Linux checkout mirror. Full repository and native compilation/tests remain required.
+
+Build all helpers after building the daemon (the daemon build clears bin):
+
+    just test-local
+    just build
+    just build-qualification-helpers
+    just qualify-preflight
+    just qualification-ui-probe
+    just qualification-capture-probe
+
+If capture is not authorized, explicitly grant Screen Recording access to the signed helper through System Settings, then rerun the probe. Missing optional capture does not fail functional assertions; an actual screenshot is required to accept GQ2. ScreenCaptureKit still capture requires macOS 14+. Capture is a separate bounded subprocess; it never runs on the yabai event owner.
+
+Start with the independent fixture-only gate. It requires no yabai or Scroot process, one active display, and a completely empty operator-designated disposable Space. It independently verifies public visible CG inventory and fixture AX/CG identities; it cannot independently identify persistent macOS Space IDs, so do not use an ordinary work Space. It does not change Space properties or start a daemon.
+
+    just qualify-zen-fixture "/tmp/yabai-gq-fixture-$(date +%Y%m%d-%H%M%S)" --audible
+
+The terminal prints preparation instructions before the countdown. Switch to the empty disposable Space; the countdown starts only after stable readiness, and resets if a mandatory observation changes. For a countdown-reset negative control, return to a nonempty Space during countdown, then select the empty one again. Do not interact once the final guard passes. The optional terminal bell depends on terminal configuration.
+
+Only after fixture-only success, run the existing full acceptance:
+
+    just qualify-zen-auto 3 2475 "/tmp/yabai-gq-p05-$(date +%Y%m%d-%H%M%S)" --provision-empty --focus-backend preselected --exercise-recovery --audible
+
+Use current exact disposable Space IDs; 3/2475 are examples from prior runs. No external sleep. Do not change focus while the test is active. The full runner retains existing signed build, native/daemon identity, membership, geometry, title, suppression/recovery and retirement witnesses. Screenshot collection is suppressed while the exact one-shot recovery lease is active to avoid delaying it.
+
+Common options: --countdown SECONDS (15 default), --prepare-timeout SECONDS (120 default), --progress plain|json|quiet, --audible, --noninteractive (immediate final guards without countdown), --screenshots off|window|display|all, --no-archive. The default window policy is used for isolated Zen; manual staged Zen, layer cycle and Mission Control default to no pixels because normal application profile isolation is not proven. Explicit display/all modes can expose unrelated screen pixels and are never used as fallback. The native capture helper is still-image only; screenshots bracket native driver commands rather than recording every intermediate gesture or overlay frame. Geometry overlays are separate approximate SVG derivatives linked to immutable PNG originals, not a pixel oracle. Capture-off is mandatory for ordinary performance baselines.
+
+Evidence now includes report.json, report.html, environment.json, manifest.json, timeline.jsonl, existing structured witnesses/histories, and screenshots when available. The archive is created alongside the run directory and its absolute path printed automatically. Inspect images before sharing. Evidence budget: 48 capture records, 64 MiB per image, 128 MiB images per run, 256 MiB/1024 files per archive, 4 MiB timeline; optional omissions are recorded. Native capture timeout 8 s per request. Packaging errors retain the directory.
+
+Manual layer cycle and staged Zen use the same controller and preserve their earlier exact assertions. Mission Control now requires explicit persistent IDs and the complete set of disposable window IDs, with labels yabai-mc-qualification-source and yabai-mc-qualification-destination. No automatic installed-service stop/start. Example (replace every ID with verified test IDs):
+
+    just mc-test 3 4 1 --source-id 2475 --destination-id 12345 --test-window-ids 101 102 103 --skip-build
+
+Manual MC transfer uses a bounded observation deadline after the drag instruction rather than Enter confirmation; exact membership and layout assertions still gate acceptance. Source requires at least two fixture windows to exercise retiling. Setup/restoration refuse changed identities and foreign membership. Read-only qualify-preflight/qualify-running/layer audit do not impose artificial countdowns.
+
+Native exit gates remain open: compile/sign both helpers, verify permissions and denied-capture behavior, countdown reset and interruption, private PNG scope and transforms, independent fixture-only success, then full P0.5 including exact recovery. Multi-display/all-display scope and manual MC/layer behavior require separate native coverage; full performance comparison remains separate. No daemon runtime capture is enabled by this batch.
+
 ## Run
 
 Use a clean signed build and signed UI driver:
