@@ -232,13 +232,19 @@ def main() -> int:
                 value=advance(args.phase,state,snap,args.binary,args.space_index,args.space_id)
             except (QualificationError,OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError) as exc:
                 return [Requirement("phase_assertion",instructions[args.phase],"valid phase",str(exc),State.PENDING)]
-            return [requirement("phase_assertion",instructions[args.phase],"valid phase","valid phase")]
+            observed_ids=sorted(observed_zen_ids(snap,args.space_index,args.space_id))
+            return [requirement("phase_assertion",instructions[args.phase],"valid phase","valid phase"),
+                    requirement("fixture_ids","Keep the verified phase identities stable",observed_ids,observed_ids)]
         if not args.noninteractive:
             guide.prepare(evaluate,countdown=args.countdown,timeout=args.prepare_timeout)
         snapshot=read_snapshot(args.binary,args.space_index,args.space_id)
         next_state=advance(args.phase,state,snapshot,args.binary,args.space_index,args.space_id)
         store_state(args.state,next_state)
         report["phases"][args.phase]={"result":"passed","state":next_state}
+        from qualification_evidence import json_write
+        json_write(out/"phase-observation.json",{"space":require_test_space(snapshot["spaces"],args.space_index,args.space_id),
+                   "window_ids":sorted(observed_zen_ids(snapshot,args.space_index,args.space_id)),
+                   "reconciliation":snapshot["reconciliation"],"interval":snapshot["interval"]})
         report["result"]="passed"
         guide.emit(args.phase,"Phase passed",status="passed")
         print(json.dumps({"result": "PASS", **next_state}, sort_keys=True))
