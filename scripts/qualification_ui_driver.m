@@ -666,6 +666,22 @@ int main(int argc,char **argv) {
             return printjson(@{@"ax_trusted":@(AXIsProcessTrusted()),@"event_post_allowed":@(CGPreflightPostEventAccess())});
         if(argc==3&&!strcmp(argv[1],"space-step"))
             return space_step(argv[2]);
+        if(argc==2&&!strcmp(argv[1],"desktop")) {
+            // Independent fixture-only guard: no private Space API, no mutation.
+            uint32_t count=0;
+            NSArray *list=cglist();
+            if(!list||CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess)
+                return fail("desktop inventory unavailable");
+            NSMutableArray *ordinary=[NSMutableArray array];
+            for(NSDictionary *d in list) {
+                if([d[(__bridge NSString *)kCGWindowLayer] intValue]!=0) continue;
+                CGRect r;
+                if(!cgrect(d,&r)) return fail("desktop window geometry unavailable");
+                [ordinary addObject:@{@"id":d[(__bridge NSString *)kCGWindowNumber],
+                    @"pid":d[(__bridge NSString *)kCGWindowOwnerPID],@"frame":rectjson(r)}];
+            }
+            return printjson(@{@"display_count":@(count),@"windows":ordinary});
+        }
         uint32_t rawpid=0,wid=0;
         if(argc<3||!parse_positive(argv[2],&rawpid)||rawpid>INT32_MAX) return fail("invalid pid");
         pid_t pid=(pid_t)rawpid;
