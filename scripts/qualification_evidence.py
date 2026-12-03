@@ -51,6 +51,7 @@ class Evidence:
         self.bytes = 0
         self.dropped_events = 0
         self.dropped_captures = 0
+        self.capture_disabled_reason = None
         self.timeline = self.root / "timeline.jsonl"
         self.capture_dir = self.root / "screenshots"
         self.capture_dir.mkdir(mode=0o700)
@@ -70,12 +71,17 @@ class Evidence:
     def probe(self):
         if self.policy == "off":
             return {"available": False, "reason": "disabled"}
+        if self.capture_disabled_reason:
+            return {"available": False, "reason": self.capture_disabled_reason}
         if not self.helper.is_file():
             return {"available": False, "reason": "capture helper not built"}
         try:
             p = self.execute([str(self.helper), "probe"], capture_output=True, text=True, timeout=3)
+            if p.returncode < 0:
+                self.capture_disabled_reason=f"capture probe terminated by signal {-p.returncode}; disabled for this run"
+                raise ValueError(self.capture_disabled_reason)
             if p.returncode:
-                raise ValueError("capture probe failed")
+                raise ValueError(f"capture probe exited {p.returncode}")
             result = json.loads(p.stdout)
             return {**result, "available": bool(result.get("authorized") and result.get("supported"))}
         except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -128,8 +134,13 @@ class Evidence:
             item = {**base, "target": target, "start_ns": time.monotonic_ns(), "wall_ns": time.time_ns()}
             try:
                 p = self.execute([str(self.helper), *target, str(path)], capture_output=True, text=True, timeout=8)
+                item["returncode"]=p.returncode
+                if p.returncode < 0:
+                    item["signal"]=-p.returncode
+                    self.capture_disabled_reason=f"capture helper terminated by signal {-p.returncode}; disabled for this run"
+                    raise ValueError(self.capture_disabled_reason)
                 if p.returncode:
-                    raise ValueError((p.stderr or "capture failed")[:200])
+                    raise ValueError((p.stderr or f"capture failed (exit {p.returncode})")[:200])
                 metadata = json.loads(p.stdout)
                 if metadata.get("kind") != target[0]:
                     raise ValueError("capture scope mismatch")
@@ -148,6 +159,8 @@ class Evidence:
                 item.update(status="captured", file=str(path.relative_to(self.root)), bytes=st.st_size,
                             metadata=metadata)
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+                if isinstance(e,subprocess.TimeoutExpired):
+                    self.capture_disabled_reason="capture helper exceeded deadline; disabled for this run"
                 path.unlink(missing_ok=True)
                 item.update(status="unavailable", reason=str(e)[:200])
             item["end_ns"] = time.monotonic_ns()
@@ -160,11 +173,15 @@ class Evidence:
                 except (OSError,ValueError,KeyError,TypeError) as e:
                     item["annotation_error"]=str(e)[:200]
             result.append(self._record(item))
+            if self.capture_disabled_reason:
+                self.dropped_captures+=len(targets)-len(result)
+                break
         return result
 
     def finalize(self, report, *, archive=True):
         report["visual_evidence"] = {"policy": self.policy, "captures": self.images,
                                      "bytes": self.bytes, "timeline_dropped": self.dropped_events, "captures_dropped": self.dropped_captures,
+                                     "capture_disabled_reason": self.capture_disabled_reason,
                                      "capture_limit_reached": len(self.images) >= MAX_CAPTURES or self.bytes >= MAX_CAPTURE_BYTES,
                                      "helper_sha256": digest(self.helper) if self.helper.is_file() else None}
         json_write(self.root/"report.json", report)
