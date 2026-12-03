@@ -158,3 +158,43 @@ def test_timeline_io_error_does_not_change_qualification(tmp_path):
     ev.timeline.mkdir()
     ev.event({"phase":"prepare"})
     assert ev.dropped_events==1
+
+
+def test_display_scoping_preserves_other_display_terminal_and_rejects_straddler():
+    from qualify_zen_fixture import display_scope, inside
+    from qualify_interactive import Refused
+    desktop={"display_count":2,"displays":[{"id":1,"bounds":[0,0,100,100]},
+                                        {"id":2,"bounds":[0,-100,200,100]}],
+             "windows":[{"id":3,"pid":20,"frame":[0,-80,50,50]}]}
+    with pytest.raises(Refused,match="specify --display-id"):
+        display_scope(desktop,None)
+    target,bounds,topology,windows=display_scope(desktop,1)
+    assert target==1 and windows==[]
+    desktop["windows"].append({"id":4,"pid":30,"frame":[0,-10,50,50]})
+    assert [w["id"] for w in display_scope(desktop,1)[-1]]==[4]
+    assert not inside(bounds,desktop["windows"][-1]["frame"])
+    assert inside(bounds,[1,1,98,98])
+
+
+def test_spoken_countdown_and_post_cleanup_result():
+    class FakeSpeech:
+        error=None
+        def __init__(self):
+            self.calls=[]
+        def say(self,message,*,final=False):
+            self.calls.append((message,final))
+    audio=FakeSpeech()
+    events=[]
+    guide=Guide(speech=audio,mode="quiet",sink=events.append)
+    req=[requirement("display","Select empty Space",0,1)]
+    guide.emit("prepare","Waiting",requirements=req,remaining=100,status="waiting")
+    guide.emit("prepare","Waiting",requirements=req,remaining=99,status="waiting")
+    assert "Select empty Space" in audio.calls[0][0]
+    guide.emit("prepare","Ready",remaining=15,status="countdown")
+    guide.emit("prepare","Ready",remaining=10,status="countdown")
+    assert audio.calls[-1][0]=="10"
+    guide.emit("failure","foreign window",status="failed")
+    assert "Do not interact" in audio.calls[-1][0]
+    guide.finish("failed","foreign window",{"result":"failed"})
+    assert audio.calls[-1][1] and "Cleanup incomplete" in audio.calls[-1][0]
+    assert events[-1]["phase"]=="failure"  # do not change finalized archive
