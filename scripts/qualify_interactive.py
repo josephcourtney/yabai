@@ -704,6 +704,8 @@ class Session:
         return converge(read,timeout=timeout)
 
     def action(self,name,wid,*args):
+        if name=="new-tab" and self.args.tab_backend=="keyboard":
+            name="new-tab-keyboard"
         preflight={"name":name,"id":wid,"result":"pending","attempts":0}
         self.report["last_action_preflight"]=preflight
         self.checkpoint()
@@ -741,7 +743,21 @@ class Session:
         try:
             result=subprocess.run([str(DRIVER),name,str(self.browser.pid),str(wid),*args],
                                   capture_output=True,text=True,timeout=20)
-            action["driver_stderr"]=result.stderr.strip()[:4000]
+            # Persist complete bounded chrome witnesses separately from concise errors.
+            ordinary=[]
+            for line in result.stderr.splitlines():
+                if line.startswith(("CHROME_BEFORE ","CHROME_AFTER ")):
+                    stage,payload=line.split(" ",1)
+                    try:
+                        snapshot=json.loads(payload)
+                        filename=f"action-{len(self.report['actions']):02d}-{stage.lower()}.json"
+                        write_json(self.out/filename,snapshot)
+                        action.setdefault("chrome_witnesses",[]).append(filename)
+                    except (ValueError,OSError) as exc:
+                        action.setdefault("evidence_errors",[]).append(str(exc))
+                else:
+                    ordinary.append(line)
+            action["driver_stderr"]="\n".join(ordinary)[:4000]
             action["returncode"]=result.returncode
             if result.returncode:
                 raise Refused(f"native {name} failed: {action['driver_stderr']}")
@@ -1040,6 +1056,20 @@ class Session:
         return {"result":"failed" if errors else "passed","errors":errors}
 
 
+def classify_failure(report):
+    """Conservative attribution: never infer a daemon defect from missing fixture evidence."""
+    phase=report.get("active_phase")
+    action=report.get("last_action") or {}
+    preflight=report.get("last_action_preflight") or {}
+    if phase=="preflight":
+        return "BLOCKED_ENVIRONMENT"
+    if action.get("result")=="failed" and preflight.get("result")=="passed":
+        return "FAILED_FIXTURE_ACTION"
+    if preflight.get("result")=="failed":
+        return "FAILED_EXTERNAL_OBSERVATION"
+    return "UNATTRIBUTED"
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--space-index",type=int,required=True)
@@ -1050,6 +1080,8 @@ def main():
     p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
     p.add_argument("--focus-backend",choices=("keyboard","yabai","preselected"),default="keyboard",
                    help="keyboard: adjacent Ctrl-arrow shortcuts on one display; yabai: explicit candidate focus test; preselected: no navigation")
+    p.add_argument("--tab-backend",choices=("menu","keyboard"),default="menu",
+                   help="one explicit new-tab stimulus; no automatic mutation fallback")
     p.add_argument("--exercise-recovery",action="store_true",
                    help="own a fresh daemon and deliberately suppress the second fixture detachment creation notification")
     p.add_argument("--require-feasible-layout",action="store_true",
@@ -1078,7 +1110,7 @@ def main():
             "source":{"index":a.space_index,"id":a.space_id},
             "return":{"index":a.return_index,"id":a.return_id},
             "geometry_tolerance_points":8,"focus_backend":a.focus_backend,"exercise_recovery":a.exercise_recovery,
-            "require_feasible_layout":a.require_feasible_layout}
+            "require_feasible_layout":a.require_feasible_layout,"tab_backend":a.tab_backend}
     s=Session(a,out,report)
     def on_term(signum,frame):
         raise KeyboardInterrupt
@@ -1091,6 +1123,7 @@ def main():
     except (Refused,Pending,KeyboardInterrupt,OSError,RuntimeError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         report["result"]="failed"
         report["error"]=str(exc) or type(exc).__name__
+        report["failure_class"]=classify_failure(report)
         s.failure_evidence()
         s.checkpoint()
         print(f"FAIL: {report['error']}",file=sys.stderr)
