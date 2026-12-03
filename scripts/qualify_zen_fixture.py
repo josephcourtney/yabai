@@ -64,7 +64,7 @@ class Fixture:
         cg={w["id"] for w in observed["cg"]}
         visible={w["id"] for w in d["windows"]}
         if (observed.get("pid")!=self.browser.pid or not observed.get("complete") or
-            len(ax)!=len(observed["ax"]) or len(cg)!=len(observed["cg"]) or set(ax)!=cg or cg!=visible):
+            len(ax)!=len(observed["ax"]) or len(cg)!=len(observed["cg"]) or len(visible)!=len(d["windows"]) or set(ax)!=cg or cg!=visible):
             raise Pending("independent AX/CG/desktop inventory not converged")
         return observed,ax
 
@@ -107,7 +107,7 @@ class Fixture:
         # Recheck independent scope after optional capture.
         def ready():
             obs,ax=self.native()
-            if wid not in ax or not obs.get("front") or (name!="select" and obs.get("focused")!=wid):
+            if wid not in ax or not obs.get("front") or (name not in ("select","close") and obs.get("focused")!=wid):
                 raise Refused("exact focused fixture target not witnessed")
             return tuple(sorted(ax)),obs
         converge(ready,timeout=6,stable=1)
@@ -160,7 +160,15 @@ class Fixture:
         for name in ("detach1","detach2"):
             self.action("new-tab",base,self.pages[name]["url"])
             self.sample("prepare-"+name,1,ids={base},titles={base:self.pages[name]["title"]})
-        ids={base}
+        self.action("new-window",base)
+        ids=self.sample("ordinary-created",2)
+        added=ids-{base}
+        if len(added)!=1 or base not in ids:
+            raise Refused("ordinary creation did not preserve base window")
+        ordinary=next(iter(added))
+        self.action("navigate",ordinary,self.pages["ordinary"]["url"])
+        self.sample("ordinary-title",2,ids=ids,titles={ordinary:self.pages["ordinary"]["title"]})
+        detached=[]
         # Each native selection is verified by the active window's page title.
         for name in ("detach1","detach2"):
             # After first detachment the driver may need to focus the original
@@ -175,6 +183,12 @@ class Fixture:
             wid=next(iter(added))
             self.sample("title-"+name,len(actual),ids=actual,titles={wid:self.pages[name]["title"]})
             ids=actual
+            detached.append(wid)
+        for wid in detached:
+            self.action("close",wid)
+            ids=ids-{wid}
+            self.sample(f"closed-{wid}",len(ids),ids=ids)
+        self.sample("final",2,ids={base,ordinary},titles={ordinary:self.pages["ordinary"]["title"]})
         self.report["result"]="passed"
 
     def cleanup(self):
