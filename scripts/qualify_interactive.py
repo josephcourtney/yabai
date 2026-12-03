@@ -419,7 +419,7 @@ class Session:
         self.known_generations={}
         self.session=None
         self.evidence=Evidence(out,CAPTURE,getattr(args,"screenshots","off"))
-        self.guide=Guide(sink=self.evidence.event,mode=getattr(args,"progress","plain"))
+        self.guide=Guide(sink=self.evidence.event,mode=getattr(args,"progress","plain"),audible=getattr(args,"audible",False))
         self._last_phase=None
 
     def checkpoint(self):
