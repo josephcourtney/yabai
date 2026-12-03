@@ -198,3 +198,49 @@ def test_spoken_countdown_and_post_cleanup_result():
     guide.finish("failed","foreign window",{"result":"failed"})
     assert audio.calls[-1][1] and "Cleanup incomplete" in audio.calls[-1][0]
     assert events[-1]["phase"]=="failure"  # do not change finalized archive
+
+
+def test_speech_does_not_replace_terminal_message():
+    class FakeSpeech:
+        error=None
+        def say(self,message,*,final=False):
+            pass
+    out=io.StringIO()
+    guide=Guide(stream=out,speech=FakeSpeech())
+    guide.emit("prepare","Ready. Leave keyboard and mouse untouched",remaining=15,status="countdown")
+    guide.emit("prepare","Ready. Leave keyboard and mouse untouched",remaining=14,status="countdown")
+    assert "Ready. Leave keyboard and mouse untouched (14 s remaining)" in out.getvalue()
+    assert "[prepare] None" not in out.getvalue()
+    assert "Requirements satisfied. Starting" not in out.getvalue()
+
+
+@pytest.mark.parametrize("failure",["signal","timeout"])
+def test_capture_circuit_breaker_is_run_scoped_and_no_fallback(tmp_path,failure):
+    helper=tmp_path/"helper"
+    helper.touch()
+    root=tmp_path/"run"
+    root.mkdir()
+    calls=[]
+    def execute(argv,**kw):
+        calls.append(argv)
+        if argv[1]=="probe":
+            return subprocess.CompletedProcess(argv,0,stdout=json.dumps({"authorized":True,"supported":True}),stderr="")
+        Path(argv[-1]).write_bytes(b"partial")
+        if failure=="timeout":
+            raise subprocess.TimeoutExpired(argv,8)
+        return subprocess.CompletedProcess(argv,-6,stdout="",stderr="")
+    ev=Evidence(root,helper,"window",execute=execute)
+    first=ev.capture("before",pid=100,windows=[{"id":42},{"id":43}])
+    assert len(first)==1 and first[0]["status"]=="unavailable"
+    if failure=="signal":
+        assert first[0]["signal"]==6 and first[0]["returncode"]==-6
+    assert ev.capture_disabled_reason
+    assert not list(ev.capture_dir.iterdir())
+    assert len(calls)==2 and calls[-1][1]=="window"
+    later=ev.capture("after",pid=100,windows=[{"id":42}])
+    assert later[0]["reason"]==ev.capture_disabled_reason
+    assert len(calls)==2
+    fresh_root=tmp_path/"fresh"
+    fresh_root.mkdir()
+    fresh=Evidence(fresh_root,helper,"window",execute=execute)
+    assert fresh.capture_disabled_reason is None
