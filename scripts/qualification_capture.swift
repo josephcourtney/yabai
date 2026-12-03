@@ -21,6 +21,7 @@ private func unsigned(_ raw: String) throws -> UInt32 {
 }
 
 @main
+@MainActor
 struct QualificationCapture {
     static func main() async {
         do {
@@ -70,8 +71,35 @@ struct QualificationCapture {
             guard matches.count == 1, let window = matches.first else {
                 throw Refusal("exact visible window/PID not witnessed")
             }
+            // Validate geometry BEFORE constructing the framework filter. A
+            // transient/offscreen or straddling window is not a safe candidate.
+            let frame = window.frame
+            guard !frame.isNull, !frame.isInfinite, !frame.isEmpty,
+                  [frame.minX, frame.minY, frame.width, frame.height].allSatisfy({ $0.isFinite }) else {
+                throw Refusal("window geometry unavailable before filter")
+            }
+            let containing = content.displays.filter { display in
+                CGDisplayIsActive(display.displayID) != 0 &&
+                CGDisplayBounds(display.displayID).contains(frame) &&
+                display.frame.contains(frame)
+            }
+            guard containing.count == 1 else {
+                throw Refusal("window not contained in exactly one active display before filter")
+            }
+            // Independent fresh CG identity/geometry witness. Do not invoke
+            // the filter for a window that disappeared or changed placement.
+            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+                  let row = rows.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == wid &&
+                      ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner }),
+                  let raw = row[kCGWindowBounds as String] as? [String: Any],
+                  let cgFrame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  abs(cgFrame.minX-frame.minX) <= 2, abs(cgFrame.minY-frame.minY) <= 2,
+                  abs(cgFrame.width-frame.width) <= 2, abs(cgFrame.height-frame.height) <= 2,
+                  CGDisplayBounds(containing[0].displayID).contains(cgFrame) else {
+                throw Refusal("window changed or CG geometry disagrees before filter")
+            }
             filter = SCContentFilter(desktopIndependentWindow: window)
-            bounds = window.frame
+            bounds = frame
             scope = ["kind": mode, "pid": pid, "window_id": wid]
         } else {
             let did = try unsigned(args[1])
