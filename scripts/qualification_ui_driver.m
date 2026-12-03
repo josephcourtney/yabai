@@ -357,7 +357,46 @@ static bool contains_ax(NSArray *elements,id target) {
     for(id el in elements) if(same_ax(el,target)) return true;
     return false;
 }
-static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t wid,NSString *url) {
+// Bounded, read-only chrome evidence. Never traverse web content or log field values.
+static NSDictionary *chrome_snapshot(AXUIElementRef app,AXUIElementRef win,pid_t pid,uint32_t wid) {
+    uint64_t deadline=ui_now()+3000000000ULL;
+    NSMutableArray *todo=[NSMutableArray arrayWithObject:@[(__bridge id)win,@0,@(-1)]];
+    NSMutableSet *seen=[NSMutableSet set];
+    NSMutableArray *nodes=[NSMutableArray array];
+    id focus=attr(app,kAXFocusedUIElementAttribute);
+    bool complete=true;
+    while(todo.count) {
+        if(!ui_before(deadline)||nodes.count>=512) { complete=false; break; }
+        NSArray *entry=todo.lastObject; [todo removeLastObject];
+        id v=entry[0]; unsigned depth=[entry[1] unsignedIntValue];
+        if(!axelement(v)||[seen containsObject:v]) continue;
+        [seen addObject:v];
+        AXUIElementRef el=(__bridge AXUIElementRef)v;
+        pid_t owner=0;
+        if(AXUIElementGetPid(el,&owner)!=kAXErrorSuccess||owner!=pid) { complete=false; continue; }
+        NSString *role=strattr(el,kAXRoleAttribute);
+        if(!role.length) { complete=false; continue; }
+        NSMutableDictionary *node=[@{@"role":role,@"parent":entry[2],@"depth":@(depth),
+          @"focused":@(same_ax(v,focus)),@"title":strattr(el,kAXTitleAttribute),
+          @"description":strattr(el,kAXDescriptionAttribute)} mutableCopy];
+        id sel=attr(el,kAXSelectedAttribute);
+        if([sel isKindOfClass:[NSNumber class]]) node[@"selected"]=sel;
+        CGRect r; if(frame(el,&r)) node[@"frame"]=rectjson(r);
+        NSUInteger index=nodes.count; [nodes addObject:node];
+        if([role isEqualToString:@"AXWebArea"]) continue;
+        NSArray *children=arrattr(el,kAXChildrenAttribute);
+        if((depth>=18&&children.count)||children.count>512||todo.count+children.count>1024) { complete=false; continue; }
+        for(id child in children.reverseObjectEnumerator) [todo addObject:@[child,@(depth+1),@(index)]];
+    }
+    return @{@"pid":@(pid),@"window":@(wid),@"front":@(front(pid)),@"focused_window":@(focused(app)),
+             @"complete":@(complete&&ui_before(deadline)),@"nodes":nodes};
+}
+static void log_chrome(AXUIElementRef app,AXUIElementRef win,pid_t pid,uint32_t wid,const char *stage) {
+    NSDictionary *snapshot=chrome_snapshot(app,win,pid,wid);
+    NSData *data=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:NULL];
+    if(data) fprintf(stderr,"CHROME_%s %s\n",stage,[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
+}
+static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_t wid,NSString *url,bool keyboard) {
     if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
         fprintf(stderr,"new-tab: invalid fixture URL\n"); return false;
     }
@@ -368,7 +407,10 @@ static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_
     }
     id previous=old_selected[0];
     fprintf(stderr,"new-tab: before tabs=%lu selected=1\n",(unsigned long)old_tabs.count);
-    if(!fixture_file_command(pid,app,wid,@"New Tab")) return false;
+    log_chrome(app,win,pid,wid,"BEFORE");
+    if(interrupted||!front(pid)||focused(app)!=wid) return false;
+    // Exactly one explicitly selected stimulus, never a fallback after mutation.
+    if(keyboard ? !key(pid,17,kCGEventFlagMaskCommand) : !fixture_file_command(pid,app,wid,@"New Tab")) return false;
     uint64_t deadline=ui_now()+4000000000ULL;
     for(unsigned i=0;i<12&&ui_before(deadline);++i) {
         if(!front(pid)) { fprintf(stderr,"new-tab: foreground changed after AXPress\n"); return false; }
@@ -383,6 +425,10 @@ static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_
                 for(id old in old_tabs) if(!contains_ax(tabs,old)) { all_old=false; break; }
                 if(all_old&&front(pid)&&focused(app)==wid) {
                     fprintf(stderr,"new-tab: distinct newly selected tab verified tabs=%lu\n",(unsigned long)tabs.count);
+                    log_chrome(app,win,pid,wid,"AFTER");
+                    if(!front(pid)||focused(app)!=wid||interrupted) return false;
+                    NSDictionary *confirmed=selected_tabs(win,ui_now()+3000000000ULL);
+                    if([confirmed[@"selected"] count]!=1 || !same_ax(confirmed[@"selected"][0],selected[0])) return false;
                     return navigate(pid,app,wid,url);
                 }
             }
@@ -391,6 +437,7 @@ static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_
         }
         usleep(50000);
     }
+    if(front(pid)&&focused(app)==wid) log_chrome(app,win,pid,wid,"AFTER");
     fprintf(stderr,"new-tab: distinct selected tab not witnessed; navigation withheld\n");
     return false;
 }
@@ -571,11 +618,15 @@ int main(int argc,char **argv) {
         id v=findwindow(wins,wid);
         if(!v) { CFRelease(app);return fail("fixture AX window not uniquely found"); }
         AXUIElementRef win=(__bridge AXUIElementRef)v;
+        if([action isEqualToString:@"inspect-chrome"]&&argc==4) {
+            NSDictionary *snapshot=chrome_snapshot(app,win,pid,wid);
+            CFRelease(app); return printjson(snapshot);
+        }
         bool ok=focuswindow(pid,app,win,wid);
         if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
         else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]]);
-        else if(ok&&[action isEqualToString:@"new-tab"]&&argc==5) {
-            ok=new_tab_menu(pid,app,win,wid,[NSString stringWithUTF8String:argv[4]]);
+        else if(ok&&([action isEqualToString:@"new-tab"]||[action isEqualToString:@"new-tab-keyboard"])&&argc==5) {
+            ok=new_tab_menu(pid,app,win,wid,[NSString stringWithUTF8String:argv[4]],[action isEqualToString:@"new-tab-keyboard"]);
         } else if(ok&&([action isEqualToString:@"select"]||[action isEqualToString:@"detach"])&&argc==5) {
             bool complete=false;
             id tab=findtab(win,[NSString stringWithUTF8String:argv[4]],&complete);
