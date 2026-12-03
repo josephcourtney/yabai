@@ -146,7 +146,17 @@ class Fixture:
         if self.evidence.policy=="off":
             return
         try:
-            _,ax=self.native()
+            if stage=="failure" and self.evidence.policy=="window":
+                # A refused mutation does not forbid read-only capture of
+                # independently verified fixture-owned windows. Never widen scope.
+                self.desktop()
+                obs=json_run(DRIVER,"inspect",self.browser.pid,timeout=3)
+                if not obs.get("complete") or obs.get("pid")!=self.browser.pid:
+                    raise Refused("fixture capture inventory unavailable")
+                cg={w["id"] for w in obs["cg"]}
+                ax={w["id"]:w for w in obs["ax"] if w["id"] in cg}
+            else:
+                _,ax=self.native()
             windows=[w for w in ax.values() if wid is None or w["id"]==wid]
             self.evidence.capture(stage,pid=self.browser.pid,windows=windows,
                                   context={"fixture_only":True})
@@ -264,9 +274,18 @@ class Fixture:
                 errors.append(str(exc))
         if self.root and (self.browser is None or self.browser.poll() is not None):
             try:
-                ps=subprocess.check_output(["ps","-ww","-axo","pid=,command="],text=True,timeout=5)
-                if any(str(self.root) in line and " -profile " in line for line in ps.splitlines()):
-                    raise Refused("another process still references private fixture profile")
+                deadline=time.monotonic()+10
+                roots={str(self.root),str(self.root.resolve())}
+                while True:
+                    ps=subprocess.check_output(["ps","-ww","-axo","pid=,command="],text=True,timeout=3)
+                    pids=[int(line.split(None,1)[0]) for line in ps.splitlines()
+                          if " -profile " in line and any(root in line for root in roots)]
+                    self.report["profile_reference_pids"]=pids
+                    if not pids:
+                        break
+                    if time.monotonic()>=deadline:
+                        raise Refused("another process still references private fixture profile; preserved")
+                    time.sleep(.25)
                 shutil.rmtree(self.root)
             except (OSError,Refused,subprocess.SubprocessError) as exc:
                 errors.append(str(exc))
@@ -307,6 +326,7 @@ def main():
         f.report["cleanup"]=f.cleanup()
         if f.report["cleanup"]["result"]!="passed":
             f.report["result"]="failed"
+        f.guide.emit("cleanup","Cleanup finished",status=f.report["cleanup"]["result"])
         f.checkpoint()
         try:
             archive=f.evidence.finalize(f.report,archive=not a.no_archive)
