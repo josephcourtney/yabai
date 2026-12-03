@@ -742,11 +742,11 @@ class Session:
         # Preserve the native adapter's stage-level evidence even on success.
         try:
             result=subprocess.run([str(DRIVER),name,str(self.browser.pid),str(wid),*args],
-                                  capture_output=True,text=True,timeout=20)
+                                  capture_output=True,text=True,timeout=40 if name in ('new-tab','new-tab-keyboard') else 20)
             # Persist complete bounded chrome witnesses separately from concise errors.
             ordinary=[]
             for line in result.stderr.splitlines():
-                if line.startswith(("CHROME_BEFORE ","CHROME_AFTER ")):
+                if line.startswith(("CHROME_BEFORE ","CHROME_AFTER ","CHROME_FINAL ")):
                     stage,payload=line.split(" ",1)
                     try:
                         snapshot=json.loads(payload)
