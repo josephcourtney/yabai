@@ -210,13 +210,13 @@ class Fixture:
             self.guide.prepare(self.ready,countdown=self.args.countdown,timeout=self.args.prepare_timeout)
         if not all(r.ready for r in self.ready()):
             raise Refused("independent preparation requirements not satisfied")
-        self.root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-only-"))
-        profile,self.pages=create_profile(self.root,uuid.uuid4().hex[:12])
-        if not all(r.ready for r in self.ready()):
-            raise Refused("desktop changed before fixture launch")
         prepared=self.report["last_preparation"]
         self.target=prepared["display_id"]
         self.topology=prepared["topology"]
+        self.root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-only-"))
+        profile,self.pages=create_profile(self.root,uuid.uuid4().hex[:12])
+        if not all(r.ready for r in self.ready()) or self.report["last_preparation"]["topology"]!=self.topology:
+            raise Refused("desktop changed before fixture launch")
         self.guide.emit("launch","Launching isolated Zen. Leave keyboard and mouse untouched.",status="running")
         self.browser=subprocess.Popen([str(self.exe),"-no-remote","-profile",str(profile),
                                        "-new-window",self.pages["base"]["url"]],
@@ -323,7 +323,10 @@ def main():
             f.capture("failure")
     finally:
         f.guide.emit("cleanup","Cleaning up fixture-owned resources. Do not interact yet.",status="running")
-        f.report["cleanup"]=f.cleanup()
+        try:
+            f.report["cleanup"]=f.cleanup()
+        except (Exception,KeyboardInterrupt) as exc:
+            f.report["cleanup"]={"result":"failed","errors":[str(exc) or type(exc).__name__]}
         if f.report["cleanup"]["result"]!="passed":
             f.report["result"]="failed"
         f.guide.emit("cleanup","Cleanup finished",status=f.report["cleanup"]["result"])
