@@ -128,9 +128,9 @@ def test_manifest_archive_and_escape(tmp_path):
     assert archive.is_file()
     assert "&lt;script&gt;" in (root/"report.html").read_text()
     manifest=json.loads((root/"manifest.json").read_text())
-    assert {r["path"] for r in manifest["files"]}=={"report.json","report.html","timeline.jsonl"}
+    assert {r["path"] for r in manifest["files"]}=={"report.json","report.html","timeline.jsonl","environment.json"}
     with tarfile.open(archive) as tar:
-        assert set(tar.getnames())=={"run/report.json","run/report.html","run/timeline.jsonl","run/manifest.json"}
+        assert set(tar.getnames())=={"run/report.json","run/report.html","run/timeline.jsonl","run/manifest.json","run/environment.json"}
     with pytest.raises(FileExistsError):
         archive_directory(root)
 
@@ -149,3 +149,12 @@ def test_archive_rejects_symlink_and_hardlink(tmp_path):
     os.link(outside,link)
     with pytest.raises(ValueError,match="unsafe"):
         inventory(root)
+
+
+def test_timeline_io_error_does_not_change_qualification(tmp_path):
+    root=tmp_path/"run"
+    root.mkdir()
+    ev=Evidence(root,tmp_path/"missing","off")
+    ev.timeline.mkdir()
+    ev.event({"phase":"prepare"})
+    assert ev.dropped_events==1
