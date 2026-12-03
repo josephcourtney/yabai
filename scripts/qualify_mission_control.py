@@ -119,26 +119,6 @@ def set_layout(index: int, layout: str) -> None:
     require(str(BINARY), "-m", "space", str(index), "--layout", layout, timeout=15)
 
 
-def restore_layouts(original: dict[int, tuple[int, str]], folder: Path) -> None:
-    errors = []
-    for index, (sid, layout) in original.items():
-        try:
-            current = selected_spaces(index, index)[0]
-            if current["id"] != sid:
-                raise RuntimeError(f"Space {index} ID changed from {sid} to {current['id']}")
-            if current["type"] != layout:
-                set_layout(index, layout)
-            if selected_spaces(index, index)[0]["type"] != layout:
-                raise RuntimeError(f"Space {index} restoration not verified")
-        except Exception as exc:
-            errors.append(str(exc))
-    (folder / "restoration.txt").write_text(
-        "RESTORED original layouts\n" if not errors else "RESTORATION FAILED:\n" + "\n".join(errors) + "\n"
-    )
-    if errors:
-        print("WARNING: layout restoration failed; see restoration.txt", file=sys.stderr)
-
-
 def stop_daemon(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:
         return
@@ -194,7 +174,7 @@ def main() -> int:
     def identity():
         if proc is None or proc.poll() is not None or yabai_pids()!=[proc.pid] or find_scroot() or process_executable(proc.pid)!=BINARY.resolve():
             raise RuntimeError("exact isolated candidate identity changed")
-    def guard(*, bsp=False):
+    def guard(*, bsp=False, transitioning=False):
         identity()
         pair=selected_spaces(args.source,args.destination)
         for s in pair:
@@ -204,7 +184,8 @@ def main() -> int:
             if bsp and s["type"]!="bsp":
                 raise RuntimeError("Space no longer BSP")
         memberships=[set(s["windows"]) for s in pair]
-        if memberships[0]&memberships[1] or set.union(*memberships)!=ids:
+        union=set.union(*memberships)
+        if union-ids or (not transitioning and (memberships[0]&memberships[1] or union!=ids)):
             raise RuntimeError("exact fixture membership changed")
         return pair
     def readiness(src_idx,bsp):
@@ -240,6 +221,8 @@ def main() -> int:
     try:
         report["head"]=require("git","rev-parse","HEAD").strip()
         guide.emit("preflight","Stop existing yabai manually; use explicitly labeled disposable Spaces.",status="running")
+        if yabai_pids() or find_scroot():
+            raise RuntimeError("stop existing yabai and Scroot manually before building or starting")
         if not args.skip_build:
             for cmd in (("just","test-local"),("just","build")):
                 require(*cmd,timeout=900)
@@ -277,7 +260,7 @@ def main() -> int:
             stable_since=None
             moved=None
             while time.monotonic()<end:
-                pair=guard(bsp=True)
+                pair=guard(bsp=True,transitioning=True)
                 src=set(next(s for s in pair if s["index"]==src_idx)["windows"])
                 dst=set(next(s for s in pair if s["index"]==dst_idx)["windows"])
                 candidate=src0-src
@@ -289,6 +272,9 @@ def main() -> int:
                     if time.monotonic()-stable_since>=args.settle:
                         break
                 elif src==src0 and dst==dst0:
+                    stable_since=None
+                    moved=None
+                elif src&dst or src|dst!=ids:
                     stable_since=None
                     moved=None
                 else:
