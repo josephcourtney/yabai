@@ -114,9 +114,11 @@ def validate_disposable_space(space, windows, space_index, expected_space_id, ex
 
 def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window_ids, *, guide=None, args=None, evidence=None, report=None):
     # Guard against testing an installed or unexpectedly running daemon.
+    if binary.resolve()!=(ROOT/"bin"/"yabai").resolve():
+        raise RuntimeError("mutation requires exact qualification candidate")
     subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "qualify_runtime.py"), "running"],
-        check=True,
+        check=True, timeout=65,
     )
     command(binary, "--check-sa")
     def read():
@@ -180,6 +182,7 @@ def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window
             if (current is None or current["id"]!=expected_space_id or
                 current.get("label")!=DISPOSABLE_SPACE_LABEL or set(current.get("windows",[]))!=ids):
                 raise RuntimeError("Space scope changed; refusing restoration")
+            subprocess.run([sys.executable,str(ROOT/"scripts"/"qualify_runtime.py"),"running"],check=True,timeout=65)
             command(binary, "-m", "space", str(space_index), "--layout", initial_layout)
             time.sleep(pause)
 
