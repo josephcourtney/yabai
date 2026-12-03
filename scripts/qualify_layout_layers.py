@@ -177,12 +177,12 @@ def qualify_cycle(binary, space_index, pause, expected_space_id, expected_window
         if did_change:
             # Restore even if querying or the float-state assertion fails.
             # Restore only the original Space and exact owned window set.
+            subprocess.run([sys.executable,str(ROOT/"scripts"/"qualify_runtime.py"),"running"],check=True,timeout=65)
             current_spaces,current_windows=snapshot(binary)
             current=next((s for s in current_spaces if s["index"]==space_index),None)
             if (current is None or current["id"]!=expected_space_id or
                 current.get("label")!=DISPOSABLE_SPACE_LABEL or set(current.get("windows",[]))!=ids):
                 raise RuntimeError("Space scope changed; refusing restoration")
-            subprocess.run([sys.executable,str(ROOT/"scripts"/"qualify_runtime.py"),"running"],check=True,timeout=65)
             command(binary, "-m", "space", str(space_index), "--layout", initial_layout)
             time.sleep(pause)
 
