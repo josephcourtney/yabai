@@ -16,7 +16,7 @@ import uuid
 
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, converge, json_run,
                                  create_profile, validate_executable, dock_pid, write_json)
-from qualify_runtime import yabai_pids, find_scroot, process_executable
+from qualify_runtime import yabai_pids, find_scroot, process_executable, borders_pids
 from qualification_guidance import Guide, Requirement, State, add_options, requirement
 from qualification_evidence import Evidence, digest, valid_rect
 
@@ -93,7 +93,8 @@ class Fixture:
         px,py=d["pointer"]
         x,y,w,h=bounds
         self.report["last_preparation"]={"display_id":target,"topology":topology,"scoped_windows":windows}
-        return [requirement("display_scope","Keep the chosen display and topology stable",topology,topology),
+        return [requirement("borders","Stop the borders service temporarily before launching the fixture",[],borders_pids()),
+                requirement("display_scope","Keep the chosen display and topology stable",topology,topology),
                 requirement("empty_display_space","Select an empty disposable Space on the target display",0,len(windows)),
                 requirement("pointer","Move pointer onto the target display",True,x<=px<x+w and y<=py<y+h),
                 requirement("accessibility","Authorize the native UI driver",True,bool(probe.get("ax_trusted"))),
