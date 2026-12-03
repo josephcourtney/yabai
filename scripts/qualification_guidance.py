@@ -121,9 +121,9 @@ class Guide:
         prior = self.last
         self.last = key
         if self.speech:
-            message=spoken_update(record,prior)
-            if message:
-                self.speech.say(message,final=phase=="complete")
+            speech_message=spoken_update(record,prior)
+            if speech_message:
+                self.speech.say(speech_message,final=phase=="complete")
             if self.speech.error:
                 record["audio_error"]=self.speech.error
         if self.audible and self.mode != "json" and status in ("countdown","ready","failed","passed") and (prior is None or prior[-1]!=status):
@@ -133,7 +133,7 @@ class Guide:
         if self.mode == "json":
             print(json.dumps(record), file=self.stream, flush=True)
         elif self.mode != "quiet":
-            heading = f"[{phase}] {message}"
+            heading = f"[{phase}] {record['message']}"
             if remaining is not None:
                 heading += f" ({record['remaining_s']} s remaining)"
             print(heading, file=self.stream, flush=True)
