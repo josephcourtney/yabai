@@ -49,6 +49,7 @@ class Evidence:
         self.images = []
         self.bytes = 0
         self.dropped_events = 0
+        self.dropped_captures = 0
         self.timeline = self.root / "timeline.jsonl"
         self.capture_dir = self.root / "screenshots"
         self.capture_dir.mkdir(mode=0o700)
@@ -76,6 +77,9 @@ class Evidence:
             return {"available": False, "reason": str(e)[:200]}
 
     def _record(self, item):
+        if len(self.images) >= MAX_CAPTURES:
+            self.dropped_captures += 1
+            return item
         self.images.append(item)
         self.event({"kind": "capture", **item})
         return item
@@ -90,6 +94,7 @@ class Evidence:
         if self.policy == "off":
             return []
         if len(self.images) >= MAX_CAPTURES:
+            self.dropped_captures += 1
             return []
         probe = self.probe()
         base = {"stage": stage, "context": context or {}, "policy": self.policy}
@@ -112,6 +117,7 @@ class Evidence:
         result = []
         for target in targets:
             if len(self.images) >= MAX_CAPTURES or self.bytes >= MAX_CAPTURE_BYTES:
+                self.dropped_captures += 1
                 break
             path = self.capture_dir / f"{len(self.images)+1:04d}.png"
             item = {**base, "target": target, "start_ns": time.monotonic_ns(), "wall_ns": time.time_ns()}
@@ -141,12 +147,19 @@ class Evidence:
                 item.update(status="unavailable", reason=str(e)[:200])
             item["end_ns"] = time.monotonic_ns()
             item["latency_ms"] = (item["end_ns"]-item["start_ns"])/1e6
+            if item.get("status")=="captured":
+                try:
+                    annotation=annotate_capture(path,item)
+                    if annotation:
+                        item["annotation"]=str(annotation.relative_to(self.root))
+                except (OSError,ValueError,KeyError,TypeError) as e:
+                    item["annotation_error"]=str(e)[:200]
             result.append(self._record(item))
         return result
 
     def finalize(self, report, *, archive=True):
         report["visual_evidence"] = {"policy": self.policy, "captures": self.images,
-                                     "bytes": self.bytes, "timeline_dropped": self.dropped_events,
+                                     "bytes": self.bytes, "timeline_dropped": self.dropped_events, "captures_dropped": self.dropped_captures,
                                      "capture_limit_reached": len(self.images) >= MAX_CAPTURES or self.bytes >= MAX_CAPTURE_BYTES,
                                      "helper_sha256": digest(self.helper) if self.helper.is_file() else None}
         json_write(self.root/"report.json", report)
@@ -178,6 +191,56 @@ def display_for_window(frame, displays):
 
 def valid_rect(r):
     return isinstance(r,(list,tuple)) and len(r)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in r) and r[2]>0 and r[3]>0
+
+
+def annotate_capture(path, item):
+    """Derived SVG; raw PNG remains unchanged. Never imply atomic synchronization.
+
+    Context must explicitly carry a compatible layout witness. A frame/crop
+    mismatch suppresses window annotations rather than guessing transforms.
+    """
+    metadata=item["metadata"]
+    geometry=item.get("context",{}).get("layout_geometry")
+    if not isinstance(geometry,dict) or not geometry.get("windows"):
+        return None
+    bounds=metadata.get("bounds_points")
+    width,height=metadata.get("width"),metadata.get("height")
+    if not valid_rect(bounds) or not isinstance(width,int) or not isinstance(height,int) or min(width,height)<1:
+        return None
+    x,y,w,h=bounds
+    sx,sy=width/w,height/h
+    if abs(sx-sy)>max(sx,sy)*.03:
+        return None
+    shapes=[]
+    for wid,row in geometry["windows"].items():
+        if metadata["kind"]=="window" and str(metadata.get("window_id"))!=str(wid):
+            continue
+        actual=row.get("actual")
+        if not valid_rect(actual):
+            continue
+        if metadata["kind"]=="window" and max(abs(a-b) for a,b in zip(bounds,actual))>2:
+            continue
+        for field,color,dash in (("actual","#ef4444",""),("target","#22c55e",'stroke-dasharray="8 5"')):
+            rect=row.get(field)
+            if not valid_rect(rect):
+                continue
+            a,b,c,d=rect
+            if min(a+c,x+w)<=max(a,x) or min(b+d,y+h)<=max(b,y):
+                continue
+            px,py,pw,ph=(a-x)*sx,(b-y)*sy,c*sx,d*sy
+            shapes.append(f'<rect x="{px:.2f}" y="{py:.2f}" width="{pw:.2f}" height="{ph:.2f}" fill="none" stroke="{color}" stroke-width="3" {dash}/>')
+        shapes.append(f'<text x="{max(4,(actual[0]-x)*sx+5):.2f}" y="{max(24,(actual[1]-y)*sy+24):.2f}" fill="#ffffff" stroke="#000000" stroke-width=".5" font-size="16">Window {html.escape(str(wid))}</text>')
+    if not shapes:
+        return None
+    out=path.with_suffix(".svg")
+    filename=html.escape(path.name,quote=True)
+    caption="Approximate observation overlay; red=observed, green=intended. Not atomic with capture."
+    svg=(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+         f'<image href="{filename}" xlink:href="{filename}" width="{width}" height="{height}"/>'
+         + "".join(shapes)+f'<rect x="0" y="{max(0,height-26)}" width="{width}" height="26" fill="#000" opacity=".8"/>'
+         f'<text x="5" y="{max(18,height-7)}" fill="white" font-size="14">{caption}</text></svg>')
+    atomic_text(out,svg)
+    return out
 
 
 def inventory(root, *, exclude=()):
@@ -226,6 +289,7 @@ def render_report(report):
                      for k,v in report.get("phases", {}).items())
     images = "".join(f"<li>{esc(i['stage'])}: {esc(i['status'])} " +
                      (f"<a href='{esc(i['file'])}'>PNG</a>" if i.get("file") else esc(i.get("reason",""))) +
+                     (f" · <a href='{esc(i['annotation'])}'>annotated SVG</a>" if i.get("annotation") else "") +
                      "</li>" for i in report.get("visual_evidence",{}).get("captures",[]))
     return ("<!doctype html><html lang='en'><meta charset='utf-8'><title>Qualification report</title>"
             "<style>body{font:16px system-ui;max-width:900px;margin:3em auto;padding:0 1em}"
