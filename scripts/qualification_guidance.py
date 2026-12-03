@@ -44,13 +44,14 @@ class NotReady(RuntimeError):
 
 class Guide:
     def __init__(self, *, sink=None, stream=None, mode="plain", clock=time.monotonic,
-                 sleep=time.sleep):
+                 sleep=time.sleep, audible=False):
         self.sink = sink
         self.stream = sys.stderr if stream is None else stream
         self.mode = mode
         self.clock, self.sleep = clock, sleep
         self.started = clock()
         self.last = None
+        self.audible = audible
 
     def emit(self, phase, message, *, requirements=(), remaining=None, status=None):
         rows = [asdict(r) for r in requirements]
@@ -62,7 +63,10 @@ class Guide:
         key = (phase, message, json.dumps(rows, sort_keys=True), record["remaining_s"], status)
         if key == self.last:
             return
+        prior = self.last
         self.last = key
+        if self.audible and self.mode != "json" and status in ("countdown","ready","failed","passed") and (prior is None or prior[-1]!=status):
+            print("\a",end="",file=self.stream,flush=True)
         if self.sink:
             self.sink(record)
         if self.mode == "json":
@@ -91,19 +95,23 @@ class Guide:
             raise ValueError("readiness interval and timeout must be positive")
         deadline = self.clock() + timeout
         ready_since = None
+        signature = None
         while self.clock() < deadline:
             rows = tuple(evaluate())
             now = self.clock()
             ready = bool(rows) and all(r.ready for r in rows)
             if now >= deadline:
                 break
+            current = json.dumps([asdict(r) for r in rows if r.mandatory],sort_keys=True)
             if not ready:
                 ready_since = None
+                signature = None
                 self.emit("prepare", "Countdown paused; satisfy mandatory requirements",
                           requirements=rows, remaining=deadline-now, status="waiting")
             else:
-                if ready_since is None:
+                if ready_since is None or signature != current:
                     ready_since = now
+                    signature = current
                 elapsed = now-ready_since
                 remaining = stability+countdown-elapsed
                 if elapsed < stability:
@@ -114,7 +122,8 @@ class Guide:
                               requirements=rows, remaining=remaining, status="countdown")
                 else:
                     final = tuple(evaluate())
-                    if final and all(r.ready for r in final) and self.clock() < deadline:
+                    final_signature=json.dumps([asdict(r) for r in final if r.mandatory],sort_keys=True)
+                    if final and all(r.ready for r in final) and final_signature==signature and self.clock() < deadline:
                         self.emit("prepare", "Final guard passed", requirements=final, status="ready")
                         return final
                     ready_since = None
@@ -129,6 +138,7 @@ def add_options(parser):
     parser.add_argument("--countdown", type=float, default=15, help="continuous ready countdown in seconds")
     parser.add_argument("--prepare-timeout", type=float, default=120, help="bounded operator preparation interval")
     parser.add_argument("--progress", choices=("plain", "json", "quiet"), default="plain")
+    parser.add_argument("--audible", action="store_true", help="emit terminal bell at readiness/result transitions")
     parser.add_argument("--noninteractive", action="store_true", help="no countdown; same immediate safety guards")
     parser.add_argument("--screenshots", choices=("off", "window", "display", "all"), default="window",
                         help="capture scope; display/all explicitly authorize broader desktop pixels")
