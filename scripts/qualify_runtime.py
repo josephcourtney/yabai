@@ -60,6 +60,21 @@ def yabai_pids() -> list[int]:
     return [int(item) for item in result.stdout.split()]
 
 
+def borders_pids() -> list[int]:
+    """Read-only conservative blocker for isolated native UI fixtures.
+
+    A borders process can create layer-zero CG windows only after a fixture
+    launches, even if the target Space is empty during readiness.
+    Never stop/restart services here, and never whitelist by process name.
+    """
+    result = command("pgrep", "-x", "borders", check=False, timeout=3)
+    if result.returncode == 1:
+        return []
+    if result.returncode != 0:
+        raise RuntimeError(f"borders process inventory failed: {result.stderr.strip()}")
+    return sorted(int(item) for item in result.stdout.split())
+
+
 def process_executable(pid: int) -> Path:
     """Identify the actual Mach-O path, not the shell command or client CLI."""
     libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
