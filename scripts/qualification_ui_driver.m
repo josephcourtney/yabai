@@ -672,15 +672,30 @@ int main(int argc,char **argv) {
             NSArray *list=cglist();
             if(!list||CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess)
                 return fail("desktop inventory unavailable");
+            if(count==0||count>32) return fail("display inventory exceeds bounds");
+            CGDirectDisplayID ids[32]; uint32_t actual=0;
+            if(CGGetActiveDisplayList(count,ids,&actual)!=kCGErrorSuccess||actual!=count)
+                return fail("display inventory changed");
+            NSMutableArray *displays=[NSMutableArray array];
+            for(uint32_t i=0;i<actual;++i) {
+                if(CGDisplayIsInMirrorSet(ids[i])) return fail("mirrored displays unsupported for fixture isolation");
+                [displays addObject:@{@"id":@(ids[i]),@"bounds":rectjson(CGDisplayBounds(ids[i]))}];
+            }
+            CGEventRef ev=CGEventCreate(NULL);
+            if(!ev) return fail("pointer location unavailable");
+            CGPoint pointer=CGEventGetLocation(ev); CFRelease(ev);
             NSMutableArray *ordinary=[NSMutableArray array];
             for(NSDictionary *d in list) {
                 if([d[(__bridge NSString *)kCGWindowLayer] intValue]!=0) continue;
                 CGRect r;
                 if(!cgrect(d,&r)) return fail("desktop window geometry unavailable");
                 [ordinary addObject:@{@"id":d[(__bridge NSString *)kCGWindowNumber],
-                    @"pid":d[(__bridge NSString *)kCGWindowOwnerPID],@"frame":rectjson(r)}];
+                    @"pid":d[(__bridge NSString *)kCGWindowOwnerPID],@"frame":rectjson(r),
+                    @"owner":d[(__bridge NSString *)kCGWindowOwnerName]?:@"",
+                    @"alpha":d[(__bridge NSString *)kCGWindowAlpha]?:@(-1)}];
             }
-            return printjson(@{@"display_count":@(count),@"windows":ordinary});
+            return printjson(@{@"display_count":@(count),@"displays":displays,@"windows":ordinary,
+                @"pointer":@[@(pointer.x),@(pointer.y)]});
         }
         uint32_t rawpid=0,wid=0;
         if(argc<3||!parse_positive(argv[2],&rawpid)||rawpid>INT32_MAX) return fail("invalid pid");
