@@ -396,3 +396,17 @@ def test_deferred_zen_overlay_requires_observed_semantics_and_scope():
     assert "kAXTitleAttribute" in preserved
     runner=(ROOT/"scripts/qualify_interactive.py").read_text()
     assert '"CHROME_FINAL "' in runner
+
+
+def test_navigation_refusal_records_predicates_without_raw_value_or_return():
+    source=(ROOT/"scripts/qualification_ui_driver.m").read_text()
+    witness=source.split("static void navigation_witness(",1)[1].split("static bool navigate(",1)[0]
+    for key in ("same_ax_identity","ax_value_status","value_is_string","matching_prefix_length",
+                "matching_suffix_length","exact_value","previous_exact_verification"):
+        assert '@"'+key+'"' in witness
+    assert '@"value":' not in witness
+    nav=source.split("static bool navigate(",1)[1].split("static NSDictionary *selected_tabs(",1)[0]
+    assert nav.index("Return withheld")<nav.index("navigation_witness(app,pid,wid,field,url,value_verified)")<nav.index("key(pid,36,0)")
+    for runner in ("qualify_interactive.py","qualify_zen_fixture.py"):
+        assert "navigation_witnesses" in (ROOT/"scripts"/runner).read_text()
+    assert "ordinary_admission_before_navigation" in (ROOT/"scripts/qualify_interactive.py").read_text()
