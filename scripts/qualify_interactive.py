@@ -867,6 +867,11 @@ class Session:
                         action.setdefault("chrome_witnesses",[]).append(filename)
                     except (ValueError,OSError) as exc:
                         action.setdefault("evidence_errors",[]).append(str(exc))
+                elif line.startswith("NAVIGATION_WITNESS "):
+                    try:
+                        action.setdefault("navigation_witnesses",[]).append(json.loads(line.split(" ",1)[1]))
+                    except ValueError as exc:
+                        action.setdefault("evidence_errors",[]).append(str(exc))
                 else:
                     ordinary.append(line)
             action["driver_stderr"]="\n".join(ordinary)[:4000]
@@ -937,11 +942,13 @@ class Session:
         self.report["active_phase"]="ordinary"
         self.checkpoint()
         self.action("new-window",base)
-        result,_=self.sample(2)
+        result,timing=self.sample(2)
         new=set(result["ids"])-ids
         if len(new)!=1 or not ids<=set(result["ids"]):
             raise Refused("ordinary creation did not preserve exact prior IDs")
         ordinary=new.pop()
+        self.report["ordinary_admission_before_navigation"]={"result":"passed",**result,"polling":timing}
+        self.checkpoint()
         self.action("navigate",ordinary,self.pages["ordinary"]["url"])
         ids=self.phase("ordinary",2,ids|{ordinary},{ordinary:self.pages["ordinary"]["title"]})
         detached=[]
