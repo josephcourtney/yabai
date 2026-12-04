@@ -202,6 +202,11 @@ class Fixture:
                     path=f"action-{len(self.report['actions']):02d}-{stage.lower()}.json"
                     write_json(self.out/path,json.loads(payload))
                     row.setdefault("chrome_witnesses",[]).append(path)
+                elif line.startswith("NAVIGATION_WITNESS "):
+                    try:
+                        row.setdefault("navigation_witnesses",[]).append(json.loads(line.split(" ",1)[1]))
+                    except ValueError as exc:
+                        row.setdefault("evidence_errors",[]).append(str(exc))
                 else:
                     logs.append(line)
             row["driver_stderr"]="\n".join(logs)[:4000]
