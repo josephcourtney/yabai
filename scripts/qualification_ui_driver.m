@@ -260,6 +260,36 @@ static bool field_has_fixture_url(id field,NSString *url) {
     // Deliberately require the exact typed value before submitting Return.
     return [value isEqualToString:url];
 }
+// Report the predicate, not arbitrary address-field contents. Prefix/suffix
+// lengths distinguish representation and input failures without logging text.
+static void navigation_witness(AXUIElementRef app,pid_t pid,uint32_t wid,id original,NSString *url,bool verified) {
+    bool is_front=front(pid);
+    uint32_t active=focused(app);
+    id current=focused_chrome_field(app,pid,wid);
+    bool same=same_ax(original,current);
+    CFTypeRef raw=NULL;
+    AXError status=kAXErrorInvalidUIElement;
+    if(current) status=AXUIElementCopyAttributeValue((__bridge AXUIElementRef)current,kAXValueAttribute,&raw);
+    id observed=CFBridgingRelease(raw);
+    NSString *value=status==kAXErrorSuccess&&[observed isKindOfClass:[NSString class]]?observed:nil;
+    NSUInteger prefix=0,suffix=0;
+    if(value) {
+        NSUInteger limit=MIN(value.length,url.length);
+        while(prefix<limit&&[value characterAtIndex:prefix]==[url characterAtIndex:prefix]) ++prefix;
+        while(suffix<limit&&[value characterAtIndex:value.length-1-suffix]==[url characterAtIndex:url.length-1-suffix]) ++suffix;
+    }
+    NSDictionary *witness=@{@"front":@(is_front),@"expected_window":@(wid),@"focused_window":@(active),
+        @"focused_chrome_field_present":@(current!=nil),@"same_ax_identity":@(same),
+        @"previous_exact_verification":@(verified),@"ax_value_status":@(status),
+        @"value_is_string":@(value!=nil),@"value_length":@(value.length),@"expected_length":@(url.length),
+        @"matching_prefix_length":@(prefix),@"matching_suffix_length":@(suffix),
+        @"exact_value":@([value isEqualToString:url]),
+        @"value_without_scheme_prefix":@([value isEqualToString:[url substringFromIndex:7]]),
+        @"role":current?strattr((__bridge AXUIElementRef)current,kAXRoleAttribute):@"",
+        @"description":current?strattr((__bridge AXUIElementRef)current,kAXDescriptionAttribute):@""};
+    NSData *data=[NSJSONSerialization dataWithJSONObject:witness options:0 error:NULL];
+    if(data) fprintf(stderr,"NAVIGATION_WITNESS %s\n",[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
+}
 static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url,id existing_field) {
     if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
         fprintf(stderr,"navigate: invalid fixture URL\n"); return false;
@@ -288,7 +318,8 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url,id 
     for(NSUInteger offset=0;offset<url.length&&ok;offset+=16) {
         if(interrupted||!front(pid)||focused(app)!=wid ||
            !same_ax(field,focused_chrome_field(app,pid,wid))) {
-            fprintf(stderr,"navigate: focus changed during URL input offset=%lu\n",(unsigned long)offset); ok=false; break;
+            fprintf(stderr,"navigate: focus changed during URL input offset=%lu\n",(unsigned long)offset);
+            navigation_witness(app,pid,wid,field,url,false); ok=false; break;
         }
         NSUInteger count=MIN((NSUInteger)16,url.length-offset);
         CGEventRef d=CGEventCreateKeyboardEvent(NULL,0,true),u=CGEventCreateKeyboardEvent(NULL,0,false);
@@ -312,7 +343,9 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url,id 
     }
     if(!value_verified || interrupted || !front(pid) || focused(app)!=wid ||
        !same_ax(field,focused_chrome_field(app,pid,wid)) || !field_has_fixture_url(field,url)) {
-        fprintf(stderr,"navigate: exact URL/focus not verified; Return withheld\n"); return false;
+        fprintf(stderr,"navigate: exact URL/focus not verified; Return withheld\n");
+        navigation_witness(app,pid,wid,field,url,value_verified);
+        return false;
     }
     fprintf(stderr,"navigate: exact fixture URL verified\n");
     bool submitted=key(pid,36,0);
@@ -754,7 +787,10 @@ int main(int argc,char **argv) {
         }
         bool ok=focuswindow(pid,app,win,wid);
         if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
-        else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]],nil);
+        else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) {
+            ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]],nil);
+            if(!ok&&front(pid)&&focused(app)==wid) log_chrome(app,win,pid,wid,"FINAL");
+        }
         else if(ok&&([action isEqualToString:@"new-tab"]||[action isEqualToString:@"new-tab-keyboard"])&&argc==5) {
             ok=new_tab_menu(pid,app,win,wid,[NSString stringWithUTF8String:argv[4]],[action isEqualToString:@"new-tab-keyboard"]);
         } else if(ok&&([action isEqualToString:@"select"]||[action isEqualToString:@"detach"])&&argc==5) {
