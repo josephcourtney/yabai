@@ -8,11 +8,13 @@
 #define DIAG_PRE_CAP 512u
 #define DIAG_POST_CAP 256u
 #define DIAG_POST_NS UINT64_C(10000000000)
-enum diag_kind { DIAG_EVENT=1, DIAG_API, DIAG_CHECK, DIAG_MARK };
+enum diag_kind { DIAG_EVENT=1, DIAG_API, DIAG_CHECK, DIAG_MARK, DIAG_MANAGEMENT };
 struct diag_record {
     uint64_t seq, ns, revision, wall_ns, cpu_ns, wait_ns;
     uint32_t kind, code, depth;
     int32_t result;
+    uint64_t window_token;
+    uint32_t window_id, old_origin, new_origin, old_reasons, reasons, source, trigger;
 };
 struct diag_ring {
     struct diag_record rows[DIAG_RING_CAP];

@@ -2755,11 +2755,11 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                         // An explicitly tiled window must survive layout-tree rebuilds.
                         // This mirrors manage=on rules, even for nonstandard windows.
                         window_set_rule_flag(acting_window, WINDOW_RULE_MANAGED);
-                        window_manager_make_window_floating(&g_space_manager, &g_window_manager, acting_window, false, false);
+                        window_manager_make_window_floating(&g_space_manager, &g_window_manager, acting_window, false, false, FLOAT_USER);
                     } else {
                         // Retain the managed override until the window is floated;
                         // removing it earlier can fail eligibility checks.
-                        window_manager_make_window_floating(&g_space_manager, &g_window_manager, acting_window, true, false);
+                        window_manager_make_window_floating(&g_space_manager, &g_window_manager, acting_window, true, false, FLOAT_USER);
                         if (window_check_flag(acting_window, WINDOW_FLOAT)) {
                             window_clear_rule_flag(acting_window, WINDOW_RULE_MANAGED);
                         }

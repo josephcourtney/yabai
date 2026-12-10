@@ -1,5 +1,6 @@
 #ifndef WINDOW_H
 #define WINDOW_H
+#include "misc/float_policy.h"
 
 const CFStringRef kAXFullscreenAttribute = CFSTR("AXFullScreen");
 
@@ -134,6 +135,9 @@ struct window
     bool live_resize_has_request;
     bool is_root;
     bool is_eligible;
+    enum float_origin float_origin;
+    unsigned float_reasons, float_initial_reasons;
+    uint64_t float_revision, float_changed_ns, float_probe_after_ns;
     uint8_t notification;
     uint8_t rule_flags;
     uint8_t flags;

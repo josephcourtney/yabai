@@ -174,3 +174,7 @@ Record completed milestones only with reproducible evidence; source presence, bu
 - [ ] P0.5b independent geometry fit and overlap/known-minimum qualification; exact bounded arbitration of ordinary creation versus reconciliation: source implemented, native tests pending. Subsequent coordinator work must arbitrate all geometry writes and handle infeasible layouts explicitly; no production async writer enabled.
 
 - [ ] GQ1–GQ3: source candidate implemented; 11 focused portable tests passed; full local suite, signed helpers, native capture/permission/countdown and independent Zen fixture qualification pending before full P0.5 acceptance. GQ4–GQ5: optional runtime integration and matched native overhead/privacy gates; see §0a.
+
+### F1 — Automatic floating classification and recovery (2026-12-10)
+
+Implementation candidate: provenance, bounded asynchronous observation, owner revalidation, separate diagnostic history and portable policy tests. Native and interactive qualification, including intentional-float negatives and the prior C1/P05 gates, are required before production promotion. See [F1 qualification](docs/window-management-recovery-2026-12-10.md).

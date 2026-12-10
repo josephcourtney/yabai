@@ -2,7 +2,7 @@
 #define DIAG_WINDOW_CAP 1024
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
-struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
+struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path,float_origin,float_reasons,float_initial_reasons; uint64_t float_changed_ns,float_revision; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
 struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
@@ -60,7 +60,9 @@ static void diag_capture(struct diag_snapshot *s)
             .application_generation=w->application?w->application->reconcile_generation:0,
             .observer_async=w->application && w->application->observer_async,
             .creation_path=w->creation_path,
-            .flags=w->flags,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
+            .flags=w->flags,.float_origin=w->float_origin,.float_reasons=w->float_reasons,
+            .float_initial_reasons=w->float_initial_reasons,.float_changed_ns=w->float_changed_ns,
+            .float_revision=w->float_revision,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
             .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum,.effect=w->layout_effect});
     })
     table_for (struct view *v,g_space_manager.view,{
@@ -124,13 +126,19 @@ static const char *diag_record_name(const struct diag_record *r)
     }
     if(r->kind==DIAG_CHECK) return "structural";
     if(r->kind==DIAG_MARK) return "mark";
+    if(r->kind==DIAG_MANAGEMENT) return "management_transition";
     return "unknown";
 }
 static void diag_print_record(FILE *rsp,const struct diag_record *r)
 {
-    fprintf(rsp,"{\"seq\":%llu,\"ns\":%llu,\"revision\":%llu,\"kind\":%u,\"code\":%u,\"name\":\"%s\",\"wall_ns\":%llu,\"cpu_ns\":%llu,\"wait_ns\":%llu,\"queue_depth\":%u,\"result\":%d}",
+    fprintf(rsp,"{\"seq\":%llu,\"ns\":%llu,\"revision\":%llu,\"kind\":%u,\"code\":%u,\"name\":\"%s\",\"wall_ns\":%llu,\"cpu_ns\":%llu,\"wait_ns\":%llu,\"queue_depth\":%u,\"result\":%d",
         (unsigned long long)r->seq,(unsigned long long)r->ns,(unsigned long long)r->revision,r->kind,r->code,diag_record_name(r),
         (unsigned long long)r->wall_ns,(unsigned long long)r->cpu_ns,(unsigned long long)r->wait_ns,r->depth,r->result);
+    if (r->kind==DIAG_MANAGEMENT)
+        fprintf(rsp,",\"window_id\":%u,\"window_token\":%llu,\"old_origin\":\"%s\",\"new_origin\":\"%s\",\"old_reasons\":%u,\"reasons\":%u,\"source\":\"%s\",\"trigger_event_plus_one\":%u",
+            r->window_id,(unsigned long long)r->window_token,float_origin_name(r->old_origin),
+            float_origin_name(r->new_origin),r->old_reasons,r->reasons,float_origin_name(r->source),r->trigger);
+    fputc('}',rsp);
 }
 static void diag_print_frame(FILE *rsp,CGRect f)
 {
@@ -149,6 +157,9 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
             (unsigned long long)w->application_generation,w->observer_async?"true":"false",w->creation_path,
             w->flags,w->eligible?"true":"false");
         diag_print_frame(rsp,w->frame);
+        fprintf(rsp,",\"float_origin\":\"%s\",\"float_reasons\":%u,\"float_initial_reasons\":%u,\"float_revision\":%llu,\"float_changed_ns\":%llu",
+            float_origin_name(w->float_origin),w->float_reasons,w->float_initial_reasons,
+            (unsigned long long)w->float_revision,(unsigned long long)w->float_changed_ns);
         fputs(",\"last_live_requested\":",rsp);
         if(w->live_request) diag_print_frame(rsp,w->requested); else fputs("null",rsp);
         fputs(",\"learned_minimum\":",rsp);
@@ -228,7 +239,7 @@ static void diag_init(void)
     if(!timer) return;
     dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),5*NSEC_PER_SEC,NSEC_PER_SEC);
     dispatch_source_set_event_handler(timer,^{
-        if(diag_level()<DIAG_STANDARD) return;
+        // Also drives operational float recovery, independent of recording.
         if(!__atomic_exchange_n(&diag_timer_pending,true,__ATOMIC_ACQ_REL))
             event_loop_post(&g_event_loop,DIAGNOSTIC_TICK,NULL,0);
         else __atomic_add_fetch(&diag_tick_skipped,1,__ATOMIC_RELAXED);
@@ -343,6 +354,19 @@ static void diag_command(FILE *rsp,char *message)
         for(unsigned i=0;i<diag_incident.pre_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&diag_incident.pre[i]); }
         fputs("],\"post\":[",rsp);
         for(unsigned i=0;i<diag_incident.post_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&diag_incident.post[i]); }
+        fputs("]}\n",rsp); return;
+    } else if(token_equals(cmd,"--management-history")) {
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"title_events_aggregated\":%llu,\"title_workers_aggregated\":%llu,\"events\":[",
+            diag_session,(unsigned long long)diag_management_history.overwritten,
+            (unsigned long long)diag_title_events_aggregated,(unsigned long long)diag_title_workers_aggregated);
+        uint64_t first=diag_ring_first(&diag_management_history);
+        for(uint64_t i=first;i<=diag_management_history.sequence;++i) {
+            struct diag_record r;
+            if(diag_ring_get(&diag_management_history,i,&r)) {
+                if(i!=first) fputc(',',rsp);
+                diag_print_record(rsp,&r);
+            }
+        }
         fputs("]}\n",rsp); return;
     } else if(token_equals(cmd,"--history")) {
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"events\":[",diag_session,(unsigned long long)diag_history.overwritten);

@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -286,3 +286,14 @@ qualify-zen-fixture output *options:
 # No normal browser profile, installed service, SA or Dock changes.
 qualify-zen-auto space_index space_id output *options:
     python3 scripts/qualify_interactive.py --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --output {{quote(output)}} {{options}}
+
+# Portable float policy regression, including explicit-intent and stale-result guards.
+test-float-policy:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/float_policy.c -o "$tmp/float-policy"
+    "$tmp/float-policy"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/float_policy.c -o "$tmp/float-policy-sanitized"
+    "$tmp/float-policy-sanitized"

@@ -1727,8 +1727,12 @@ static EVENT_HANDLER(WINDOW_TITLE_RESULT)
         case TITLE_FAILED: ++title_failed; break;
         case TITLE_GONE: ++title_gone; break;
     }
-    if (diag_level()) diag_record(DIAG_API,DIAG_TITLE_WORKER,job->wall,job->cpu,
-        diag_elapsed(job->started,diag_now()),0,outcome);
+    if (diag_level()) {
+        if (diag_level()<DIAG_TRACE && job->wall<UINT64_C(50000000))
+            ++diag_title_workers_aggregated;
+        else diag_record(DIAG_API,DIAG_TITLE_WORKER,job->wall,job->cpu,
+            diag_elapsed(job->started,diag_now()),0,outcome);
+    }
     if (job->title) CFRelease(job->title);
     CFRelease(job->ref);
     free(job);
@@ -2885,6 +2889,136 @@ static EVENT_HANDLER(LAYOUT_EFFECT_RESULT)
     CFRelease(job->ref); free(job);
 }
 
+// A single retained-identity AX read job; no AX reads on the owner for
+// candidate properties. The owner revalidates live WindowServer membership.
+struct float_recovery_job {
+    AXUIElementRef ref, app;
+    pid_t pid;
+    uint32_t wid;
+    uint64_t token, intent, epoch, mission, sid, started;
+    CGRect prior_frame;
+    struct window_ax_observation observation;
+    bool observed;
+};
+static dispatch_queue_t float_recovery_worker;
+static struct float_recovery_job *float_recovery_pending;
+static uint64_t float_recovery_last_pump;
+
+static bool float_recovery_settled(void)
+{
+    return !g_mission_control_mode && g_mouse_state.current_action == MOUSE_MODE_NONE &&
+        !g_mouse_state.preview_resize_active &&
+        !CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) &&
+        !CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonRight);
+}
+static bool float_recovery_candidate(struct window *w)
+{
+    return w && w->application && w->ref && w->application->ref &&
+        __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)==&w->id &&
+        g_window_manager.manage && w->is_root && w->is_eligible &&
+        float_policy_recoverable(w->float_origin) && window_check_flag(w, WINDOW_FLOAT) &&
+        !window_check_flag(w, WINDOW_MINIMIZE|WINDOW_FULLSCREEN) &&
+        !window_check_rule_flag(w, WINDOW_RULE_MANAGED) &&
+        !w->scratchpad && !w->application->is_hidden &&
+        !window_manager_find_managed_window(&g_window_manager,w);
+}
+static uint64_t float_recovery_space(struct window *w)
+{
+    uint64_t sid=window_space(w->id);
+    if (!sid || !space_is_user(sid) || !space_is_visible(sid) ||
+        !qualification_window_in_space(w->id,sid) || window_is_sticky(w->id) ||
+        !creation_server_owner(w->id,w->application->pid)) return 0;
+    struct view *v=space_manager_query_view(&g_space_manager,sid);
+    return v && v->layout != VIEW_FLOAT ? sid : 0;
+}
+static void float_recovery_pump(void)
+{
+    if (float_recovery_pending || !g_window_manager.manage) return;
+    uint64_t now=diag_now();
+    if (float_recovery_last_pump && now-float_recovery_last_pump < UINT64_C(250000000)) return;
+    float_recovery_last_pump=now;
+    struct window *candidate=NULL;
+    table_for(struct window *w,g_window_manager.window,{
+        if (!float_recovery_candidate(w) || now<w->float_probe_after_ns) continue;
+        if (!candidate || w->float_probe_after_ns<candidate->float_probe_after_ns ||
+            (w->float_probe_after_ns==candidate->float_probe_after_ns && w->id<candidate->id))
+            candidate=w;
+    })
+    if (!candidate || !float_recovery_settled()) return;
+    // Fair, rate-limited fallback: a persistent dialog cannot monopolize probes.
+    candidate->float_probe_after_ns=now+UINT64_C(5000000000);
+    uint64_t sid=float_recovery_space(candidate);
+    if (!sid) return;
+    if (!float_recovery_worker)
+        float_recovery_worker=dispatch_queue_create("yabai.float.observe",DISPATCH_QUEUE_SERIAL);
+    struct float_recovery_job *job=float_recovery_worker?calloc(1,sizeof(*job)):NULL;
+    if (!job) return;
+    job->ref=(AXUIElementRef)CFRetain(candidate->ref);
+    job->app=(AXUIElementRef)CFRetain(candidate->application->ref);
+    job->pid=candidate->application->pid; job->wid=candidate->id;
+    job->token=candidate->event_token; job->intent=candidate->float_revision;
+    job->epoch=diag_epoch; job->mission=g_mission_control_reconcile_generation;
+    job->sid=sid; job->started=now; job->prior_frame=candidate->frame;
+    float_recovery_pending=job;
+    dispatch_async(float_recovery_worker,^{
+        job->observed=window_ax_observation_collect(job->ref,job->app,job->wid,
+            job->pid,job->started,&job->observation);
+        event_loop_post(&g_event_loop,FLOAT_RECOVERY_RESULT,job,0);
+    });
+}
+static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
+{
+    struct float_recovery_job *job=context;
+    if (float_recovery_pending!=job) abort();
+    float_recovery_pending=NULL;
+    struct window *w=window_manager_find_window(&g_window_manager,job->wid);
+    bool current=float_recovery_candidate(w) && w->event_token==job->token &&
+        w->ref==job->ref && w->application->ref==job->app &&
+        w->application->pid==job->pid && w->float_revision==job->intent &&
+        CGRectEqualToRect(w->frame,job->prior_frame) &&
+        job->epoch==diag_epoch && job->mission==g_mission_control_reconcile_generation &&
+        reconcile_before(diag_now(),job->started,RECONCILE_RESULT_AGE_NS);
+    if (!current || !job->observed || !float_recovery_settled() ||
+        float_recovery_space(w)!=job->sid) goto done;
+    struct window_ax_observation *o=&job->observation;
+    bool standard=o->role && o->subrole && CFEqual(o->role,kAXWindowRole) &&
+        CFEqual(o->subrole,kAXStandardWindowSubrole);
+    bool root=!window_parent(w->id) || o->parent_is_application;
+    unsigned reasons=float_policy_reasons(g_window_manager.manage,window_is_sticky(w->id),
+        o->movable,standard,window_level_is_standard(w),o->resizable,
+        o->frame.size.width<=500 || o->frame.size.height<=500,
+        o->frame.size.width>0 && o->frame.size.height>0);
+    if (!float_policy_admit(w->float_origin,reasons,true,true,true,true,root,
+        w->application->is_hidden,o->minimized,o->fullscreen,w->scratchpad!=NULL,
+        window_check_rule_flag(w,WINDOW_RULE_MANAGED))) goto done;
+
+    // Update only the successfully observed policy attributes, not title/rules.
+    // The unchanged prior frame guard rejects an intervening move/resize.
+    w->frame=o->frame;
+    if (w->role) CFRelease(w->role);
+    if (w->subrole) CFRelease(w->subrole);
+    w->role=(CFStringRef)CFRetain(o->role);
+    w->subrole=(CFStringRef)CFRetain(o->subrole);
+    window_set_flag(w,WINDOW_MOVABLE);
+    if (o->resizable) window_set_flag(w,WINDOW_RESIZABLE);
+    else window_clear_flag(w,WINDOW_RESIZABLE);
+    window_clear_flag(w,WINDOW_STICKY);
+    enum float_origin prior=w->float_origin;
+    unsigned prior_reasons=w->float_reasons;
+    window_manager_set_float_state(w,FLOAT_NONE,0,FLOAT_RECOVERY);
+    if (window_manager_should_manage_window(w)) {
+        struct view *v=space_manager_tile_window_on_space(&g_space_manager,w,job->sid);
+        window_manager_add_managed_window(&g_window_manager,w,v);
+    }
+    if (!window_manager_find_managed_window(&g_window_manager,w)) {
+        window_manager_set_float_state(w,prior,prior_reasons|FLOAT_REASON_INSERTION,FLOAT_RECOVERY);
+        w->float_probe_after_ns=diag_now()+UINT64_C(5000000000);
+    }
+done:
+    window_ax_observation_dispose(&job->observation);
+    CFRelease(job->ref); CFRelease(job->app); free(job);
+}
+
 static EVENT_HANDLER(DIAGNOSTIC_TICK)
 {
     __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);
@@ -2935,6 +3069,7 @@ static void *event_loop_run(void *context)
 
             diag_owner = true;
             diag_own_request = false;
+            diag_current_event = (unsigned)current.type + 1;
             unsigned diagnostic_level = diag_level();
             uint64_t started = diagnostic_level ? diag_now() : 0;
             uint64_t cpu_started = diagnostic_level ? diag_clock(CLOCK_THREAD_CPUTIME_ID) : 0;
@@ -2963,6 +3098,19 @@ static void *event_loop_run(void *context)
 #undef EVENT_TYPE_ENTRY
             }
 
+            // These events merely request a bounded fresh observation; they
+            // never infer eligibility from the notification alone.
+            switch (current.type) {
+                case WINDOW_CREATED: case WINDOW_AX_CREATED: case WINDOW_CREATION_RESULT:
+                case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT:
+                case APPLICATION_VISIBLE: case WINDOW_FOCUSED: case WINDOW_MOVED:
+                case WINDOW_RESIZED: case WINDOW_DEMINIMIZED: case SLS_WINDOW_ORDERED:
+                case SPACE_CHANGED: case DISPLAY_CHANGED: case MISSION_CONTROL_EXIT:
+                case MOUSE_UP: case WINDOW_RECONCILE: case DIAGNOSTIC_TICK:
+                case DAEMON_MESSAGE:
+                    float_recovery_pump(); break;
+                default: break;
+            }
             event_signal_flush();
             if (event_has_process(current.type)) process_destroy(current.context);
             ts_reset();
@@ -2970,8 +3118,14 @@ static void *event_loop_run(void *context)
                 uint64_t reserved=__atomic_load_n(&event_loop->queue.reserved,__ATOMIC_ACQUIRE);
                 uint64_t consumed=__atomic_load_n(&event_loop->queue.consumed,__ATOMIC_ACQUIRE);
                 uint64_t wall=diag_elapsed(started,diag_now());
-                diag_record(DIAG_EVENT,current.type,wall,diag_elapsed(cpu_started,diag_clock(CLOCK_THREAD_CPUTIME_ID)),
-                    diag_elapsed(current.receipt_ns,started),(unsigned)(reserved>=consumed?reserved-consumed:0),0);
+                // Ordinary title notifications are counted, not allowed to
+                // displace management history. Trace retains every raw event.
+                if (diagnostic_level<DIAG_TRACE && wall<UINT64_C(50000000) &&
+                    (current.type==WINDOW_TITLE_CHANGED || current.type==WINDOW_TITLE_RESULT))
+                    ++diag_title_events_aggregated;
+                else
+                    diag_record(DIAG_EVENT,current.type,wall,diag_elapsed(cpu_started,diag_clock(CLOCK_THREAD_CPUTIME_ID)),
+                        diag_elapsed(current.receipt_ns,started),(unsigned)(reserved>=consumed?reserved-consumed:0),0);
                 if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_own_request && current.type!=DIAGNOSTIC_TICK && !diag_incident.id)
                     diag_mark();
             }

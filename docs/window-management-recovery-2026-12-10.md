@@ -1,0 +1,24 @@
+# Automatic floating recovery (Claude incident, 2026-12-10)
+
+## Evidence
+
+Production revision b76188e9, window 23638/PID 49964: the launch log registered an AXWindow/AXStandardWindow root; the later query showed normal level, movable/resizable, nonsticky, visible, floating, no split in BSP Space 5. Explicit float toggle restored BSP membership with the same ID and Space. The specific original predicate is unknown; this is a regression hypothesis, not a proven initial AX fault.
+
+## Contract
+
+* Effective WINDOW_FLOAT remains compatible with the existing query ABI. Origin and reason mask are independent metadata. User, rule, scratchpad, structural, global and automatic exclusions are distinguishable; only automatic/global exclusions may be recovered. No Claude-specific exception.
+* Initial reasons: global disabled=1, sticky=2, immovable=4, nonstandard=8, nonstandard level=16, small fixed=32, nonroot=64, ineligible=128, empty=256, failed insertion=512. The snapshot stores initial and current classification reasons (not a promise of live property state).
+* One AX read job at a time; minimum 250 ms pump interval, five-second per-window retry, existing AX observation deadline; no unbounded work queue. Lifecycle/focus/geometry/Space/order events prompt checks; existing reconciliation and five-second maintenance ticks provide fallback, even with diagnostics off.
+* Owner revalidates token, AX/application identity, intent revision, frame, epoch, Mission Control generation, owner PID, exactly one visible user Space, tiled view and no pressed mouse button/gesture. Only an eligible root with fresh standard, positive-area, movable, nonsticky, nonfullscreen, nonminimized properties is admitted. Never migrate to the currently focused Space. Failed BSP insertion restores the exclusion.
+* A rule or scratchpad that has explicitly excluded a window takes precedence; globally toggling management does not erase explicit exclusion. Non-real or child windows are conservatively structural, not automatic recovery candidates.
+* Diagnostics snapshot adds origin, masks, revision and transition time. With recording enabled, a separate bounded management history retains transitions independent of title churn. The ordinary history and incident ring also include transitions. Minimal/standard aggregate fast title events/worker records; trace retains raw events. The diagnostic structural check remains passive.
+
+## Qualification gates (not claimed completed)
+
+1. Run `just test-float-policy`, `just test-local`, and native build on macOS.
+2. On disposable BSP Space, open a controlled window with a temporary automatic exclusion, release it, and verify automatic insertion on the same Space; verify initial reasons and recovery transition. Repeat with diagnostics off.
+3. Float manually, apply manage=off and create scratchpad; verify none is automatically admitted, including global management off/on. Exercise a stale observation by destroying/recreating or changing intent, hidden/float Space, Mission Control, drag and insertion failure. Check no unrelated window changes.
+4. Replay Claude relaunch and capture `diagnostics --snapshot`, `--management-history`, and `--check all`; a non-reproduction is not proof of the historical predicate.
+5. Finish the pre-existing C1/P05 interactive qualification before promoting the diagnostic/recovery stack to production. No GitHub Actions; no automatic deployment or main merge.
+
+Known scope: structural/AXUnknown registration failures remain handled by the existing discovery path, not promoted by this recovery. Exact live AX timing and performance require macOS qualification. A single slow external AX RPC can outlast its deadline; a late result is discarded.

@@ -22,6 +22,30 @@ bool window_manager_is_window_eligible(struct window *window)
     return result;
 }
 
+// All effective floating transitions pass through this owner-side boundary.
+void window_manager_set_float_state(struct window *window, enum float_origin origin,
+                                    unsigned reasons, enum float_origin source)
+{
+    enum float_origin old = window->float_origin;
+    unsigned old_reasons = window->float_reasons;
+    bool was_floating = window_check_flag(window, WINDOW_FLOAT);
+    if (origin == FLOAT_NONE) window_clear_flag(window, WINDOW_FLOAT);
+    else window_set_flag(window, WINDOW_FLOAT);
+    if (old == origin && old_reasons == reasons &&
+        was_floating == (origin != FLOAT_NONE)) return;
+    window->float_origin = origin;
+    window->float_reasons = reasons;
+    if (source == FLOAT_AUTO && !window->float_initial_reasons)
+        window->float_initial_reasons = reasons;
+    ++window->float_revision;
+    window->float_changed_ns = diag_now();
+    window->float_probe_after_ns = window->float_changed_ns + UINT64_C(250000000);
+    debug("management_transition wid=%u pid=%d token=%llu old=%s new=%s old_reasons=0x%x reasons=0x%x source=%s\n",
+        window->id, window->application->pid, (unsigned long long)window->event_token,
+        float_origin_name(old), float_origin_name(origin), old_reasons, reasons, float_origin_name(source));
+    diag_record_management(window->id, window->event_token, old, origin, old_reasons, reasons, source);
+}
+
 void window_manager_query_window_rules(FILE *rsp)
 {
     TIME_FUNCTION;
@@ -109,10 +133,10 @@ void window_manager_apply_manage_rule_effects_to_window(struct space_manager *sm
 {
     if (effects->manage == RULE_PROP_ON) {
         window_set_rule_flag(window, WINDOW_RULE_MANAGED);
-        window_manager_make_window_floating(sm, wm, window, false, true);
+        window_manager_make_window_floating(sm, wm, window, false, true, FLOAT_RULE);
     } else if (effects->manage == RULE_PROP_OFF) {
         window_clear_rule_flag(window, WINDOW_RULE_MANAGED);
-        window_manager_make_window_floating(sm, wm, window, true, true);
+        window_manager_make_window_floating(sm, wm, window, true, true, FLOAT_RULE);
     }
 }
 
@@ -256,8 +280,13 @@ void window_manager_set_manage_enabled(struct space_manager *sm, struct window_m
     // intentional state across global management changes.
     table_for (struct window *window, wm->window, {
         if (!window_manager_is_window_eligible(window))         continue;
-        if (window_check_rule_flag(window, WINDOW_RULE_MANAGED)) continue;
-        window_manager_make_window_floating(sm, wm, window, !enabled, true);
+        if (window_check_rule_flag(window, WINDOW_RULE_MANAGED) || window->scratchpad) continue;
+        // Never turn an explicit floating decision into a global exclusion.
+        // When reenabled, only automatically/global-excluded windows may retry.
+        if (!enabled && !window_check_flag(window, WINDOW_FLOAT))
+            window_manager_make_window_floating(sm, wm, window, true, true, FLOAT_GLOBAL);
+        else if (enabled && float_policy_recoverable(window->float_origin))
+            window->float_probe_after_ns = 0;
     })
 }
 
@@ -1635,17 +1664,19 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
                 goto out;
             }
 
-            if (!wm->manage ||
-                window_is_sticky(window->id) ||
-                !window_can_move(window) ||
-                !window_is_standard(window) ||
-                !window_level_is_standard(window) ||
-                (!window_can_resize(window) && window_is_undersized(window))) {
-                window_set_flag(window, WINDOW_FLOAT);
-            }
+            // A rule or scratchpad may already have supplied explicit intent.
+            if (window->float_origin != FLOAT_NONE) goto out;
+            unsigned reasons = float_policy_reasons(wm->manage,
+                window_is_sticky(window->id), window_can_move(window),
+                window_is_standard(window), window_level_is_standard(window),
+                window_can_resize(window), window_is_undersized(window),
+                window->frame.size.width > 0 && window->frame.size.height > 0);
+            if (reasons)
+                window_manager_set_float_state(window, FLOAT_AUTO, reasons, FLOAT_AUTO);
         } else {
             debug("%s ignoring incorrectly marked window %s %d\n", __FUNCTION__, window->application->name, window->id);
-            window_set_flag(window, WINDOW_FLOAT);
+            if (window->float_origin == FLOAT_NONE)
+                window_manager_set_float_state(window, FLOAT_STRUCTURAL, FLOAT_REASON_INELIGIBLE, FLOAT_STRUCTURAL);
 
             //
             // NOTE(asmvik): Print window information when debug_output is enabled.
@@ -1660,7 +1691,7 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
         }
     } else {
         debug("%s ignoring child window %s %d\n", __FUNCTION__, window->application->name, window->id);
-        window_set_flag(window, WINDOW_FLOAT);
+        window_manager_set_float_state(window, FLOAT_STRUCTURAL, FLOAT_REASON_NONROOT, FLOAT_STRUCTURAL);
 
         //
         // NOTE(asmvik): Print window information when debug_output is enabled.
@@ -1948,7 +1979,7 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc
         window_manager_purify_window(wm, b);
     } else if (window_check_flag(b, WINDOW_FLOAT)) {
         if (!window_manager_is_window_eligible(b)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
-        window_clear_flag(b, WINDOW_FLOAT);
+        window_manager_set_float_state(b, FLOAT_NONE, 0, FLOAT_USER);
         if (window_check_flag(b, WINDOW_STICKY)) window_manager_make_window_sticky(sm, wm, b, false);
     }
 
@@ -2313,11 +2344,16 @@ enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct 
     return WINDOW_OP_ERROR_SUCCESS;
 }
 
-void window_manager_make_window_floating(struct space_manager *sm, struct window_manager *wm, struct window *window, bool should_float, bool force)
+void window_manager_make_window_floating(struct space_manager *sm, struct window_manager *wm, struct window *window, bool should_float, bool force, enum float_origin source)
 {
     TIME_FUNCTION;
 
-    if (!window_manager_is_window_eligible(window)) return;
+    if (!window_manager_is_window_eligible(window)) {
+        // Preserve manage=off even if the current AX role is not eligible.
+        if (force && should_float && source == FLOAT_RULE)
+            window_manager_set_float_state(window, FLOAT_RULE, 0, source);
+        return;
+    }
 
     if (!force) {
         if (!window_is_standard(window) || !window_level_is_standard(window) || !window_can_move(window)) {
@@ -2334,9 +2370,10 @@ void window_manager_make_window_floating(struct space_manager *sm, struct window
             window_manager_remove_managed_window(wm, window->id);
             window_manager_purify_window(wm, window);
         }
-        window_set_flag(window, WINDOW_FLOAT);
+        window_manager_set_float_state(window, source,
+            source == FLOAT_GLOBAL ? FLOAT_REASON_GLOBAL : 0, source);
     } else {
-        window_clear_flag(window, WINDOW_FLOAT);
+        window_manager_set_float_state(window, FLOAT_NONE, 0, source);
 
         if (!window_check_flag(window, WINDOW_STICKY)) {
             if ((window_manager_should_manage_window(window)) && (!window_manager_find_managed_window(wm, window))) {
@@ -2627,7 +2664,7 @@ bool window_manager_set_scratchpad_for_window(struct window_manager *wm, struct 
         .window = window
     }));
     window->scratchpad = label;
-    window_manager_make_window_floating(&g_space_manager, wm, window, true, false);
+    window_manager_make_window_floating(&g_space_manager, wm, window, true, false, FLOAT_SCRATCHPAD);
 
     return true;
 }
@@ -2643,7 +2680,7 @@ bool window_manager_remove_scratchpad_for_window(struct window_manager *wm, stru
 
             if (unfloat) {
                 window_manager_toggle_scratchpad_window(wm, window, 3);
-                window_manager_make_window_floating(&g_space_manager, wm, window, false, false);
+                window_manager_make_window_floating(&g_space_manager, wm, window, false, false, FLOAT_SCRATCHPAD);
             }
 
             return true;
