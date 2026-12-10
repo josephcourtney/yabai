@@ -28,3 +28,21 @@ Known scope: structural/AXUnknown registration failures remain handled by the ex
 Startup classification is recorded when diagnostics were enabled on launch, before event-owner activation. A successful AX probe that still fails policy updates the current reason mask only when the reasons change. A mouse gesture between probe submission and completion invalidates the observation. A node already present in the target tree without a managed-map entry is not recovered by this path; that inconsistency is reserved for structural diagnostics. Read-only daemon requests do not trigger operational recovery.
 
 For a running qualification daemon, `just diagnostic-management-export /path/to/private/evidence` produces one bounded, private capture containing the cached snapshot and management-only history from the same daemon session. These are sequential observations, not an atomic snapshot. For an ordinary running daemon, `./bin/yabai -m diagnostics --management-history` provides the read-only history directly.
+
+## FQ live harness
+
+Build the signed native fixture and the existing capture/AX helpers:
+
+    just build
+    just build-qualification-helpers
+    just build-float-fixture
+
+Stop the ordinary yabai daemon explicitly (the runner refuses any existing daemon or Borders/Scroot); keep the terminal on a different display if available. Select an empty, unlabeled, visible user Space on the intended display. Record the Space index, stable Space ID and actual CG display ID using the ordinary daemon's query before stopping it, or use the same identifiers from a temporary read-only candidate session. The runner owns its inert-config diagnostic daemon and refuses a changed identity, topology, foreign window, or nonempty/incorrect target. Default layout is float, so explicitly authorize temporary BSP provisioning:
+
+    just qualify-float SPACE_INDEX SPACE_ID DISPLAY_ID /tmp/yabai-fq-unique --provision-empty --audible
+
+Click the empty desktop on the test display during preparation; the control terminal may remain visible on another display. No requirement for a single display. Do not use keyboard/mouse during the automated phases. The runner only terminates its own children and restores the selected layout if independently verified empty; a cleanup refusal is reported. Screenshot scope defaults to exact fixture windows; broader display captures require explicit selection. The archive is private; review before sharing.
+
+The native fixture creates a small standard NSWindow without NSWindowStyleMaskResizable; the independent AX observer must actually confirm size is not settable, and the daemon must independently record the small-fixed reason. The harness then enables resizability on that same window and requires same WindowServer ID, registration generation, exact tree membership, matching AX/CG/cache frames and ordered recovery history. If AppKit changes the window identity or reports unexpected AX capabilities, the harness refuses instead of claiming recovery. No daemon test injection or forced unfloat is used for FQ1/FQ12.
+
+Coverage: FQ1, FQ2, FQ3, FQ4, FQ5, FQ9 and FQ12 automated; FQ7 destroy/recreate only (in-flight race unproven). FQ6 global management intentionally not mutated on an occupied desktop. FQ8 human gesture/Mission Control, FQ10 controlled performance comparison, FQ11 Claude/Zen and deterministic in-flight FQ7 remain pending. The report cannot mark the entire FQ suite passed. Native build and live test results are not yet known.

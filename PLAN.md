@@ -178,3 +178,7 @@ Record completed milestones only with reproducible evidence; source presence, bu
 ### F1 — Automatic floating classification and recovery (2026-12-10)
 
 Implementation candidate: provenance, bounded asynchronous observation, owner revalidation, separate diagnostic history and portable policy tests. Native and interactive qualification, including intentional-float negatives and the prior C1/P05 gates, are required before production promotion. See [F1 qualification](docs/window-management-recovery-2026-12-10.md).
+
+#### FQ live harness (2026-12-10)
+
+Added an owned AppKit fixture and scoped evidence-producing runner for FQ1–5, FQ9, FQ12 and partial FQ7. FQ6, FQ8, FQ10, FQ11 and deterministic in-flight FQ7 remain separate gates. Build and execute on macOS; implementation alone does not qualify production.

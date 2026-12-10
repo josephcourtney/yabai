@@ -300,3 +300,15 @@ test-float-policy:
     "$tmp/float-policy"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/float_policy.c -o "$tmp/float-policy-sanitized"
     "$tmp/float-policy-sanitized"
+
+# Native, independently observable AppKit fixture (no daemon required).
+build-float-fixture:
+    mkdir -p bin/FloatQualification.app/Contents/MacOS
+    cp scripts/float_fixture_Info.plist bin/FloatQualification.app/Contents/Info.plist
+    xcrun clang -O2 -Wall -Wextra -fobjc-arc scripts/float_fixture.m -framework Cocoa -framework CoreGraphics -o bin/FloatQualification.app/Contents/MacOS/float-fixture
+    codesign --force --sign {{quote(sign_id)}} bin/FloatQualification.app
+    codesign --verify --strict --verbose=2 bin/FloatQualification.app
+
+# Owns a fresh candidate daemon. Stop the production daemon yourself first.
+qualify-float space_index space_id display_id output *options:
+    python3 scripts/qualify_float_recovery.py --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}

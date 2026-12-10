@@ -762,7 +762,13 @@ int main(int argc,char **argv) {
                 AXUIElementRef el=(__bridge AXUIElementRef)v;
                 uint32_t idnum=axid(el); CGRect r;
                 if(!idnum||!frame(el,&r)) {complete=false;continue;}
-                [ax addObject:@{@"id":@(idnum),@"title":strattr(el,kAXTitleAttribute),@"frame":rectjson(r)}];
+                Boolean movable=false,resizable=false;
+                AXError move_status=AXUIElementIsAttributeSettable(el,kAXPositionAttribute,&movable);
+                AXError resize_status=AXUIElementIsAttributeSettable(el,kAXSizeAttribute,&resizable);
+                [ax addObject:@{@"id":@(idnum),@"title":strattr(el,kAXTitleAttribute),@"frame":rectjson(r),
+                    @"role":strattr(el,kAXRoleAttribute),@"subrole":strattr(el,kAXSubroleAttribute),
+                    @"move_settable":@(movable),@"resize_settable":@(resizable),
+                    @"move_status":@((int)move_status),@"resize_status":@((int)resize_status)}];
             }
             NSArray *list=cglist(); if(!list) complete=false;
             for(NSDictionary *d in list) {
