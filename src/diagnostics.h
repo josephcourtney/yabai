@@ -15,6 +15,8 @@ static _Thread_local bool diag_owner, diag_own_request;
 static uint64_t diag_revision, diag_epoch;
 static struct diag_ring diag_history, diag_management_history;
 static unsigned diag_current_event;
+// Startup window enumeration runs on the main thread before owner activation.
+static _Thread_local bool diag_management_startup;
 static uint64_t diag_title_events_aggregated, diag_title_workers_aggregated;
 static struct diag_incident diag_incident;
 static char diag_session[33];
@@ -40,7 +42,7 @@ static void diag_record(unsigned kind,unsigned code,uint64_t wall,uint64_t cpu,u
 static inline void diag_record_management(uint32_t wid,uint64_t token,unsigned old_origin,
     unsigned new_origin,unsigned old_reasons,unsigned reasons,unsigned source)
 {
-    if (!diag_owner || !diag_level()) return;
+    if ((!diag_owner && !diag_management_startup) || !diag_level()) return;
     struct diag_record row={.ns=diag_now(),.revision=diag_revision,.kind=DIAG_MANAGEMENT,
         .code=source,.window_id=wid,.window_token=token,.old_origin=old_origin,
         .new_origin=new_origin,.old_reasons=old_reasons,.reasons=reasons,

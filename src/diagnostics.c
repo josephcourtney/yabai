@@ -134,10 +134,13 @@ static void diag_print_record(FILE *rsp,const struct diag_record *r)
     fprintf(rsp,"{\"seq\":%llu,\"ns\":%llu,\"revision\":%llu,\"kind\":%u,\"code\":%u,\"name\":\"%s\",\"wall_ns\":%llu,\"cpu_ns\":%llu,\"wait_ns\":%llu,\"queue_depth\":%u,\"result\":%d",
         (unsigned long long)r->seq,(unsigned long long)r->ns,(unsigned long long)r->revision,r->kind,r->code,diag_record_name(r),
         (unsigned long long)r->wall_ns,(unsigned long long)r->cpu_ns,(unsigned long long)r->wait_ns,r->depth,r->result);
-    if (r->kind==DIAG_MANAGEMENT)
-        fprintf(rsp,",\"window_id\":%u,\"window_token\":%llu,\"old_origin\":\"%s\",\"new_origin\":\"%s\",\"old_reasons\":%u,\"reasons\":%u,\"source\":\"%s\",\"trigger_event_plus_one\":%u",
+    if (r->kind==DIAG_MANAGEMENT) {
+        struct diag_record trigger={.kind=DIAG_EVENT,.code=r->trigger?r->trigger-1:0};
+        fprintf(rsp,",\"window_id\":%u,\"window_token\":%llu,\"old_origin\":\"%s\",\"new_origin\":\"%s\",\"old_reasons\":%u,\"reasons\":%u,\"source\":\"%s\",\"trigger_event_plus_one\":%u,\"trigger_event\":\"%s\"",
             r->window_id,(unsigned long long)r->window_token,float_origin_name(r->old_origin),
-            float_origin_name(r->new_origin),r->old_reasons,r->reasons,float_origin_name(r->source),r->trigger);
+            float_origin_name(r->new_origin),r->old_reasons,r->reasons,float_origin_name(r->source),r->trigger,
+            r->trigger?diag_record_name(&trigger):"startup");
+    }
     fputc('}',rsp);
 }
 static void diag_print_frame(FILE *rsp,CGRect f)

@@ -65,3 +65,19 @@ def test_stale_tmp_consumes_retention(tmp_path,monkeypatch):
     monkeypatch.setattr(m,"MAX_FILES",1)
     with pytest.raises(ValueError):
         m.private_write(d,{"schema":1})
+
+def test_management_capture_requires_one_session():
+    snapshot_record = {"schema": 1, "session": "s", "snapshot": {}}
+    history_record = {"schema": 1, "session": "s", "events": [{"window_id": 23638}]}
+    records = {"--snapshot": snapshot_record, "--management-history": history_record}
+    capture = m.capture_management(records.__getitem__)
+    assert capture["kind"] == "management"
+    assert capture["snapshot"] == snapshot_record
+    assert capture["management_history"] == history_record
+    records["--management-history"] = dict(history_record, session="other")
+    try:
+        m.capture_management(records.__getitem__)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("mixed daemon sessions accepted")

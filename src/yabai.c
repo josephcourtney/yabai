@@ -411,7 +411,9 @@ int main(int argc, char **argv)
     startup_stage("space_manager_begin");
     space_manager_begin(&g_space_manager);
     startup_stage("window_manager_begin");
+    diag_management_startup = true;
     window_manager_begin(&g_space_manager, &g_window_manager);
+    diag_management_startup = false;
 
     if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
         update_window_notifications();

@@ -2895,14 +2895,14 @@ struct float_recovery_job {
     AXUIElementRef ref, app;
     pid_t pid;
     uint32_t wid;
-    uint64_t token, intent, epoch, mission, sid, started;
+    uint64_t token, intent, epoch, mission, gesture, sid, started;
     CGRect prior_frame;
     struct window_ax_observation observation;
     bool observed;
 };
 static dispatch_queue_t float_recovery_worker;
 static struct float_recovery_job *float_recovery_pending;
-static uint64_t float_recovery_last_pump;
+static uint64_t float_recovery_last_pump, float_recovery_gesture_revision;
 
 static bool float_recovery_settled(void)
 {
@@ -2929,7 +2929,7 @@ static uint64_t float_recovery_space(struct window *w)
         !qualification_window_in_space(w->id,sid) || window_is_sticky(w->id) ||
         !creation_server_owner(w->id,w->application->pid)) return 0;
     struct view *v=space_manager_query_view(&g_space_manager,sid);
-    return v && v->layout != VIEW_FLOAT ? sid : 0;
+    return v && v->layout != VIEW_FLOAT && !view_find_window_node(v,w->id) ? sid : 0;
 }
 static void float_recovery_pump(void)
 {
@@ -2958,6 +2958,7 @@ static void float_recovery_pump(void)
     job->pid=candidate->application->pid; job->wid=candidate->id;
     job->token=candidate->event_token; job->intent=candidate->float_revision;
     job->epoch=diag_epoch; job->mission=g_mission_control_reconcile_generation;
+    job->gesture=float_recovery_gesture_revision;
     job->sid=sid; job->started=now; job->prior_frame=candidate->frame;
     float_recovery_pending=job;
     dispatch_async(float_recovery_worker,^{
@@ -2977,6 +2978,7 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
         w->application->pid==job->pid && w->float_revision==job->intent &&
         CGRectEqualToRect(w->frame,job->prior_frame) &&
         job->epoch==diag_epoch && job->mission==g_mission_control_reconcile_generation &&
+        job->gesture==float_recovery_gesture_revision &&
         reconcile_before(diag_now(),job->started,RECONCILE_RESULT_AGE_NS);
     if (!current || !job->observed || !float_recovery_settled() ||
         float_recovery_space(w)!=job->sid) goto done;
@@ -2988,9 +2990,18 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
         o->movable,standard,window_level_is_standard(w),o->resizable,
         o->frame.size.width<=500 || o->frame.size.height<=500,
         o->frame.size.width>0 && o->frame.size.height>0);
+    if (!root) reasons |= FLOAT_REASON_NONROOT;
     if (!float_policy_admit(w->float_origin,reasons,true,true,true,true,root,
         w->application->is_hidden,o->minimized,o->fullscreen,w->scratchpad!=NULL,
-        window_check_rule_flag(w,WINDOW_RULE_MANAGED))) goto done;
+        window_check_rule_flag(w,WINDOW_RULE_MANAGED))) {
+        // A complete fresh observation may explain a continuing exclusion.
+        // Do not churn the history on identical reasons or overwrite initial evidence.
+        if (reasons && reasons != w->float_reasons) {
+            window_manager_set_float_state(w,w->float_origin,reasons,FLOAT_RECOVERY);
+            w->float_probe_after_ns=diag_now()+UINT64_C(5000000000);
+        }
+        goto done;
+    }
 
     // Update only the successfully observed policy attributes, not title/rules.
     // The unchanged prior frame guard rejects an intervening move/resize.
@@ -3070,6 +3081,8 @@ static void *event_loop_run(void *context)
             diag_owner = true;
             diag_own_request = false;
             diag_current_event = (unsigned)current.type + 1;
+            if (current.type==MOUSE_DOWN || current.type==MOUSE_UP || current.type==MOUSE_DRAGGED)
+                ++float_recovery_gesture_revision;
             unsigned diagnostic_level = diag_level();
             uint64_t started = diagnostic_level ? diag_now() : 0;
             uint64_t cpu_started = diagnostic_level ? diag_clock(CLOCK_THREAD_CPUTIME_ID) : 0;
@@ -3107,7 +3120,6 @@ static void *event_loop_run(void *context)
                 case WINDOW_RESIZED: case WINDOW_DEMINIMIZED: case SLS_WINDOW_ORDERED:
                 case SPACE_CHANGED: case DISPLAY_CHANGED: case MISSION_CONTROL_EXIT:
                 case MOUSE_UP: case WINDOW_RECONCILE: case DIAGNOSTIC_TICK:
-                case DAEMON_MESSAGE:
                     float_recovery_pump(); break;
                 default: break;
             }

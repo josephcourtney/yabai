@@ -22,3 +22,9 @@ Production revision b76188e9, window 23638/PID 49964: the launch log registered 
 5. Finish the pre-existing C1/P05 interactive qualification before promoting the diagnostic/recovery stack to production. No GitHub Actions; no automatic deployment or main merge.
 
 Known scope: structural/AXUnknown registration failures remain handled by the existing discovery path, not promoted by this recovery. Exact live AX timing and performance require macOS qualification. A single slow external AX RPC can outlast its deadline; a late result is discarded.
+
+## Capture and safety refinements
+
+Startup classification is recorded when diagnostics were enabled on launch, before event-owner activation. A successful AX probe that still fails policy updates the current reason mask only when the reasons change. A mouse gesture between probe submission and completion invalidates the observation. A node already present in the target tree without a managed-map entry is not recovered by this path; that inconsistency is reserved for structural diagnostics. Read-only daemon requests do not trigger operational recovery.
+
+For a running qualification daemon, `just diagnostic-management-export /path/to/private/evidence` produces one bounded, private capture containing the cached snapshot and management-only history from the same daemon session. These are sequential observations, not an atomic snapshot. For an ordinary running daemon, `./bin/yabai -m diagnostics --management-history` provides the read-only history directly.

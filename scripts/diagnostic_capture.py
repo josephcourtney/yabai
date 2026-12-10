@@ -37,6 +37,16 @@ def invoke(argv, timeout=10):
     return data
 
 
+def capture_management(query):
+    # Two distinct owner observations; not an atomic state/history pair.
+    snapshot = query("--snapshot")
+    history = query("--management-history")
+    if not snapshot.get("session") or snapshot["session"] != history.get("session"):
+        raise ValueError("daemon session changed during management capture")
+    return {"schema": 1, "kind": "management", "snapshot": snapshot,
+            "management_history": history}
+
+
 def compare(before, observed, after):
     a, b = before["snapshot"], after["snapshot"]
     # Dispatch revisions include the snapshot requests themselves. Require
@@ -130,15 +140,17 @@ def main():
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--observer", type=Path)
     p.add_argument("--directory", type=Path, required=True)
-    p.add_argument("--incident", action="store_true", help="export current retained incident only")
-    p.add_argument("--watch", action="store_true", help="foreground serial observer and incident exporter")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--incident", action="store_true", help="export current retained incident only")
+    modes.add_argument("--management", action="store_true", help="export management history and cached snapshot")
+    modes.add_argument("--watch", action="store_true", help="foreground serial observer and incident exporter")
     p.add_argument("--interval", type=float, default=5.0)
     args = p.parse_args()
     binary = str(args.binary.resolve())
     def query(*tokens):
         return invoke([binary, "-m", "diagnostics", *tokens])
-    if not 5 <= args.interval <= 60 or (args.watch and (args.incident or not args.observer)):
-        p.error("watch needs an observer, no --incident, and an interval of 5–60 seconds")
+    if not 5 <= args.interval <= 60 or (args.watch and not args.observer):
+        p.error("watch needs an observer and an interval of 5–60 seconds")
 
     def observe(cg_only):
         before = query("--snapshot")
@@ -192,7 +204,9 @@ def main():
         except KeyboardInterrupt:
             return
         return
-    if args.incident:
+    if args.management:
+        record = capture_management(query)
+    elif args.incident:
         data = query("--incident")
         record = {"schema": 1, "kind": "incident", "incident": data}
     else:
