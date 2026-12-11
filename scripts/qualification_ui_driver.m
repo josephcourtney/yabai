@@ -767,7 +767,7 @@ int main(int argc,char **argv) {
                 AXError resize_status=AXUIElementIsAttributeSettable(el,kAXSizeAttribute,&resizable);
                 [ax addObject:@{@"id":@(idnum),@"title":strattr(el,kAXTitleAttribute),@"frame":rectjson(r),
                     @"role":strattr(el,kAXRoleAttribute),@"subrole":strattr(el,kAXSubroleAttribute),
-                    @"move_settable":@(movable),@"resize_settable":@(resizable),
+                    @"move_settable":(movable ? @YES : @NO),@"resize_settable":(resizable ? @YES : @NO),
                     @"move_status":@((int)move_status),@"resize_status":@((int)resize_status)}];
             }
             NSArray *list=cglist(); if(!list) complete=false;

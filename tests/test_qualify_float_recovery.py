@@ -5,7 +5,8 @@ from copy import deepcopy
 import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from qualify_float_recovery import verify_sample, verify_history, check_successor, FIXED_REASON
+from qualify_float_recovery import (verify_sample, verify_history, check_successor,
+    FIXED_REASON, require_ax_capability, cleanup_scope)
 from qualify_interactive import Pending, Refused
 
 
@@ -88,3 +89,33 @@ def test_successor_requires_new_generation():
         check_successor(old,new)
     new["internal"]["generation"]+=1
     check_successor(old,new)
+
+
+
+@pytest.mark.parametrize("value,expected",[(True,True),(False,False),(1,True),(0,False)])
+def test_ax_binary_json_encoding(value,expected):
+    require_ax_capability({"move_status":0,"move_settable":value},"move",expected)
+
+
+@pytest.mark.parametrize("status,value",[(0,2),(0,"1"),(0,1.0),(0,None),(-25204,True),(False,True),(0,False)])
+def test_ax_malformed_or_unavailable_is_not_admitted(status,value):
+    with pytest.raises(Pending):
+        require_ax_capability({"move_status":status,"move_settable":value},"move",True)
+
+
+def test_numeric_capabilities_pass_full_independent_witness():
+    data=fixture()
+    data[3]["ax"][0].update(move_settable=1,resize_settable=0)
+    assert sample(data)["internal"]["float_origin"]=="automatic"
+
+
+def test_cleanup_waits_only_for_exact_retiring_fixture():
+    bounds=(0,0,800,600)
+    old={"id":4,"pid":5,"frame":[0,0,360,240]}
+    cleanup_scope([],[],{(5,4)},bounds)
+    with pytest.raises(Pending):
+        cleanup_scope([old],[4],{(5,4)},bounds)
+    with pytest.raises(Refused):
+        cleanup_scope([dict(old,pid=6)],[4],{(5,4)},bounds)
+    with pytest.raises(Refused):
+        cleanup_scope([],[7],{(5,4)},bounds)

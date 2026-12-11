@@ -43,6 +43,30 @@ AUTOMATED = ("FQ2","FQ1","FQ9","FQ3","FQ5","FQ4","FQ7","FQ12")
 FIXED_REASON = 1 << 5
 
 
+def require_ax_capability(row, name, expected):
+    status, value = row.get(name+"_status"), row.get(name+"_settable")
+    # CF Boolean is an unsigned char; older helpers can serialize it as 0/1.
+    # Reject missing, nonbinary, string, float and unsuccessful AX responses.
+    if type(status) is not int or status != 0:
+        raise Pending(f"AX {name} query failed: status={status!r}, settable={value!r}")
+    if type(value) not in (bool,int) or value not in (0,1):
+        raise Pending(f"AX {name} response invalid: status={status!r}, settable={value!r}")
+    if bool(value) is not expected:
+        raise Pending(f"AX {name} capability mismatch: expected={expected}, observed={value!r}")
+
+
+def cleanup_scope(visible, members, retired, bounds):
+    """No foreign windows tolerated; known retiring fixture may need time to disappear."""
+    known = set(retired)
+    if any((w.get("pid"),w.get("id")) not in known or not inside(bounds,w["frame"]) for w in visible):
+        raise Refused("foreign or out-of-display ordinary window during cleanup")
+    known_ids = {wid for _,wid in known}
+    if set(members)-known_ids:
+        raise Refused("foreign or unresolved Space membership during cleanup")
+    if visible or members:
+        raise Pending("known retiring fixture has not disappeared")
+
+
 def verify_sample(s, tracked, snap, native, *, pid, wid, title, origin, resizable,
                   generation=None, initial_reason=0, scratchpad=None):
     """Exact identity + independent AX/CG + effective state, never a screenshot verdict."""
@@ -62,11 +86,8 @@ def verify_sample(s, tracked, snap, native, *, pid, wid, title, origin, resizabl
         raise Pending("exact fixture title/PID not converged")
     if (a.get("role"),a.get("subrole"))!=("AXWindow","AXStandardWindow"):
         raise Pending("fixture is not independently an AX standard window")
-    if a.get("move_status")!=0 or a.get("move_settable") is not True:
-        raise Pending("fixture move capability unavailable")
-    # Unsupported is not enough to prove a successful settable query.
-    if a.get("resize_status")!=0 or a.get("resize_settable") is not resizable:
-        raise Pending("native resize capability not in required state")
+    require_ax_capability(a,"move",True)
+    require_ax_capability(a,"resize",resizable)
     rows=[r for r in snap["windows"] if r["id"]==wid and r["pid"]==pid]
     if len(rows)!=1:
         raise Pending("diagnostic identity not converged")
@@ -167,6 +188,7 @@ class Session:
         self.scratch_label="yabai-fq-scratch-"+self.nonce
         self.active_phase=None
         self.log_files=[]
+        self.retired=set()
 
     def checkpoint(self):
         json_write(self.out/"report.json",self.report)
@@ -261,6 +283,8 @@ class Session:
         self.topology=self.desktop()[2]
         s,_=self.guard(empty=True,allow_float_layout=True)
         self.original=s["type"]
+        self.report["original_layout"]=self.original
+        self.checkpoint()
         if self.original!="bsp":
             if not self.a.provision_empty:
                 raise Refused("explicit temporary BSP provisioning required")
@@ -276,7 +300,10 @@ class Session:
         self.guard(empty=empty)
         self.report["actions"].append({"fixture":command,"time_ns":time.monotonic_ns()})
         self.checkpoint()
+        previous=self.fixture.current
         row=self.fixture.send(command)
+        if command=="close" and previous and previous.get("id",0)>0:
+            self.retired.add((self.fixture.p.pid,previous["id"]))
         if command in ("fixed","normal"):
             if row["id"]<=0 or not row["title"].startswith("yabai-fq-"+self.nonce+"-"):
                 raise Refused("fixture creation acknowledgement invalid")
@@ -288,9 +315,25 @@ class Session:
         snap=self.query("diagnostics","--snapshot")
         if snap["session"]!=self.session:
             raise Refused("snapshot session changed")
-        return verify_sample(s,tracked,snap["snapshot"],native,pid=self.fixture.p.pid,
-            wid=fixture["id"],title=fixture["title"],origin=origin,resizable=resizable,
-            generation=generation,initial_reason=initial_reason,scratchpad=scratchpad)
+        wid=fixture["id"]
+        # Preserve the exact independent read even if validation raises Pending.
+        witness={"phase":self.active_phase,"time_ns":time.monotonic_ns(),
+            "expected":{"id":wid,"origin":origin,"resizable":resizable,"generation":generation},
+            "native":native,"tracked":tracked.get(wid),
+            "internal":[r for r in snap["snapshot"]["windows"] if r["id"]==wid],
+            "space":{"id":s["id"],"members":s["windows"]},
+            "snapshot_revision":snap["snapshot"]["revision"]}
+        self.report["last_observation"]=witness
+        try:
+            result=verify_sample(s,tracked,snap["snapshot"],native,pid=self.fixture.p.pid,
+                wid=wid,title=fixture["title"],origin=origin,resizable=resizable,
+                generation=generation,initial_reason=initial_reason,scratchpad=scratchpad)
+        except (Pending,Refused) as exc:
+            self.evidence.event({"kind":"fixture-observation","result":"unverified",
+                "reason":str(exc),**witness})
+            raise
+        self.evidence.event({"kind":"fixture-observation","result":"verified",**witness})
+        return result
 
     def capture(self,stage,result):
         try:
@@ -441,29 +484,73 @@ class Session:
         self.report["result"]="passed_partial_coverage"
         self.checkpoint()
 
+    def cleanup_guard(self):
+        self.identity()
+        s=self.space()
+        _,bounds,_,visible=self.desktop()
+        # No titles or screenshots of foreign windows needed for this witness.
+        rows=[{k:w.get(k) for k in ("id","pid","owner","frame","alpha")} for w in visible[:64]]
+        witness={"space":{"id":s["id"],"index":s["index"],"type":s["type"],
+                          "label":s.get("label"),"visible":s.get("is-visible"),
+                          "members":s["windows"][:128]},
+                 "visible_windows":rows,"visible_count":len(visible),
+                 "member_count":len(s["windows"]),"retired":sorted(self.retired)}
+        self.report["last_cleanup_observation"]=witness
+        self.evidence.event({"kind":"cleanup-observation",**witness})
+        if not s.get("is-visible") or s.get("label","")!="" or s["type"] not in ("bsp",self.original):
+            raise Refused("target Space visibility/label/layout changed during cleanup")
+        # Confirm the daemon's current owner if a retiring ID still appears in
+        # the Space: an ID reused by an unrelated process is not ours.
+        if s["windows"]:
+            owners={w["id"]:w["pid"] for w in self.query("query","--windows")}
+            if any((owners.get(wid),wid) not in self.retired for wid in s["windows"]):
+                raise Refused("foreign or unresolved daemon Space member during cleanup")
+        cleanup_scope(visible,s["windows"],self.retired,bounds)
+        return (),s
+
     def cleanup(self):
         errors=[]
-        # Stop only children we started. Never restore Space layout with foreign windows.
+        # Close gracefully through the owned fixture's private command channel.
+        # No synthetic input or actions directed at unrelated applications.
         if self.fixture:
+            f=self.fixture
+            if f.current and f.current.get("id",0)>0:
+                self.retired.add((f.p.pid,f.current["id"]))
             try:
-                stop_child(self.fixture.p)
+                if f.p.poll() is None:
+                    try:
+                        f.send("quit")
+                        f.p.wait(timeout=5)
+                    except (OSError,ValueError,Refused,subprocess.SubprocessError):
+                        stop_child(f.p)
+                if f.p.poll() is None:
+                    raise Refused("owned fixture did not exit")
             except Exception as exc:
                 errors.append("fixture: "+str(exc))
             self.fixture=None
+        restored=not self.provisioned
         if self.daemon and self.daemon.poll() is None:
             try:
                 if self.provisioned:
-                    converge(lambda:((),self.guard(empty=True,allow_float_layout=True,cleanup=True)),timeout=12)
+                    converge(self.cleanup_guard,timeout=12)
+                    self.cleanup_guard()
                     self.command("space",self.a.space_index,"--layout",self.original)
+                    _,s=self.cleanup_guard()
+                    if s["type"]!=self.original:
+                        raise Refused("restored layout did not verify")
+                    restored=True
             except Exception as exc:
                 errors.append("Space layout not restored: "+str(exc))
             try:
                 stop_child(self.daemon)
             except Exception as exc:
                 errors.append("daemon: "+str(exc))
+        if not restored and not any("Space layout" in e for e in errors):
+            errors.append("Space layout restoration could not be verified")
         for log in self.log_files:
             log.close()
-        return {"result":"failed" if errors else "passed","errors":errors}
+        return {"result":"failed" if errors else "passed","errors":errors,
+                "original_layout":self.original,"layout_restored":restored}
 
 
 def main():
