@@ -1814,7 +1814,10 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
         }
     }
 
-    if (global_window_count != window_count-empty_count) {
+    bool unresolved=false;
+    if(refresh_index!=-1) for(int i=0;i<global_window_count;++i)
+        if(!window_manager_find_window(wm,global_window_list[i])) { unresolved=true; break; }
+    if (global_window_count != window_count-empty_count || unresolved) {
         if (refresh_index == -1) {
             bool missing_window = false;
             uint32_t *app_window_list = NULL;
@@ -1884,7 +1887,10 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
                 CFRelease(data_ref);
             }
 
-            if (ts_buf_len(app_window_list) > 0) {
+            missing_window=false;
+            for(int i=0;i<global_window_count;++i)
+                if(!window_manager_find_window(wm,global_window_list[i])) { missing_window=true; break; }
+            if (missing_window) {
                 debug("%s: workaround failed to resolve all windows for %s\n", __FUNCTION__, application->name);
                 buf_push(wm->applications_to_refresh, application);
             } else {
@@ -3086,8 +3092,11 @@ void window_manager_begin(struct space_manager *sm, struct window_manager *wm)
                 window_manager_add_application(wm, application);
                 window_manager_add_existing_application_windows(sm, wm, application, -1);
             } else {
+                bool retry=application->ax_retry;
+                r1_application_rejected(application);
                 application_unobserve(application);
                 application_destroy(application);
+                if(retry) application_launch_retry(process);
             }
         } else {
             debug("%s: %s (%d) is not observable, subscribing to activationPolicy changes\n", __FUNCTION__, process->name, process->pid);

@@ -404,3 +404,7 @@ P0.5 effect contract: separate submitted AX writes (including individual return 
 ### Automatic floating recovery
 
 Management exclusion origin is separate from observed policy predicates and effective floating state. See [incident and recovery contract](docs/window-management-recovery-2026-12-10.md).
+
+### R1 registration reliability
+
+A registry gap is distinct from floating classification. Independent CG inventory drives a bounded AX worker only when normal, visible root candidates of admitted applications are absent. Results are matched against fresh owner, actual Space, application incarnation, gesture, configuration and revision. Preserve observer/rule gates; record rejection details and retry instead of silently dropping transient failures. Cache inventory evidence separately from structural consistency, independent of diagnostic profile. See docs/registration-recovery-2026-12-11.md.

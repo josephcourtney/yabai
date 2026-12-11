@@ -343,11 +343,26 @@ static bool application_initial_accept(struct application_observer_job *job)
 }
 
 
+static void r1_application_rejected(struct application *app)
+{
+    struct r1_key key={app->pid,0,app->reconcile_generation};
+    r1_note(&registration_recovery,key,0,diag_now(),R1_APP_REJECTED,
+        app->observer_create_status,app->observer_success_mask);
+    for(unsigned i=0;i<array_count(ax_application_notification);++i)
+        if((app->observer_attempted_mask & (1u<<i)) &&
+           !(app->observer_success_mask & (1u<<i)))
+            r1_note(&registration_recovery,key,0,diag_now(),R1_APP_NOTIFY_ERROR,
+                app->observer_notification_status[i],i);
+}
 static void application_launch_retry(struct process *process)
 {
     if(__atomic_exchange_n(&process->observer_retry_pending,true,__ATOMIC_ACQ_REL)) return;
     process_retain(process);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+    unsigned attempt=process->observer_retry_attempts;
+    if(attempt<UINT_MAX) ++process->observer_retry_attempts;
+    uint64_t delay=attempt>=10?R1_MAX_DELAY:UINT64_C(100000000)<<attempt;
+    if(delay>R1_MAX_DELAY) delay=R1_MAX_DELAY;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)delay),dispatch_get_main_queue(), ^{
         __atomic_store_n(&process->observer_retry_pending,false,__ATOMIC_RELEASE);
         if (!__atomic_load_n(&process->terminated,__ATOMIC_ACQUIRE))
             event_loop_post(&g_event_loop,APPLICATION_LAUNCHED,process,0);
@@ -463,13 +478,15 @@ static EVENT_HANDLER(APPLICATION_OBSERVER_RESULT)
     ++application_observer_completed;
     if(current && job->ready) {
         ++application_observer_admitted;
+        process->observer_retry_attempts=0;
         application->is_hidden=application_is_hidden(application);
         application->observer_async=true;
         application_attach_observer(application);
         application_admit(process,application,job);
     } else {
         bool retry=current && application->ax_retry;
-        if(!current) ++application_observer_stale; else ++application_observer_failed;
+        if(!current) ++application_observer_stale;
+        else { ++application_observer_failed; r1_application_rejected(application); }
         application_retire(application);
         if(retry) application_launch_retry(process);
     }

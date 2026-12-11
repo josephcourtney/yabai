@@ -2329,12 +2329,15 @@ static void reconcile_observe(struct reconcile_job *job)
     if (n>RECONCILE_PAGE_CAP || n>total-job->offset || (total>0 && !n)) goto done;
     job->total=total;
     uint64_t id_started=diag_now(), id_cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
+    AXError id_error=kAXErrorSuccess;
     for (CFIndex i=0; i<n; ++i) {
         if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) break;
         AXUIElementRef ref=(AXUIElementRef)CFArrayGetValueAtIndex(list,i);
         if (!ref || CFGetTypeID(ref)!=AXUIElementGetTypeID()) continue;
         uint32_t id=0;
-        if (_AXUIElementGetWindow(ref,&id)==kAXErrorSuccess && id==job->target) {
+        AXError id_status=_AXUIElementGetWindow(ref,&id);
+        if(id_status!=kAXErrorSuccess && id_status!=kAXErrorNoValue) id_error=id_status;
+        if (id_status==kAXErrorSuccess && id==job->target) {
             job->items[job->count].ref=(AXUIElementRef)CFRetain(ref);
             job->items[job->count].id=id;
             job->items[job->count++].index=job->offset+i;
@@ -2345,6 +2348,10 @@ static void reconcile_observe(struct reconcile_job *job)
     if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) goto expired;
     job->next_offset=(CFIndex)reconcile_next_offset((uint64_t)job->offset,(uint64_t)n,(uint64_t)total);
     job->outcome=(job->offset || job->next_offset || n<total)?RECONCILE_PARTIAL:RECONCILE_OK;
+    if(id_error!=kAXErrorSuccess && !job->count && !job->next_offset) {
+        err=id_error;
+        job->outcome=RECONCILE_AX_ERROR;
+    }
     goto done;
 expired:
     job->outcome=RECONCILE_DEADLINE;
@@ -2382,12 +2389,13 @@ static bool r1_target(uint32_t wid,pid_t pid,uint64_t sid)
 {
     return sid && space_is_user(sid) && space_is_visible(sid) &&
         qualification_window_in_space(wid,sid) && creation_server_owner(wid,pid) &&
-        !window_parent(wid) && window_level(wid)==g_layer_normal_window_level;
+        !window_parent(wid) && window_level(wid)==CGWindowLevelForKey(kCGNormalWindowLevelKey);
 }
 static void r1_scan(uint64_t now)
 {
     struct r1_state *s=&registration_recovery;
     r1_begin(s,now);
+    s->scan_epoch=diag_epoch;
     CFArrayRef list=CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
         kCGWindowListExcludeDesktopElements,kCGNullWindowID);
     if(!list) { s->complete=false; return; }

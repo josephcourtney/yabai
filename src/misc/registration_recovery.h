@@ -23,7 +23,7 @@ struct r1_event { uint64_t seq,ns,sid; struct r1_key key; unsigned reason,detail
 struct r1_state {
     struct r1_candidate candidates[R1_CAP];
     struct r1_event events[R1_HISTORY];
-    uint64_t scan,scan_ns,seq,overwritten,dropped;
+    uint64_t scan,scan_ns,scan_epoch,seq,overwritten,dropped;
     unsigned unadmitted;
     bool complete;
 };

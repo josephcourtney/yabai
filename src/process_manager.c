@@ -62,6 +62,7 @@ static struct process *process_create(ProcessSerialNumber psn, pid_t pid)
     process->psn = psn;
     process->references = 1;
     process->observer_retry_pending=false;
+    process->observer_retry_attempts=0;
     process->policy = NSApplicationActivationPolicyProhibited;
     process->pid = pid;
     process->name = process_name;

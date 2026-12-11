@@ -255,7 +255,8 @@ static void r1_print(FILE *rsp,bool history)
     struct r1_state *s=&registration_recovery;
     unsigned missing=0,confirmed=0;
     uint64_t now=diag_now();
-    bool fresh=g_window_reconciliation_enabled && s->complete && s->scan_ns &&
+    bool fresh=g_window_reconciliation_enabled && s->complete && s->scan_ns && s->scan_epoch==diag_epoch &&
+        !g_mission_control_mode &&
         now>=s->scan_ns && now-s->scan_ns <
         (uint64_t)g_window_reconciliation_interval_ms*NSEC_PER_MSEC+2*R1_SECOND;
     fprintf(rsp,"{\"scope\":\"visible_normal_root_admitted\",\"enabled\":%s,\"fresh\":%s,"

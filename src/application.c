@@ -42,14 +42,19 @@ static OBSERVER_CALLBACK(application_notification_handler)
 
 bool application_prepare_observer(struct application *application)
 {
-    if (AXObserverCreate(application->pid, application_notification_handler, &application->observer_ref) == kAXErrorSuccess) {
+    application->observer_create_status=AXObserverCreate(application->pid, application_notification_handler, &application->observer_ref);
+    if(application->observer_create_status==kAXErrorCannotComplete) application->ax_retry=true;
+    if (application->observer_create_status == kAXErrorSuccess) {
         for (int i = 0; i < array_count(ax_application_notification); ++i) {
             AXError result = AXObserverAddNotification(application->observer_ref, application->ref, ax_application_notification[i], NULL);
+            application->observer_attempted_mask |= 1 << i;
+            application->observer_notification_status[i]=result;
             if (result == kAXErrorSuccess || result == kAXErrorNotificationAlreadyRegistered) {
                 application->notification |= 1 << i;
+                application->observer_success_mask |= 1 << i;
             } else {
                 if (result == kAXErrorCannotComplete) application->ax_retry = true;
-                debug("%s: error '%s' for application '%s' and notification '%s'\n", __FUNCTION__, ax_error_str[-result], application->name, ax_application_notification_str[i]);
+                debug("%s: AX status %d for application '%s' and notification '%s'\n", __FUNCTION__, (int)result, application->name, ax_application_notification_str[i]);
             }
         }
 

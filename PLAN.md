@@ -182,3 +182,7 @@ Implementation candidate: provenance, bounded asynchronous observation, owner re
 #### FQ live harness (2026-12-10)
 
 Added an owned AppKit fixture and scoped evidence-producing runner for FQ1–5, FQ9, FQ12 and partial FQ7. FQ6, FQ8, FQ10, FQ11 and deterministic in-flight FQ7 remain separate gates. Build and execute on macOS; implementation alone does not qualify production.
+
+### R1 — Registration reliability (2026-12-11)
+
+Tart 30309 and Obsidian 30453 were independently confirmed to be movable/resizable AXStandardWindow identities with exact CG/AX geometry, but missing in the registry. Existing reconciliation was restricted to Zen. R1 replaces this with candidate-driven visible-window recovery, bounded per-window retry, exact owner/Space/generation validation, failure history, and profile-independent cached inventory checks. Native and interactive qualification remain gates. See docs/registration-recovery-2026-12-11.md.

@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -104,7 +104,7 @@ c2-ipc-qual output: qualify-running
 refresh:
     ./bin/yabai -m window --refresh
 
-# Enable or disable Zen window reconciliation.
+# Enable or disable general visible-window reconciliation.
 auto state="on":
     ./bin/yabai -m config window_reconciliation {{quote(state)}}
     ./bin/yabai -m config window_reconciliation
@@ -312,3 +312,13 @@ build-float-fixture:
 # Owns a fresh candidate daemon. Stop the production daemon yourself first.
 qualify-float space_index space_id display_id output *options:
     python3 scripts/qualify_float_recovery.py --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}
+
+test-registration-recovery:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -O2 tests/portable/registration_recovery.c -o "$tmp/r1"
+    "$tmp/r1"
+    clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/registration_recovery.c -o "$tmp/r1-sanitized"
+    "$tmp/r1-sanitized"

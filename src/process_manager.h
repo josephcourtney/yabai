@@ -13,6 +13,7 @@ struct process
     int policy;
     bool volatile terminated;
     bool observer_retry_pending;
+    unsigned observer_retry_attempts;
     uint32_t references;
 };
 

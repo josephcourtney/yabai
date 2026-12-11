@@ -80,6 +80,8 @@ struct application
     char *name;
     AXObserverRef observer_ref;
     uint8_t notification;
+    uint8_t observer_success_mask,observer_attempted_mask;
+    AXError observer_create_status,observer_notification_status[7];
     uint32_t open_menus;
     uint64_t reconcile_generation;
     CFIndex reconcile_offset;
