@@ -2401,26 +2401,61 @@ static void r1_scan(uint64_t now)
     if(!list) { s->complete=false; return; }
     CFIndex n=CFArrayGetCount(list);
     if(n>4096) { n=4096; s->complete=false; }
+    struct qualification_recovery_state *q=&qualification_recovery;
+    bool trace_target=qualification_recovery_env("YABAI_QUAL_REGISTRATION") &&
+        q->suppressed_id && !q->recovered_id &&
+        reconcile_before(now,q->armed_ns,QUALIFICATION_RECOVERY_LEASE_NS);
+    bool target_seen=false;
     for(CFIndex i=0;i<n;++i) {
         CFDictionaryRef row=CFArrayGetValueAtIndex(list,i);
         int id=0,pid=0,layer=0;
         if(!row || CFGetTypeID(row)!=CFDictionaryGetTypeID() ||
            !r1_number(row,kCGWindowNumber,&id) || !r1_number(row,kCGWindowOwnerPID,&pid) ||
            !r1_number(row,kCGWindowLayer,&layer)) { s->complete=false; continue; }
-        if(id<=0 || pid<=0 || layer!=0 || window_manager_find_window(&g_window_manager,(uint32_t)id)) continue;
+        bool target=trace_target && id>0 && (uint32_t)id==q->suppressed_id && pid==q->pid;
+        if(target) target_seen=true;
+        if(id<=0 || pid<=0 || layer!=0 || window_manager_find_window(&g_window_manager,(uint32_t)id)) {
+            if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
+                R1_QUAL_SCAN_REJECTED,0,1u);
+            continue;
+        }
         CFTypeRef bounds=CFDictionaryGetValue(row,kCGWindowBounds);
         CGRect frame;
         if(!bounds || CFGetTypeID(bounds)!=CFDictionaryGetTypeID() ||
            !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)bounds,&frame) ||
            !isfinite(frame.size.width) || !isfinite(frame.size.height) ||
-           frame.size.width<=0 || frame.size.height<=0) continue;
+           frame.size.width<=0 || frame.size.height<=0) {
+            if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
+                R1_QUAL_SCAN_REJECTED,0,2u);
+            continue;
+        }
         struct application *app=window_manager_find_application(&g_window_manager,pid);
-        if(!app || !app->ref || !app->is_observing) { ++s->unadmitted; continue; }
-        if(app->is_hidden) continue;
+        if(!app || !app->ref || !app->is_observing) {
+            ++s->unadmitted;
+            if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
+                R1_QUAL_SCAN_REJECTED,0,4u);
+            continue;
+        }
+        if(app->is_hidden) {
+            if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
+                R1_QUAL_SCAN_REJECTED,0,8u);
+            continue;
+        }
         uint64_t sid=window_space((uint32_t)id);
         if(r1_target((uint32_t)id,pid,sid))
             r1_touch(s,(struct r1_key){pid,(uint32_t)id,app->reconcile_generation},sid,now);
+        else if(target) {
+            unsigned mask=0;
+            if(!sid || !space_is_user(sid) || !space_is_visible(sid)) mask|=16u;
+            if(!qualification_window_in_space((uint32_t)id,sid)) mask|=32u;
+            if(!creation_server_owner((uint32_t)id,pid)) mask|=64u;
+            if(window_parent((uint32_t)id)) mask|=128u;
+            if(window_level((uint32_t)id)!=CGWindowLevelForKey(kCGNormalWindowLevelKey)) mask|=256u;
+            r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},sid,now,R1_QUAL_SCAN_REJECTED,0,mask);
+        }
     }
+    if(trace_target && !target_seen)
+        r1_note(s,(struct r1_key){q->pid,q->suppressed_id,q->generation},q->sid,now,R1_QUAL_SCAN_ABSENT,0,0);
     CFRelease(list);
 }
 void window_reconciliation_tick(void)

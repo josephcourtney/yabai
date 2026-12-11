@@ -32,5 +32,9 @@ int main(void)
     assert(!qualification_recovery_membership(false,true,true,0,false));
     assert(!qualification_recovery_membership(false,true,true,1,true));
     assert(!qualification_recovery_membership(false,true,true,2,true));
+    // No known target membership can authorize recovery, even when the
+    // isolated anchor is valid. A positive target membership is mandatory.
+    assert(!qualification_recovery_membership(false,true,false,0,true));
+    assert(!qualification_recovery_membership(false,true,false,1,true));
     puts("qualification recovery: scope, lease, exact ID, duplicate, retirement and pending membership guards passed");
 }

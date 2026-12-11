@@ -83,7 +83,8 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     assert ordinary.index("qualification_recovery_suppress(app,job->id)") < ordinary.index("window_manager_create_and_add_window")
     assert "qualification_recovery_suppress(application,window_id)" in legacy
     assert "qualification_recovery_suppress" not in msg.split("void window_reconciliation_result(void *context)",1)[1].split("static void refresh_untracked_windows",1)[0]
-    assert 'if(!owned || foreign)' in arm
+    assert 'if(!owned || foreign || (native && owned!=1))' in arm
+    assert '.anchor_id=native?anchor_id:0' in arm
     header=(ROOT/"src/misc/qualification_recovery.h").read_text()
     assert "QUALIFICATION_RECOVERY_LEASE_NS" in header
     assert "q->generation==generation" in header
@@ -91,9 +92,12 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     assert "window_space_list(id,&count)" in matches
     assert "spaces && count==1 && spaces[0]==q->sid" in matches
     assert "native && suppressing && !rejected && count==0" in matches
-    assert "CGRectContainsRect(CGDisplayBounds(did),frame)" in matches
-    assert "display_space_id(did)==q->sid" in matches
-    assert "qualification_recovery_membership(exact,native,suppressing,count,contained)" in matches
+    assert "anchor->application==app" in matches
+    assert "creation_server_owner(q->anchor_id,app->pid)" in matches
+    assert "qualification_window_in_space(q->anchor_id,q->sid)" in matches
+    assert "q->anchor_id!=id" in matches
+    assert "!window_manager_find_window(&g_window_manager,id)" in matches
+    assert "qualification_recovery_membership(exact,native,suppressing,count,anchor_valid)" in matches
     assert "qualification_recovery_matches(app,id,now,true)" in EV
     assert "qualification_recovery_matches(app,id,now,false)" in EV
     assert "R1_QUAL_MEMBERSHIP" in matches

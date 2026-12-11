@@ -1086,21 +1086,24 @@ static bool qualification_recovery_matches(struct application *app,uint32_t id,u
     int count=0;
     uint64_t *spaces=window_space_list(id,&count);
     bool exact=spaces && count==1 && spaces[0]==q->sid;
-    bool contained=false;
+    bool anchor_valid=false;
     if(native && suppressing && !rejected && count==0) {
-        uint32_t did=space_display_id(q->sid);
-        CGRect frame=CGRectZero;
-        contained=did && SLSGetWindowBounds(g_connection,id,&frame)==kCGErrorSuccess &&
-            frame.size.width>0 && frame.size.height>0 &&
-            CGRectContainsRect(CGDisplayBounds(did),frame) &&
-            display_space_id(did)==q->sid;
+        // Dropping one event for the expressly authorized fixture is not an
+        // admission decision. The stable anchor establishes the test scope
+        // while the new target is still unplaced or not yet ordered.
+        struct window *anchor=window_manager_find_window(&g_window_manager,q->anchor_id);
+        anchor_valid=q->anchor_id && q->anchor_id!=id && anchor &&
+            anchor->application==app && creation_server_owner(q->anchor_id,app->pid) &&
+            qualification_window_in_space(q->anchor_id,q->sid) &&
+            !window_manager_find_window(&g_window_manager,id);
+        if(!anchor_valid) rejected|=64u;
     }
     if(!exact) {
         // Record raw membership count and first returned Space (if valid).
         r1_note(&registration_recovery,(struct r1_key){app->pid,id,app->reconcile_generation},
             spaces && count>0?spaces[0]:0,now,R1_QUAL_MEMBERSHIP,0,(unsigned)count);
     }
-    if(!qualification_recovery_membership(exact,native,suppressing,count,contained)) rejected|=32u;
+    if(!qualification_recovery_membership(exact,native,suppressing,count,anchor_valid)) rejected|=32u;
     else if(!exact && !rejected)
         r1_note(&registration_recovery,(struct r1_key){app->pid,id,app->reconcile_generation},
             q->sid,now,R1_QUAL_PENDING_MEMBERSHIP,0,0);

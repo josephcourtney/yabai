@@ -346,20 +346,24 @@ static void diag_command(FILE *rsp,char *message)
         uint32_t *members=space_window_list(sid,&count,true);
         bool foreign=!members || count<=0 || count>64;
         unsigned owned=0;
+        uint32_t anchor_id=0;
+        bool native=qualification_recovery_env("YABAI_QUAL_REGISTRATION") &&
+            string_equals(label->label,"yabai-registration-qualification");
         if(!foreign) for(int i=0;i<count;++i) {
             struct window *window=window_manager_find_window(&g_window_manager,members[i]);
             if(!window || window->application!=app || !qualification_window_in_space(members[i],sid))
                 foreign=true;
-            else ++owned;
+            else { ++owned; anchor_id=members[i]; }
         }
         table_for (struct window *window,g_window_manager.window,{
             if(window->application==app && !qualification_window_in_space(window->id,sid)) foreign=true;
         })
-        if(!owned || foreign) {
+        if(!owned || foreign || (native && owned!=1)) {
             daemon_fail(rsp,"qualification recovery requires isolated fixture Space\n"); return;
         }
         qualification_recovery=(struct qualification_recovery_state){
-            .pid=app->pid,.generation=app->reconcile_generation,.sid=sid,.armed_ns=diag_now()
+            .pid=app->pid,.generation=app->reconcile_generation,.sid=sid,.armed_ns=diag_now(),
+            .anchor_id=native?anchor_id:0
         };
         fprintf(rsp,"{\"armed\":true,\"pid\":%d,\"sid\":%llu}\n",pid,(unsigned long long)sid);
         return;

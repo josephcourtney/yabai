@@ -6,7 +6,7 @@
 struct qualification_recovery_state {
     int32_t pid;
     uint64_t generation,sid,armed_ns,suppressed_ns,recovered_ns,retired_ns;
-    uint32_t suppressed_id,recovered_id;
+    uint32_t suppressed_id,recovered_id,anchor_id;
     unsigned suppressed_count;
 };
 static inline bool qualification_recovery_candidate(const struct qualification_recovery_state *q,
@@ -19,12 +19,14 @@ static inline bool qualification_recovery_candidate(const struct qualification_r
 }
 // Pending membership is not an admission witness. Only the explicitly
 // authorized native fixture may drop its early creation notification while
-// WindowServer reports no Space IDs, with a positive contained-frame witness.
-// Conflicting or malformed nonempty membership is never accepted.
+// WindowServer reports no Space IDs, with the stable, exact anchor witness
+// from the isolated arm operation. The new window need not yet be ordered or
+// have a usable frame. Conflicting or malformed nonempty membership is never
+// accepted. This exception never permits actual registration or recovery.
 static inline bool qualification_recovery_membership(bool exact,bool native,
-    bool suppressing,int count,bool contained)
+    bool suppressing,int count,bool anchor_valid)
 {
-    return exact || (native && suppressing && count==0 && contained);
+    return exact || (native && suppressing && count==0 && anchor_valid);
 }
 static inline bool qualification_recovery_record_suppressed(struct qualification_recovery_state *q,
     bool enabled,int32_t pid,uint64_t generation,uint64_t sid,uint32_t id,uint64_t now)
