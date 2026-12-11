@@ -1066,26 +1066,46 @@ static bool qualification_recovery_matches(struct application *app,uint32_t id,u
 {
     struct qualification_recovery_state *q=&qualification_recovery;
     if(!app || !qualification_recovery_candidate(q,qualification_recovery_enabled(),
-        app->pid,app->reconcile_generation,
-        g_space_manager.current_space_id,id,now)) return false;
+        app->pid,app->reconcile_generation,q->sid,id,now)) return false;
     struct space_label *label=space_manager_get_label_for_space(&g_space_manager,q->sid);
-    return qualification_recovery_scope(app,label) &&
-        space_is_visible(q->sid) && space_manager_active_space()==q->sid && !g_mission_control_mode &&
-        creation_server_owner(id,app->pid) && qualification_window_in_space(id,q->sid);
+    // The exact visible WindowServer Space, not a momentary focused window,
+    // is authoritative for the native fixture. During new-window activation
+    // the focused-window cache may refer to an unregistered or previous window.
+    // Keep the historical Zen scope's focus requirement unchanged.
+    bool scope=qualification_recovery_scope(app,label);
+    bool native=scope && qualification_recovery_env("YABAI_QUAL_REGISTRATION") &&
+        string_equals(label->label,"yabai-registration-qualification");
+    bool focus=native || (g_space_manager.current_space_id==q->sid &&
+        space_manager_active_space()==q->sid);
+    unsigned rejected=0;
+    if(!scope) rejected|=1u;
+    if(!space_is_visible(q->sid)) rejected|=2u;
+    if(!focus) rejected|=4u;
+    if(g_mission_control_mode) rejected|=8u;
+    if(!creation_server_owner(id,app->pid)) rejected|=16u;
+    if(!qualification_window_in_space(id,q->sid)) rejected|=32u;
+    if(rejected) r1_note(&registration_recovery,
+        (struct r1_key){app->pid,id,app->reconcile_generation},q->sid,now,
+        R1_QUAL_SCOPE_REJECTED,0,rejected);
+    return rejected==0 && !g_mission_control_mode;
 }
 static bool qualification_recovery_suppress(struct application *app,uint32_t id)
 {
     uint64_t now=diag_now();
-    return qualification_recovery_matches(app,id,now) &&
-        qualification_recovery_record_suppressed(&qualification_recovery,true,app->pid,
-            app->reconcile_generation,g_space_manager.current_space_id,id,diag_now());
+    if(!qualification_recovery_matches(app,id,now)) return false;
+    bool suppressed=qualification_recovery_record_suppressed(&qualification_recovery,true,app->pid,
+        app->reconcile_generation,qualification_recovery.sid,id,diag_now());
+    if(suppressed) r1_note(&registration_recovery,
+        (struct r1_key){app->pid,id,app->reconcile_generation},qualification_recovery.sid,
+        diag_now(),R1_QUAL_SUPPRESSED,0,0);
+    return suppressed;
 }
 static void qualification_recovery_note(struct application *app,uint32_t id)
 {
     uint64_t now=diag_now();
     if(qualification_recovery.suppressed_id==id && qualification_recovery_matches(app,id,now))
         qualification_recovery_record_registered(&qualification_recovery,true,app->pid,
-            app->reconcile_generation,g_space_manager.current_space_id,id,diag_now());
+            app->reconcile_generation,qualification_recovery.sid,id,diag_now());
 }
 
 static bool window_creation_submit(struct application *app,AXUIElementRef ref,uint32_t id)
@@ -1159,7 +1179,12 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     if(reason==4) ++window_creation_context_stale;
     if(diag_level()) diag_record(DIAG_API,DIAG_WINDOW_CREATION_WORKER,job->wall,job->cpu,
         diag_elapsed(job->started,diag_now()),0,reason);
-    if(prepared) {
+    // An early AX-created callback can arrive before WindowServer has
+    // published exact membership. Retry the scoped suppression at the final
+    // ordinary registration boundary, including the live fallback path.
+    if(current && qualification_recovery_suppress(app,job->id)) {
+        ++window_creation_discarded;
+    } else if(prepared) {
         ++g_reconcile_metadata_revision;
         struct window *window=window_create_with_observation(app,(AXUIElementRef)CFRetain(job->ref),
             job->id,&job->observation);
@@ -1232,6 +1257,7 @@ static EVENT_HANDLER(WINDOW_CREATED)
 
     struct application *application = window_manager_find_application(&g_window_manager, window_pid);
     if (!application) { CFRelease(context); return; }
+    if (qualification_recovery_suppress(application,window_id)) { CFRelease(context); return; }
 
     struct window *window = window_manager_create_and_add_window(&g_space_manager, &g_window_manager, application, context, window_id, true);
     window_created_finish(window);

@@ -481,12 +481,18 @@ class Session:
         status=self.identity()
         if status["profile"]!=expected_profile:
             raise Refused("recording profile changed during recovery")
-        witness=verify_recovery_witness(status["qualification_recovery"],pid,generation,
-            self.a.space_id,second["id"],result["creation_paths"][str(second["id"])])
+        # Save the exact final witness before any validation can refuse it.
+        self.report["registration_witness"]={
+            "pid":pid,"application_generation":generation,"sid":self.a.space_id,
+            "window_id":second["id"],"creation_path":result["creation_paths"][str(second["id"])],
+            "lease":status["qualification_recovery"],"status":status}
+        self.checkpoint()
         history=self.query("diagnostics","--registration-history")
         if history["session"]!=self.session:
             raise Refused("registration history session changed")
         json_write(self.out/"registration-history.json",history)
+        witness=verify_recovery_witness(status["qualification_recovery"],pid,generation,
+            self.a.space_id,second["id"],result["creation_paths"][str(second["id"])])
         events=verify_r1_history(history,pid,generation,self.a.space_id,second["id"])
         self.guard()
         self.evidence.capture(key+"-recovered",pid=pid,windows=result["windows"],
@@ -721,7 +727,8 @@ def main():
                     if native.get("complete") and {w["id"] for w in native["ax"]}=={wid} and {w["id"] for w in native["cg"]}=={wid}:
                         s.capture("failure",{"window":tracked[wid]})
             if s.daemon and s.daemon.poll() is None:
-                s.identity()
+                failure_status=s.identity()
+                json_write(out/"failure-status.json",failure_status)
                 json_write(out/"failure-snapshot.json",s.query("diagnostics","--snapshot"))
                 json_write(out/"failure-management-history.json",s.history())
                 json_write(out/"failure-registration-history.json",s.query("diagnostics","--registration-history"))

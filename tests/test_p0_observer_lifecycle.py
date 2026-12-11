@@ -71,7 +71,18 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     assert 'qualification_recovery_candidate(q,qualification_recovery_enabled()' in matches
     assert 'creation_server_owner(id,app->pid)' in matches
     assert 'space_manager_active_space()==q->sid' in matches
+    assert 'bool focus=native || (g_space_manager.current_space_id==q->sid' in matches
     assert 'space_is_visible(q->sid)' in matches and '!g_mission_control_mode' in matches
+    assert 'R1_QUAL_SCOPE_REJECTED' in matches
+    assert 'return rejected==0' in matches
+    # Both ordinary callback and asynchronous commit must respect the lease,
+    # including fallback registration. Reconciliation alone may recover it.
+    ordinary=EV.split("static EVENT_HANDLER(WINDOW_CREATION_RESULT)",1)[1].split("static EVENT_HANDLER(WINDOW_AX_CREATED)",1)[0]
+    legacy=EV.split("static EVENT_HANDLER(WINDOW_CREATED)",1)[1].split("static void window_created_finish(",1)[0]
+    assert ordinary.index("if(current && qualification_recovery_suppress(app,job->id))") < ordinary.index("window_manager_register_window")
+    assert ordinary.index("qualification_recovery_suppress(app,job->id)") < ordinary.index("window_manager_create_and_add_window")
+    assert "qualification_recovery_suppress(application,window_id)" in legacy
+    assert "qualification_recovery_suppress" not in msg.split("void window_reconciliation_result(void *context)",1)[1].split("static void refresh_untracked_windows",1)[0]
     assert 'if(!owned || foreign)' in arm
     header=(ROOT/"src/misc/qualification_recovery.h").read_text()
     assert "QUALIFICATION_RECOVERY_LEASE_NS" in header
