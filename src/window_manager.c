@@ -1606,7 +1606,11 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
     char *window_subrole = window_subrole_ts(window);
     debug("%s:%d %s - %s (%s:%s:%d)\n", __FUNCTION__, window->id, window->application->name, window_title, window_role, window_subrole, window->is_root);
 
+    struct r1_key registration_key={application->pid,window->id,application->reconcile_generation};
     if (window_is_unknown(window)) {
+        struct r1_candidate *c=r1_find(&registration_recovery,registration_key);
+        if(c) c->reason=R1_UNKNOWN;
+        r1_note(&registration_recovery,registration_key,0,diag_now(),R1_UNKNOWN,0,0);
         debug("%s: ignoring AXUnknown window %s %d\n", __FUNCTION__, window->application->name, window->id);
         window_manager_remove_lost_focused_event(wm, window->id);
         window_destroy(window);
@@ -1618,6 +1622,9 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
     //
 
     if (!window_observe(window)) {
+        struct r1_candidate *c=r1_find(&registration_recovery,registration_key);
+        if(c) c->reason=R1_OBSERVER_REJECTED;
+        r1_note(&registration_recovery,registration_key,0,diag_now(),R1_OBSERVER_REJECTED,0,window->notification);
         debug("%s: could not observe %s %d\n", __FUNCTION__, window->application->name, window->id);
         window_manager_remove_lost_focused_event(wm, window->id);
         window_unobserve(window);
@@ -1631,6 +1638,8 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
     }
 
     window_manager_add_window(wm, window);
+    if(window->creation_path!=WINDOW_CREATION_RECONCILED)
+        r1_finish(&registration_recovery,registration_key,0,diag_now(),R1_REGISTERED,0,0);
 
     //
     // NOTE(asmvik): However, only **root windows** are eligible for management.

@@ -249,6 +249,55 @@ static void diag_init(void)
     });
     dispatch_resume(timer);
 }
+// Cached inventory only: no AX calls or operational scheduling.
+static void r1_print(FILE *rsp,bool history)
+{
+    struct r1_state *s=&registration_recovery;
+    unsigned missing=0,confirmed=0;
+    uint64_t now=diag_now();
+    bool fresh=g_window_reconciliation_enabled && s->complete && s->scan_ns &&
+        now>=s->scan_ns && now-s->scan_ns <
+        (uint64_t)g_window_reconciliation_interval_ms*NSEC_PER_MSEC+2*R1_SECOND;
+    fprintf(rsp,"{\"scope\":\"visible_normal_root_admitted\",\"enabled\":%s,\"fresh\":%s,"
+        "\"scan_complete\":%s,\"scan\":%llu,\"scan_ns\":%llu,\"dropped\":%llu,"
+        "\"unadmitted_cg_windows\":%u,\"candidates\":[",
+        g_window_reconciliation_enabled?"true":"false",fresh?"true":"false",s->complete?"true":"false",
+        (unsigned long long)s->scan,(unsigned long long)s->scan_ns,
+        (unsigned long long)s->dropped,s->unadmitted);
+    for(unsigned j=0;j<R1_CAP;++j) {
+        struct r1_candidate *c=&s->candidates[j];
+        if(!c->seen || c->seen!=s->scan || window_manager_find_window(&g_window_manager,c->key.wid)) continue;
+        struct application *app=window_manager_find_application(&g_window_manager,c->key.pid);
+        if(!app || app->reconcile_generation!=c->key.generation) continue;
+        if(c->ax_found) ++confirmed;
+        fprintf(rsp,"%s{\"pid\":%d,\"id\":%u,\"application_generation\":%llu,"
+            "\"sid\":%llu,\"first_ns\":%llu,\"retry_after_ns\":%llu,\"failures\":%u,"
+            "\"ax_found\":%s,\"last_reason\":\"%s\"}",missing++?",":"",
+            c->key.pid,c->key.wid,(unsigned long long)c->key.generation,(unsigned long long)c->sid,
+            (unsigned long long)c->first,(unsigned long long)c->due,c->failures,
+            c->ax_found?"true":"false",r1_name(c->reason));
+    }
+    fprintf(rsp,"],\"missing_candidates\":%u,\"ax_confirmed_candidates\":%u,\"verdict\":\"%s\","
+        "\"history_sequence\":%llu,\"history_overwritten\":%llu",missing,confirmed,
+        !fresh?"unobservable":confirmed?"ax_inventory_gap":missing?"candidate_gap":"no_candidate_gap",
+        (unsigned long long)s->seq,(unsigned long long)s->overwritten);
+    if(history) {
+        fputs(",\"events\":[",rsp);
+        uint64_t first=s->seq>R1_HISTORY?s->seq-R1_HISTORY+1:1;
+        for(uint64_t n=first;n<=s->seq;++n) {
+            struct r1_event *e=&s->events[(n-1)%R1_HISTORY];
+            fprintf(rsp,"%s{\"seq\":%llu,\"ns\":%llu,\"pid\":%d,\"id\":%u,"
+                "\"application_generation\":%llu,\"sid\":%llu,\"reason\":\"%s\","
+                "\"ax_status\":%d,\"detail\":%u}",n==first?"":",",
+                (unsigned long long)e->seq,(unsigned long long)e->ns,e->key.pid,e->key.wid,
+                (unsigned long long)e->key.generation,(unsigned long long)e->sid,
+                r1_name(e->reason),e->status,e->detail);
+        }
+        fputc(']',rsp);
+    }
+    fputc('}',rsp);
+}
+
 static void diag_command(FILE *rsp,char *message)
 {
     diag_own_request=true;
@@ -333,7 +382,9 @@ static void diag_command(FILE *rsp,char *message)
         if(diag_snapshot.violations && diag_level()) diag_mark();
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"structural\":\"%s\",\"independent\":\"unobservable\",\"snapshot\":",diag_session,
             diag_snapshot.violations?"structural_violation":diag_snapshot.truncated?"unobservable":"pass");
-        diag_print_snapshot(rsp,&diag_snapshot); fputs("}\n",rsp); return;
+        diag_print_snapshot(rsp,&diag_snapshot);
+        fputs(",\"registration\":",rsp); r1_print(rsp,false);
+        fputs("}\n",rsp); return;
     } else if(token_is_valid(arg)) { daemon_fail(rsp,"unexpected diagnostic argument\n"); return; }
     else if(token_equals(cmd,"--snapshot")) {
         diag_capture(&diag_snapshot);
@@ -358,6 +409,9 @@ static void diag_command(FILE *rsp,char *message)
         fputs("],\"post\":[",rsp);
         for(unsigned i=0;i<diag_incident.post_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&diag_incident.post[i]); }
         fputs("]}\n",rsp); return;
+    } else if(token_equals(cmd,"--registration-history")) {
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"registration\":",diag_session);
+        r1_print(rsp,true); fputs("}\n",rsp); return;
     } else if(token_equals(cmd,"--management-history")) {
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"title_events_aggregated\":%llu,\"title_workers_aggregated\":%llu,\"events\":[",
             diag_session,(unsigned long long)diag_management_history.overwritten,

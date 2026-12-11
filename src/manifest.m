@@ -80,6 +80,8 @@
 #include "window_manager.h"
 #include "mouse_handler.h"
 #include "layout_store.h"
+#include "misc/registration_recovery.h"
+static struct r1_state registration_recovery;
 
 #include "sa.m"
 #include "mission_control.c"

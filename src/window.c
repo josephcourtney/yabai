@@ -11,7 +11,9 @@ bool window_observe(struct window *window)
         if (result == kAXErrorSuccess || result == kAXErrorNotificationAlreadyRegistered) {
             window->notification |= 1 << i;
         } else {
-            debug("%s: %s failed with error %s\n", __FUNCTION__, ax_window_notification_str[i], ax_error_str[-result]);
+            r1_note(&registration_recovery,(struct r1_key){window->application->pid,window->id,
+                window->application->reconcile_generation},0,diag_now(),R1_NOTIFY_ERROR,result,(unsigned)i);
+            debug("%s: %s failed with AX status %d\n", __FUNCTION__, ax_window_notification_str[i], (int)result);
         }
     }
 
