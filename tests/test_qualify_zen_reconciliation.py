@@ -125,21 +125,52 @@ def test_source_wiring_default_and_dedup():
         "static void refresh_untracked_windows", 1
     )[0]
     worker = source.split("static void reconcile_observe(struct reconcile_job *job)", 1)[1].split(
+        "static uint64_t g_reconcile_prepared", 1
+    )[0]
+    prepare = source.split("static void reconcile_prepare(struct reconcile_job *job)", 1)[1].split(
+        "static bool r1_number", 1
+    )[0]
+    scan = source.split("static void r1_scan(uint64_t now)", 1)[1].split(
         "void window_reconciliation_tick(void)", 1
     )[0]
+    target = source.split("static bool r1_target(", 1)[1].split("static void r1_scan(", 1)[0]
     timer = source.split("static void window_reconciliation_update_timer(void)", 1)[1].split(
         "static void handle_domain_config", 1
     )[0]
     assert "g_window_reconciliation_enabled" in tick
-    assert 'string_equals(application->name,"Zen")' in tick.replace(" ", "")
-    assert "!application->is_hidden" in tick
+    # R1 is application-independent and schedules from independent CG gaps.
+    assert '"Zen"' not in scan + tick + result
+    assert "CGWindowListCopyWindowInfo" in scan
+    assert "kCGWindowListOptionOnScreenOnly" in scan
+    assert "layer!=0" in scan
+    assert "window_manager_find_window" in scan
+    assert "window_manager_find_application" in scan
+    assert "app->is_hidden" in scan and "!app->is_observing" in scan
+    assert "r1_touch" in scan and "app->reconcile_generation" in scan
+    assert "r1_scan(now)" in tick and "r1_pick(&registration_recovery,now)" in tick
+    assert "if(c)" in tick and "!app->is_hidden" in tick
+    assert tick.index("if(c)") < tick.index("dispatch_async(g_reconcile_worker")
+    assert "qualification_window_in_space(wid,sid)" in target
+    assert "creation_server_owner(wid,pid)" in target
+    assert "space_is_visible(sid)" in target and "space_is_user(sid)" in target
     assert "__atomic_exchange_n(&g_window_reconciliation_pending, true" in timer
     assert "dispatch_async(g_reconcile_worker" in tick
     assert "AXUIElementCopyAttributeValues" in worker
-    assert "g_window_manager" not in worker
-    assert "WINDOW_RECONCILE_RESULT" in worker
+    assert "g_window_manager" not in worker + prepare
+    assert "AXUIElementSetAttributeValue" not in worker + prepare
+    assert "WINDOW_RECONCILE_RESULT" in worker and "WINDOW_RECONCILE_RESULT" in prepare
+    assert "id==job->target" in worker
+    assert "RECONCILE_PAGE_CAP" in worker and "RECONCILE_BUDGET_NS" in worker
     assert "reconcile_accept(" in result
-    assert "window_manager_find_window(&g_window_manager,job->items[i].id)" in result
+    assert "window_manager_find_window(&g_window_manager,job->target)" in result
+    assert "window_manager_find_window(&g_window_manager,candidate->id)" in result
+    assert "app->ref==job->identity" in result
+    assert "app->reconcile_generation==job->app_generation" in result
+    assert "job->gesture!=float_recovery_gesture_revision" in result
+    assert "job->mission_generation!=g_mission_control_reconcile_generation" in result
+    assert "creation_revision_accept" in result
+    assert "r1_target(candidate->id,job->pid,job->sid)" in result
+    assert "r1_finish(" in result
     assert "dispatch_async(g_reconcile_worker,^{ reconcile_prepare(job); });" in result
     assert "reconcile_prepare_accept(" in result
     assert "window_create_with_observation" in result

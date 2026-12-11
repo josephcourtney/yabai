@@ -47,8 +47,32 @@ def test_normal_creation_worker_validates_incarnation_and_falls_back_to_live_met
 def test_fault_injection_is_exact_fixture_and_recovery_only():
     diag=(ROOT/"src/diagnostics.c").read_text()
     msg=(ROOT/"src/message.c").read_text()
-    assert 'getenv("YABAI_QUAL_RECOVERY")' in EV
-    assert 'string_equals(value,"1")' in EV
+    env=EV.split("static bool qualification_recovery_env(",1)[1].split("static bool qualification_recovery_enabled(",1)[0]
+    enabled=EV.split("static bool qualification_recovery_enabled(",1)[1].split("static bool qualification_recovery_scope(",1)[0]
+    scope=EV.split("static bool qualification_recovery_scope(",1)[1].split("static bool qualification_window_in_space(",1)[0]
+    matches=EV.split("static bool qualification_recovery_matches(",1)[1].split("static bool qualification_recovery_suppress(",1)[0]
+    arm=diag.split('token_equals(cmd,"--qualification-arm-recovery")',1)[1].split('token_equals(cmd,"--enable")',1)[0]
+    assert 'getenv(name)' in env and 'string_equals(value,"1")' in env
+    assert 'qualification_recovery_env("YABAI_QUAL_RECOVERY")' in enabled
+    assert 'qualification_recovery_env("YABAI_QUAL_REGISTRATION")' in enabled
+    # Separate authorization domains; the historical Zen scope must still
+    # require its own opt-in and standard recording. Native RQ may use off.
+    assert 'qualification_recovery_env("YABAI_QUAL_RECOVERY")' in scope
+    assert 'diag_level()>=DIAG_STANDARD' in scope
+    assert 'string_equals(app->name,"Zen")' in scope
+    assert 'string_equals(label->label,"yabai-zen-qualification")' in scope
+    assert '!qualification_recovery_env("YABAI_QUAL_REGISTRATION")' in scope
+    assert 'string_equals(label->label,"yabai-registration-qualification")' in scope
+    assert 'runningApplicationWithProcessIdentifier:app->pid' in scope
+    assert 'bundleIdentifier' in scope and 'org.yabai.qualification.float-fixture' in scope
+    assert '![running isTerminated]' in scope
+    assert 'qualification_recovery_scope(app,label)' in matches
+    assert 'qualification_recovery_scope(app,label)' in arm
+    assert 'qualification_recovery_candidate(q,qualification_recovery_enabled()' in matches
+    assert 'creation_server_owner(id,app->pid)' in matches
+    assert 'space_manager_active_space()==q->sid' in matches
+    assert 'space_is_visible(q->sid)' in matches and '!g_mission_control_mode' in matches
+    assert 'if(!owned || foreign)' in arm
     header=(ROOT/"src/misc/qualification_recovery.h").read_text()
     assert "QUALIFICATION_RECOVERY_LEASE_NS" in header
     assert "q->generation==generation" in header

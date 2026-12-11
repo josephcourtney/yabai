@@ -25,5 +25,11 @@ def test_reconciliation_yields_only_on_bounded_exact_ordinary_claim():
     assert "CFEqual(job->ref,ref)" in claim
     assert "RECONCILE_BUDGET_NS" in claim and "job->generation==app->reconcile_generation" in claim
     assert "job->id" not in claim
-    assert "window_creation_claims(app,job->items[i].ref)" in msg
-    assert "bool current=!claimed && reconcile_prepare_accept" in msg
+    result=msg.split("void window_reconciliation_result(void *context)",1)[1].split("static void refresh_untracked_windows",1)[0]
+    # R1 selects exactly one target rather than iterating all missing AX IDs.
+    assert "if(job->count==1)" in result
+    assert "window_creation_claims(app,job->items[0].ref)" in result
+    assert "bool claimed=valid && window_creation_claims(app,candidate->ref)" in result
+    assert "bool current=!claimed && revision_ok && reconcile_prepare_accept" in result
+    assert result.index("if(current)") < result.index("window_manager_register_window")
+    assert "if(job->count>1)" in result
