@@ -25,5 +25,12 @@ int main(void)
     assert(!qualification_recovery_record_retired(&q,17,102,106));
     assert(qualification_recovery_record_retired(&q,17,101,100+QUALIFICATION_RECOVERY_LEASE_NS+1));
     assert(!qualification_recovery_record_retired(&q,17,101,107));
-    puts("qualification recovery: scope, lease, exact ID, duplicate and retirement guards passed");
+    assert(qualification_recovery_membership(true,false,false,1,false));
+    assert(qualification_recovery_membership(false,true,true,0,true));
+    assert(!qualification_recovery_membership(false,true,false,0,true));
+    assert(!qualification_recovery_membership(false,false,true,0,true));
+    assert(!qualification_recovery_membership(false,true,true,0,false));
+    assert(!qualification_recovery_membership(false,true,true,1,true));
+    assert(!qualification_recovery_membership(false,true,true,2,true));
+    puts("qualification recovery: scope, lease, exact ID, duplicate, retirement and pending membership guards passed");
 }

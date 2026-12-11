@@ -17,6 +17,15 @@ static inline bool qualification_recovery_candidate(const struct qualification_r
         now-q->armed_ns<QUALIFICATION_RECOVERY_LEASE_NS && !q->recovered_id &&
         (!q->suppressed_id || q->suppressed_id==id);
 }
+// Pending membership is not an admission witness. Only the explicitly
+// authorized native fixture may drop its early creation notification while
+// WindowServer reports no Space IDs, with a positive contained-frame witness.
+// Conflicting or malformed nonempty membership is never accepted.
+static inline bool qualification_recovery_membership(bool exact,bool native,
+    bool suppressing,int count,bool contained)
+{
+    return exact || (native && suppressing && count==0 && contained);
+}
 static inline bool qualification_recovery_record_suppressed(struct qualification_recovery_state *q,
     bool enabled,int32_t pid,uint64_t generation,uint64_t sid,uint32_t id,uint64_t now)
 {

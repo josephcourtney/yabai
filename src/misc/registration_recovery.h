@@ -12,7 +12,7 @@
 enum r1_reason { R1_MISSING=1,R1_AX_FOUND,R1_AX_ABSENT,R1_AX_ERROR,R1_DEADLINE,
     R1_PAGE,R1_STALE,R1_CLAIMED,R1_REGISTERED,R1_UNKNOWN,R1_NOTIFY_ERROR,
     R1_OBSERVER_REJECTED,R1_PREPARE_FAILED,R1_ALLOC_FAILED,R1_APP_NOTIFY_ERROR,R1_APP_REJECTED,
-    R1_QUAL_SCOPE_REJECTED,R1_QUAL_SUPPRESSED };
+    R1_QUAL_SCOPE_REJECTED,R1_QUAL_SUPPRESSED,R1_QUAL_MEMBERSHIP,R1_QUAL_PENDING_MEMBERSHIP };
 struct r1_key { int32_t pid; uint32_t wid; uint64_t generation; };
 struct r1_candidate {
     struct r1_key key;
@@ -118,6 +118,8 @@ static inline const char *r1_name(unsigned r)
     case R1_APP_REJECTED:return "application_observer_rejected";
     case R1_QUAL_SCOPE_REJECTED:return "qualification_scope_rejected";
     case R1_QUAL_SUPPRESSED:return "qualification_suppressed";
+    case R1_QUAL_MEMBERSHIP:return "qualification_membership_observed";
+    case R1_QUAL_PENDING_MEMBERSHIP:return "qualification_pending_membership";
     default:return "unknown";
     }
 }

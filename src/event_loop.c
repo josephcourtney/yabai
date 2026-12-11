@@ -1062,7 +1062,7 @@ static bool qualification_window_in_space(uint32_t id,uint64_t sid)
     uint64_t *spaces=window_space_list(id,&count);
     return spaces && count==1 && spaces[0]==sid;
 }
-static bool qualification_recovery_matches(struct application *app,uint32_t id,uint64_t now)
+static bool qualification_recovery_matches(struct application *app,uint32_t id,uint64_t now,bool suppressing)
 {
     struct qualification_recovery_state *q=&qualification_recovery;
     if(!app || !qualification_recovery_candidate(q,qualification_recovery_enabled(),
@@ -1083,7 +1083,27 @@ static bool qualification_recovery_matches(struct application *app,uint32_t id,u
     if(!focus) rejected|=4u;
     if(g_mission_control_mode) rejected|=8u;
     if(!creation_server_owner(id,app->pid)) rejected|=16u;
-    if(!qualification_window_in_space(id,q->sid)) rejected|=32u;
+    int count=0;
+    uint64_t *spaces=window_space_list(id,&count);
+    bool exact=spaces && count==1 && spaces[0]==q->sid;
+    bool contained=false;
+    if(native && suppressing && !rejected && count==0) {
+        uint32_t did=space_display_id(q->sid);
+        CGRect frame=CGRectZero;
+        contained=did && SLSGetWindowBounds(g_connection,id,&frame)==kCGErrorSuccess &&
+            frame.size.width>0 && frame.size.height>0 &&
+            CGRectContainsRect(CGDisplayBounds(did),frame) &&
+            display_space_id(did)==q->sid;
+    }
+    if(!exact) {
+        // Record raw membership count and first returned Space (if valid).
+        r1_note(&registration_recovery,(struct r1_key){app->pid,id,app->reconcile_generation},
+            spaces && count>0?spaces[0]:0,now,R1_QUAL_MEMBERSHIP,0,(unsigned)count);
+    }
+    if(!qualification_recovery_membership(exact,native,suppressing,count,contained)) rejected|=32u;
+    else if(!exact && !rejected)
+        r1_note(&registration_recovery,(struct r1_key){app->pid,id,app->reconcile_generation},
+            q->sid,now,R1_QUAL_PENDING_MEMBERSHIP,0,0);
     if(rejected) r1_note(&registration_recovery,
         (struct r1_key){app->pid,id,app->reconcile_generation},q->sid,now,
         R1_QUAL_SCOPE_REJECTED,0,rejected);
@@ -1092,7 +1112,7 @@ static bool qualification_recovery_matches(struct application *app,uint32_t id,u
 static bool qualification_recovery_suppress(struct application *app,uint32_t id)
 {
     uint64_t now=diag_now();
-    if(!qualification_recovery_matches(app,id,now)) return false;
+    if(!qualification_recovery_matches(app,id,now,true)) return false;
     bool suppressed=qualification_recovery_record_suppressed(&qualification_recovery,true,app->pid,
         app->reconcile_generation,qualification_recovery.sid,id,diag_now());
     if(suppressed) r1_note(&registration_recovery,
@@ -1103,7 +1123,7 @@ static bool qualification_recovery_suppress(struct application *app,uint32_t id)
 static void qualification_recovery_note(struct application *app,uint32_t id)
 {
     uint64_t now=diag_now();
-    if(qualification_recovery.suppressed_id==id && qualification_recovery_matches(app,id,now))
+    if(qualification_recovery.suppressed_id==id && qualification_recovery_matches(app,id,now,false))
         qualification_recovery_record_registered(&qualification_recovery,true,app->pid,
             app->reconcile_generation,qualification_recovery.sid,id,diag_now());
 }

@@ -77,8 +77,11 @@ uint64_t window_space(uint32_t wid)
     int count = CFArrayGetCount(space_list_ref);
     if (!count) goto free;
 
-    CFNumberRef id_ref = CFArrayGetValueAtIndex(space_list_ref, 0);
-    CFNumberGetValue(id_ref, CFNumberGetType(id_ref), &sid);
+    CFTypeRef id_ref = CFArrayGetValueAtIndex(space_list_ref, 0);
+    int64_t value=0;
+    if(id_ref && CFGetTypeID(id_ref)==CFNumberGetTypeID() &&
+       CFNumberGetValue((CFNumberRef)id_ref,kCFNumberSInt64Type,&value) && value>0)
+        sid=(uint64_t)value;
 
 free:
     CFRelease(space_list_ref);
@@ -91,6 +94,7 @@ err:
 uint64_t *window_space_list(uint32_t wid, int *count)
 {
     uint64_t *space_list = NULL;
+    *count=0;
     CFArrayRef window_list_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
     CFArrayRef space_list_ref = SLSCopySpacesForWindows(g_connection, 0x7, window_list_ref);
     if (!space_list_ref) goto err;
@@ -101,8 +105,17 @@ uint64_t *window_space_list(uint32_t wid, int *count)
     space_list = ts_alloc_list(uint64_t, *count);
 
     for (int i = 0; i < *count; ++i) {
-        CFNumberRef id_ref = CFArrayGetValueAtIndex(space_list_ref, i);
-        CFNumberGetValue(id_ref, CFNumberGetType(id_ref), space_list + i);
+        CFTypeRef id_ref=CFArrayGetValueAtIndex(space_list_ref,i);
+        int64_t value=0;
+        // The source CFNumber may use a narrower representation; requesting
+        // that representation into a reused 64-bit slot leaves high bytes stale.
+        if(!id_ref || CFGetTypeID(id_ref)!=CFNumberGetTypeID() ||
+           !CFNumberGetValue((CFNumberRef)id_ref,kCFNumberSInt64Type,&value) || value<=0) {
+            // Retain the nonzero reported count: malformed data is not absence.
+            space_list=NULL;
+            goto out;
+        }
+        space_list[i]=(uint64_t)value;
     }
 
 out:

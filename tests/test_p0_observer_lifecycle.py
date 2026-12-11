@@ -88,7 +88,21 @@ def test_fault_injection_is_exact_fixture_and_recovery_only():
     assert "QUALIFICATION_RECOVERY_LEASE_NS" in header
     assert "q->generation==generation" in header
     assert "q->suppressed_id==id" in header
-    assert "qualification_window_in_space(id,q->sid)" in EV
+    assert "window_space_list(id,&count)" in matches
+    assert "spaces && count==1 && spaces[0]==q->sid" in matches
+    assert "native && suppressing && !rejected && count==0" in matches
+    assert "CGRectContainsRect(CGDisplayBounds(did),frame)" in matches
+    assert "display_space_id(did)==q->sid" in matches
+    assert "qualification_recovery_membership(exact,native,suppressing,count,contained)" in matches
+    assert "qualification_recovery_matches(app,id,now,true)" in EV
+    assert "qualification_recovery_matches(app,id,now,false)" in EV
+    assert "R1_QUAL_MEMBERSHIP" in matches
+    assert "qualification_window_in_space(wid,sid)" in msg
+    window=(ROOT/"src/window.c").read_text()
+    membership=window.split("uint64_t *window_space_list(",1)[1].split("static inline const char *window_layer",1)[0]
+    assert "kCFNumberSInt64Type,&value" in membership
+    assert "space_list[i]=(uint64_t)value" in membership
+    assert "CFNumberGetType(id_ref)" not in membership
     assert "qualification_recovery_record_retired(&qualification_recovery,timing->pid,timing->generation" in EV
     assert "qualification_recovery.pid" in diag
     assert "qualification recovery requires isolated fixture Space" in diag
