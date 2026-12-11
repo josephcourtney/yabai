@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from qualify_float_recovery import (verify_sample, verify_history, check_successor,
-    FIXED_REASON, require_ax_capability, cleanup_scope)
+    FIXED_REASON, require_ax_capability, cleanup_scope, verify_r1_history)
 from qualify_interactive import Pending, Refused
 
 
@@ -119,3 +119,15 @@ def test_cleanup_waits_only_for_exact_retiring_fixture():
         cleanup_scope([dict(old,pid=6)],[4],{(5,4)},bounds)
     with pytest.raises(Refused):
         cleanup_scope([],[7],{(5,4)},bounds)
+
+def test_registration_history_requires_exact_ordered_identity():
+    rows=[{"pid":5,"application_generation":6,"sid":7,"id":8,"reason":reason}
+          for reason in ("missing","ax_found","registered")]
+    data={"registration":{"history_overwritten":0,"events":rows,"candidates":[]}}
+    assert verify_r1_history(data,5,6,7,8)==rows
+    with pytest.raises(Refused):
+        verify_r1_history(data,5,9,7,8)
+    with pytest.raises(Refused):
+        verify_r1_history({"registration":dict(data["registration"],events=rows[::-1])},5,6,7,8)
+    with pytest.raises(Refused):
+        verify_r1_history({"registration":dict(data["registration"],candidates=[{"id":8,"pid":5}])},5,6,7,8)

@@ -322,3 +322,7 @@ test-registration-recovery:
     "$tmp/r1"
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/registration_recovery.c -o "$tmp/r1-sanitized"
     "$tmp/r1-sanitized"
+
+# Real non-Zen two-window missed-creation scenario, using the same guarded fixture.
+qualify-registration space_index space_id display_id output *options:
+    python3 scripts/qualify_float_recovery.py --registration-only --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}

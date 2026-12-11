@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 static NSWindow *window;
+static NSWindow *anchor; // only used by the two-window RQ scenario
 static NSScreen *target;
 static NSString *nonce;
 static unsigned serial;
@@ -25,9 +26,14 @@ static void state(NSString *command) {
             @"resizable":@(window && (window.styleMask & NSWindowStyleMaskResizable)!=0)});
 }
 static void execute(NSString *command) {
-    if ([command isEqualToString:@"fixed"] || [command isEqualToString:@"normal"]) {
-        if (window) { reply(@{@"error":@"window already exists"}); return; }
-        BOOL normal=[command isEqualToString:@"normal"];
+    if ([command isEqualToString:@"fixed"] || [command isEqualToString:@"normal"] ||
+        [command isEqualToString:@"second"]) {
+        BOOL second=[command isEqualToString:@"second"];
+        if (second ? (!window || anchor) : (window || anchor)) {
+            reply(@{@"error":@"unexpected fixture inventory"}); return;
+        }
+        if(second) { anchor=window; window=nil; }
+        BOOL normal=second || [command isEqualToString:@"normal"];
         NSRect b=target.visibleFrame;
         NSRect r=NSMakeRect(NSMidX(b)-180,NSMidY(b)-120,360,240);
         window=[[NSWindow alloc] initWithContentRect:r
@@ -51,6 +57,7 @@ static void execute(NSString *command) {
         [window close]; window=nil; state(command);
     } else if ([command isEqualToString:@"quit"]) {
         if (window) { [window close]; window=nil; }
+        if (anchor) { [anchor close]; anchor=nil; }
         state(command); [NSApp terminate:nil];
     } else {
         reply(@{@"error":@"unknown command"});

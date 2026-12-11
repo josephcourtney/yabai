@@ -25,3 +25,13 @@ The cached audit distinguishes unobservable, candidate_gap, ax_inventory_gap, no
 - Native clean build; existing Zen suppressed-creation qualification, non-Zen AppKit qualification, FQ and live Tart/Obsidian launches.
 - Validate idle AX polling reduction, persistent AXUnknown, retryable failures, stale/reused IDs, Space and gesture transitions, diagnostic recording off, nondefault origin.
 - Degraded notification coverage deliberately deferred; no removal of the destruction/minimization observer gates without separate lifecycle evidence. Hidden and non-normal windows outside R1 scope. No main merge or deployment before native and live qualification.
+
+## Native RQ1/RQ2 harness
+
+Build `just build`, `just build-qualification-helpers`, `just build-float-fixture`. Stop the production daemon explicitly; keep the terminal on a separate display, choose an empty unlabeled visible user Space. Run:
+
+    just qualify-registration INDEX SID CG_DISPLAY_ID /tmp/yabai-rq-on-unique --provision-empty --audible
+
+Repeat separately with a fresh directory and `--recording-off`. The owned inert-config daemon has a distinct environment opt-in; the native bundle identifier, exact admitted process incarnation, scoped temporary label, fixture-only occupancy and finite single-ID lease are required. The old Zen-only lease still requires its own opt-in and standard recording. The native fixture creates a second real AppKit window while preserving the managed anchor. Passing requires an observed suppressed notification, exact recovered ID/path, complete independent AX/CG identity and geometry, both BSP leaves, unchanged anchor generation, and ordered profile-independent missing/ax_found/registered ledger events. An ordinary creation cannot qualify the recovery. No production injection enabled by default. Cleanup restores only verified empty owned Space layout and temporary label; failure is explicit.
+
+This is a live qualification procedure, not a claim that the native test already passed. RQ3 real applications and RQ4 adversarial failures/performance remain separate gates.

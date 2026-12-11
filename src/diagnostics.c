@@ -332,15 +332,15 @@ static void diag_command(FILE *rsp,char *message)
         uint64_t sid=g_space_manager.current_space_id;
         struct space_label *label=space_manager_get_label_for_space(&g_space_manager,sid);
         if(!qualification_recovery_enabled() || qualification_recovery.pid ||
-           diag_level()<DIAG_STANDARD || !g_window_reconciliation_enabled ||
-           g_mission_control_mode || !label || !string_equals(label->label,"yabai-zen-qualification") ||
+           !g_window_reconciliation_enabled ||
+           g_mission_control_mode || !label ||
            space_manager_active_space()!=sid ||
            !token_is_positive_integer(arg,&pid) || pid<=0) {
             daemon_fail(rsp,"qualification recovery arm refused\n"); return;
         }
         struct application *app=window_manager_find_application(&g_window_manager,pid);
-        if(!app || !app->name || !string_equals(app->name,"Zen") || app->is_hidden || !app->is_observing) {
-            daemon_fail(rsp,"qualification recovery requires registered visible Zen fixture\n"); return;
+        if(!app || !qualification_recovery_scope(app,label) || app->is_hidden || !app->is_observing) {
+            daemon_fail(rsp,"qualification recovery requires registered visible authorized fixture\n"); return;
         }
         int count=0;
         uint32_t *members=space_window_list(sid,&count,true);

@@ -20,7 +20,8 @@ from qualification_evidence import Evidence, json_write
 from qualification_guidance import Guide, requirement, add_options
 from qualify_runtime import yabai_pids, find_scroot, process_executable, borders_pids
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, run, json_run,
-    dock_pid, space_for, scope, converge, inspect_before_action)
+    dock_pid, space_for, scope, converge, inspect_before_action,
+    verify_observations, verify_recovery_witness)
 from qualify_zen_fixture import display_scope, inside
 from measure_c2_attribution import wait_ready, stop_child
 
@@ -41,6 +42,25 @@ PHASES = {
 }
 AUTOMATED = ("FQ2","FQ1","FQ9","FQ3","FQ5","FQ4","FQ7","FQ12")
 FIXED_REASON = 1 << 5
+RQ_LABEL = "yabai-registration-qualification"
+
+
+def verify_r1_history(data, pid, generation, sid, wid):
+    r=data["registration"]
+    if r["history_overwritten"]:
+        raise Refused("registration history overwritten")
+    events=[e for e in r["events"] if (e["pid"],e["application_generation"],e["sid"],e["id"])==
+            (pid,generation,sid,wid)]
+    index=0
+    wanted=("missing","ax_found","registered")
+    for e in events:
+        if index<len(wanted) and e["reason"]==wanted[index]:
+            index+=1
+    if index!=len(wanted):
+        raise Refused("no complete exact registration ledger witness")
+    if any(c["id"]==wid and c["pid"]==pid for c in r["candidates"]):
+        raise Refused("recovered window remains a missing candidate")
+    return events
 
 
 def require_ax_capability(row, name, expected):
@@ -189,6 +209,16 @@ class Session:
         self.active_phase=None
         self.log_files=[]
         self.retired=set()
+        self.expected_label=""
+        self.registration_only=getattr(a,"registration_only",False)
+        if self.registration_only:
+            self.report["kind"]="registration-recovery"
+            self.report["phases"]={
+                "RQ1":{"description":"exact non-Zen suppressed creation recovered","result":"pending"},
+                "RQ2":{"description":"same scenario with recording off","result":"pending"},
+                "RQ3":{"description":"real Tart/Obsidian launch and relaunch","result":"pending"},
+                "RQ4":{"description":"transient AX errors and adversarial lifecycle/performance","result":"pending"},
+            }
 
     def checkpoint(self):
         json_write(self.out/"report.json",self.report)
@@ -246,7 +276,7 @@ class Session:
         self.identity()
         s=self.space()
         if (not s.get("is-visible") or (not cleanup and not s.get("has-focus"))
-            or s.get("label","")!="" or (s["type"]!="bsp" and not allow_float_layout)):
+            or s.get("label","")!=self.expected_label or (s["type"]!="bsp" and not allow_float_layout)):
             raise Refused("target Space focus/visibility/label/layout changed")
         _,bounds,_,visible=self.desktop()
         pid=self.fixture.p.pid if self.fixture else -1
@@ -266,7 +296,11 @@ class Session:
         self.report["build"]=json.loads(STAMP.read_text())
         self.report["fixture_sha256"]=fingerprint(FIXTURE)
         self.report["driver_sha256"]=fingerprint(DRIVER)
-        env=dict(os.environ); env.pop("YABAI_QUAL_RECOVERY",None)
+        env=dict(os.environ)
+        env.pop("YABAI_QUAL_RECOVERY",None)
+        env.pop("YABAI_QUAL_REGISTRATION",None)
+        if self.registration_only:
+            env["YABAI_QUAL_REGISTRATION"]="1"
         log=(self.out/"daemon.stderr").open("wb"); self.log_files.append(log)
         self.daemon=subprocess.Popen([str(BINARY),"--diagnostic","--config",
             str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=log,env=env)
@@ -291,6 +325,14 @@ class Session:
             self.provisioned=True
             self.command("space",self.a.space_index,"--layout","bsp")
         self.guard(empty=True)
+        if self.registration_only:
+            if not self.a.provision_empty:
+                raise Refused("registration-only requires explicit --provision-empty label authorization")
+            if any(s.get("label")==RQ_LABEL for s in self.query("query","--spaces")):
+                raise Refused("registration qualification label is already in use")
+            self.command("space",self.a.space_index,"--label",RQ_LABEL)
+            self.expected_label=RQ_LABEL
+            self.guard(empty=True)
         log=(self.out/"fixture.stderr").open("wb");self.log_files.append(log)
         self.fixture=Fixture(self.a.display_id,self.nonce,log)
         self.fixture.read("ready")
@@ -304,7 +346,7 @@ class Session:
         row=self.fixture.send(command)
         if command=="close" and previous and previous.get("id",0)>0:
             self.retired.add((self.fixture.p.pid,previous["id"]))
-        if command in ("fixed","normal"):
+        if command in ("fixed","normal","second"):
             if row["id"]<=0 or not row["title"].startswith("yabai-fq-"+self.nonce+"-"):
                 raise Refused("fixture creation acknowledgement invalid")
         return row
@@ -389,7 +431,74 @@ class Session:
             raise Refused("history session changed")
         return data
 
+    def registration_scenario(self):
+        off=self.a.recording_off
+        key="RQ2" if off else "RQ1"
+        self.phase(key,"Create a native standard window, then suppress exactly one later creation notification")
+        first=self.fixture_action("normal",empty=True)
+        before=self.await_state(first,"none",True)
+        self.retired.add((self.fixture.p.pid,first["id"]))
+        pid=self.fixture.p.pid
+        generation=before["internal"]["application_generation"]
+        if not generation:
+            raise Refused("missing fixture application generation")
+        if off:
+            self.command("diagnostics","--profile","off")
+        expected_profile=0 if off else 2
+        if self.identity()["profile"]!=expected_profile:
+            raise Refused("wrong recording profile")
+        self.guard()
+        arm=self.query("diagnostics","--qualification-arm-recovery",pid)
+        if not arm.get("armed") or arm.get("pid")!=pid or arm.get("sid")!=self.a.space_id:
+            raise Refused("fixture suppression lease was not established")
+        self.report["armed"]=arm
+        self.checkpoint()
+        second=self.fixture_action("second")
+        if second["id"]==first["id"]:
+            raise Refused("duplicate fixture identity")
+        ids={first["id"],second["id"]}
+        titles={first["id"]:first["title"],second["id"]:second["title"]}
+        def observe():
+            s,tracked=self.guard()
+            native=inspect_before_action(pid)
+            snap=self.query("diagnostics","--snapshot")
+            if snap["session"]!=self.session:
+                raise Refused("snapshot session changed")
+            self.report["last_observation"]={"native":native,"space":s,"tracked":tracked}
+            self.evidence.event({"kind":"registration-observation","native":native,
+                                 "tracked":list(tracked),"space":s["id"]})
+            return verify_observations(s,tracked,snap["snapshot"],native,2,ids,titles)
+        result,timing=converge(observe,timeout=25)
+        if result["generations"][str(first["id"])]!=before["internal"]["generation"]:
+            raise Refused("anchor window generation changed")
+        if any(g!=generation for g in result["application_generations"].values()):
+            raise Refused("fixture application incarnation changed")
+        for row in result["ax"]:
+            if (row["role"],row["subrole"])!=("AXWindow","AXStandardWindow"):
+                raise Refused("fixture is not an AX standard window")
+            require_ax_capability(row,"move",True)
+            require_ax_capability(row,"resize",True)
+        status=self.identity()
+        if status["profile"]!=expected_profile:
+            raise Refused("recording profile changed during recovery")
+        witness=verify_recovery_witness(status["qualification_recovery"],pid,generation,
+            self.a.space_id,second["id"],result["creation_paths"][str(second["id"])])
+        history=self.query("diagnostics","--registration-history")
+        if history["session"]!=self.session:
+            raise Refused("registration history session changed")
+        json_write(self.out/"registration-history.json",history)
+        events=verify_r1_history(history,pid,generation,self.a.space_id,second["id"])
+        self.guard()
+        self.evidence.capture(key+"-recovered",pid=pid,windows=result["windows"],
+            context={"phase":key,"space":self.a.space_id})
+        self.finish_phase(key,before=before,after=result,convergence=timing,witness=witness,
+                          history=events,recording_profile=expected_profile)
+        self.report["result"]="passed_partial_coverage"
+        self.checkpoint()
+
     def scenario(self):
+        if self.registration_only:
+            return self.registration_scenario()
         self.phase("FQ2","Create a real small fixed-size standard window and hold exclusion")
         f=self.fixture_action("fixed",empty=True)
         before=self.await_state(f,"automatic",False,initial_reason=FIXED_REASON)
@@ -497,7 +606,7 @@ class Session:
                  "member_count":len(s["windows"]),"retired":sorted(self.retired)}
         self.report["last_cleanup_observation"]=witness
         self.evidence.event({"kind":"cleanup-observation",**witness})
-        if not s.get("is-visible") or s.get("label","")!="" or s["type"] not in ("bsp",self.original):
+        if not s.get("is-visible") or s.get("label","")!=self.expected_label or s["type"] not in ("bsp",self.original):
             raise Refused("target Space visibility/label/layout changed during cleanup")
         # Confirm the daemon's current owner if a retiring ID still appears in
         # the Space: an ID reused by an unrelated process is not ours.
@@ -529,28 +638,38 @@ class Session:
                 errors.append("fixture: "+str(exc))
             self.fixture=None
         restored=not self.provisioned
+        label_restored=not self.expected_label
         if self.daemon and self.daemon.poll() is None:
             try:
-                if self.provisioned:
+                if self.provisioned or self.expected_label:
                     converge(self.cleanup_guard,timeout=12)
                     self.cleanup_guard()
+                if self.provisioned:
                     self.command("space",self.a.space_index,"--layout",self.original)
                     _,s=self.cleanup_guard()
                     if s["type"]!=self.original:
                         raise Refused("restored layout did not verify")
                     restored=True
+                if self.expected_label:
+                    self.cleanup_guard()
+                    self.command("space",self.a.space_index,"--label")
+                    self.expected_label=""
+                    self.cleanup_guard()
+                    label_restored=True
             except Exception as exc:
-                errors.append("Space layout not restored: "+str(exc))
+                errors.append("Space restoration incomplete: "+str(exc))
             try:
                 stop_child(self.daemon)
             except Exception as exc:
                 errors.append("daemon: "+str(exc))
-        if not restored and not any("Space layout" in e for e in errors):
+        if not restored:
             errors.append("Space layout restoration could not be verified")
+        if not label_restored:
+            errors.append("Space label restoration could not be verified")
         for log in self.log_files:
             log.close()
         return {"result":"failed" if errors else "passed","errors":errors,
-                "original_layout":self.original,"layout_restored":restored}
+                "original_layout":self.original,"layout_restored":restored,"label_restored":label_restored}
 
 
 def main():
@@ -561,10 +680,14 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--allow-ui",action="store_true")
     p.add_argument("--provision-empty",action="store_true")
+    p.add_argument("--registration-only",action="store_true")
+    p.add_argument("--recording-off",action="store_true")
     add_options(p)
     a=p.parse_args()
     if sys.platform!="darwin" or not a.allow_ui:
         p.error("macOS and explicit --allow-ui required")
+    if a.recording_off and not a.registration_only:
+        p.error("--recording-off requires --registration-only")
     if min(a.space_index,a.space_id,a.display_id)<1:
         p.error("positive exact Space and display IDs required")
     if not (math.isfinite(a.countdown) and math.isfinite(a.prepare_timeout) and
@@ -601,6 +724,7 @@ def main():
                 s.identity()
                 json_write(out/"failure-snapshot.json",s.query("diagnostics","--snapshot"))
                 json_write(out/"failure-management-history.json",s.history())
+                json_write(out/"failure-registration-history.json",s.query("diagnostics","--registration-history"))
         except Exception as evidence_error:
             s.report["failure_evidence_error"]=str(evidence_error)
     finally:

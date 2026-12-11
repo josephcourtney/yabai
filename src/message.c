@@ -2278,7 +2278,7 @@ struct reconcile_job {
     AXUIElementRef identity;
     uint64_t config, epoch, app_generation, started, wall, cpu, list_wall, list_cpu, id_wall, id_cpu;
     uint32_t mission_generation, target;
-    uint64_t sid, gesture, title_sequence;
+    uint64_t sid, gesture, title_sequence, list_revision, list_title_sequence;
     CFIndex offset, next_offset, total;
     unsigned count, selected;
     int outcome, ax_error;
@@ -2448,6 +2448,8 @@ void window_reconciliation_tick(void)
                     job->target=c->key.wid;
                     job->sid=c->sid;
                     job->started=now;
+                    job->list_revision=g_reconcile_metadata_revision;
+                    job->list_title_sequence=creation_titles.sequence;
                     job->offset=(CFIndex)c->offset;
                     ++g_reconcile_submitted;
                     dispatch_async(g_reconcile_worker,^{ reconcile_observe(job); });
@@ -2484,6 +2486,8 @@ void window_reconciliation_result(void *context)
             diag_record(DIAG_API,DIAG_RECONCILE_IDS,job->id_wall,job->id_cpu,0,0,job->outcome);
             diag_record(DIAG_API,DIAG_RECONCILE_WORKER,job->wall,job->cpu,diag_elapsed(job->started,diag_now()),0,outcome);
         }
+        if(valid && !creation_revision_accept(&creation_titles,job->list_revision,
+            g_reconcile_metadata_revision,job->list_title_sequence,job->target)) valid=false;
         if(valid && (job->outcome==RECONCILE_OK || job->outcome==RECONCILE_PARTIAL)) {
             reason=job->next_offset?R1_PAGE:R1_AX_ABSENT;
             offset=(uint64_t)job->next_offset;

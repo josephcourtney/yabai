@@ -1033,12 +1033,28 @@ static bool creation_server_owner(uint32_t id,pid_t expected)
 }
 
 // Dormant unless a separately launched qualification daemon explicitly
-// enables it. Only one registered Zen incarnation and a labeled disposable
-// Space, one missing window ID, a finite lease; never an arbitrary event filter.
- static bool qualification_recovery_enabled(void)
+// enables a fixture-specific lease; never an arbitrary event filter.
+static bool qualification_recovery_env(const char *name)
 {
-    const char *value=getenv("YABAI_QUAL_RECOVERY");
+    const char *value=getenv(name);
     return value && string_equals(value,"1");
+}
+static bool qualification_recovery_enabled(void)
+{
+    return qualification_recovery_env("YABAI_QUAL_RECOVERY") ||
+           qualification_recovery_env("YABAI_QUAL_REGISTRATION");
+}
+static bool qualification_recovery_scope(struct application *app,struct space_label *label)
+{
+    if(!app || !label) return false;
+    if(qualification_recovery_env("YABAI_QUAL_RECOVERY") &&
+       diag_level()>=DIAG_STANDARD && app->name && string_equals(app->name,"Zen") &&
+       string_equals(label->label,"yabai-zen-qualification")) return true;
+    if(!qualification_recovery_env("YABAI_QUAL_REGISTRATION") ||
+       !string_equals(label->label,"yabai-registration-qualification")) return false;
+    NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:app->pid];
+    return running && ![running isTerminated] &&
+        [[running bundleIdentifier] isEqualToString:@"org.yabai.qualification.float-fixture"];
 }
 static bool qualification_window_in_space(uint32_t id,uint64_t sid)
 {
@@ -1049,11 +1065,11 @@ static bool qualification_window_in_space(uint32_t id,uint64_t sid)
 static bool qualification_recovery_matches(struct application *app,uint32_t id,uint64_t now)
 {
     struct qualification_recovery_state *q=&qualification_recovery;
-    if(!app || !qualification_recovery_candidate(q,qualification_recovery_enabled() &&
-        diag_level()>=DIAG_STANDARD,app->pid,app->reconcile_generation,
+    if(!app || !qualification_recovery_candidate(q,qualification_recovery_enabled(),
+        app->pid,app->reconcile_generation,
         g_space_manager.current_space_id,id,now)) return false;
     struct space_label *label=space_manager_get_label_for_space(&g_space_manager,q->sid);
-    return label && string_equals(label->label,"yabai-zen-qualification") &&
+    return qualification_recovery_scope(app,label) &&
         space_is_visible(q->sid) && space_manager_active_space()==q->sid && !g_mission_control_mode &&
         creation_server_owner(id,app->pid) && qualification_window_in_space(id,q->sid);
 }
