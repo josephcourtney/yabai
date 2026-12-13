@@ -18,6 +18,12 @@ def test_space_selectors(tmp_path):
 
 static NSArray *snapshot;
 static int g_connection;
+static _Thread_local bool diag_owner;
+static bool mission_control_space_known(uint64_t sid)
+{
+    assert(diag_owner);
+    return sid == 7;
+}
 static CFArrayRef SLSCopyManagedDisplaySpaces(int cid)
 {
     assert(cid == 0);
@@ -49,6 +55,10 @@ int main(void)
         assert(pair.index == 1 && pair.destination == 2 && pair.display == pair.destination_display);
         pair = space_manager_positions(3, big, 0);
         assert(pair.index == 3 && pair.destination == 1 && pair.display != pair.destination_display);
+        diag_owner = true;
+        assert(space_manager_next_space(big) == 3 && space_manager_prev_space(3) == big);
+        assert(!space_manager_mission_control_index(7) && space_manager_mission_control_space(2) == 3);
+        diag_owner = false;
         for (id bad in @[@{}, @"oops", @{@"id64": @(-1)}, @{@"id64": @0},
                          @{@"id64": @7}, @{@"id64": @1.5}, @{@"ManagedSpaceID": @"2", @"id64": @2}]) {
             snapshot = @[@{@"Spaces": @[@{@"id64": @7}, bad, @{@"id64": @3}]}];

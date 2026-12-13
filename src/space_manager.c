@@ -543,6 +543,8 @@ static struct space_positions space_manager_positions(uint64_t source, uint64_t 
         for (CFIndex j = 0; j < CFArrayGetCount(spaces); ++j) {
             uint64_t sid = space_manager_space_ref_id(CFArrayGetValueAtIndex(spaces, j));
             if (!sid || position == INT_MAX) goto invalid;
+            // Marker history is owned exclusively by event dispatch.
+            if (diag_owner && mission_control_space_known(sid)) continue;
             if (result.index && position == result.index) result.next = sid;
             ++position;
             if (position == ordinal) result.selected = sid;
@@ -890,13 +892,20 @@ enum space_op_error space_manager_move_space_to_display(struct space_manager *sm
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
+static bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid, ProcessSerialNumber *implicit_psn)
 {
-    int cur_index = space_manager_mission_control_index(display_space_id(new_did));
-    int new_index = space_manager_mission_control_index(new_sid);
+    if (!new_did || !new_sid || mission_control_is_active() || space_display_id(new_sid) != new_did ||
+        display_manager_display_is_animating(new_did)) return false;
+    uint64_t visible = display_space_id(new_did);
+    if (!visible) return false;
+    struct space_positions positions = space_manager_positions(visible, new_sid, 0);
+    int cur_index = positions.index;
+    int new_index = positions.destination;
+    if (!cur_index || !new_index || positions.display != positions.destination_display) return false;
 
     int count = abs(new_index - cur_index);
     if (count == 0) {
+        if (implicit_psn) return false;
         return display_manager_focus_display(new_did, new_sid);
     }
 
@@ -904,7 +913,6 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
     uint32_t cur_did = display_manager_cursor_display_id();
 
     bool focus_display = cur_did != new_did;
-    if (focus_display) CGWarpMouseCursorPosition(point);
 
     //
     // NOTE(asmvik): MacOS does not have an API that allows for space activation.
@@ -919,6 +927,12 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
 
     CGEventRef event_dock_control = CGEventCreate(NULL);
     if (!event_dock_control) return false;
+    if (display_space_id(new_did) != visible ||
+        (implicit_psn && SLSSpaceSetFrontPSN(g_connection, new_sid, *implicit_psn) != kCGErrorSuccess)) {
+        CFRelease(event_dock_control);
+        return false;
+    }
+    if (focus_display) CGWarpMouseCursorPosition(point);
 
     float sign = (new_index - cur_index) > 0 ? 1.0 : -1.0;
     CGEventSetIntegerValueField(event_dock_control, /* kCGSEventTypeField            */  55, /* kCGSEventDockControl       */ 30);
@@ -947,16 +961,48 @@ bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid)
 }
 #pragma clang diagnostic pop
 
+// The event owner is the only writer. Producers sample before queue publication.
+// Even stamps leave SPACE_FOCUS_REPLAY distinct, including at wraparound.
+static unsigned explicit_focus_generation;
+
+int space_manager_focus_generation(void)
+{
+    return (int)(__atomic_load_n(&explicit_focus_generation, __ATOMIC_ACQUIRE) & INT_MAX);
+}
+
+void space_manager_record_explicit_focus(bool success)
+{
+    if (success) __atomic_add_fetch(&explicit_focus_generation, 2u, __ATOMIC_RELEASE);
+}
+
+void space_manager_follow_focus(struct window *window, int generation)
+{
+    if (!g_space_manager.skip_window_focus_animation || generation != space_manager_focus_generation() ||
+        mission_control_is_active() || !window->is_eligible || window->application->is_hidden ||
+        window_check_flag(window, WINDOW_MINIMIZE) || window_check_flag(window, WINDOW_STICKY) ||
+        !window_level_is_standard(window)) return;
+    // Multiple memberships include sticky windows. Never infer a hidden Space
+    // from another window of the same process or the display fallback.
+    uint64_t sid = window_single_space(window->id);
+    if (!sid || space_is_visible(sid) || (!space_is_user(sid) && !space_is_fullscreen(sid)) ||
+        application_focused_window(window->application) != window->id ||
+        !application_is_frontmost(window->application) ||
+        !__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) return;
+    space_manager_focus_space_using_gesture(space_display_id(sid), sid, &window->application->psn);
+}
+
 enum space_op_error space_manager_focus_space(uint64_t sid)
 {
     bool is_in_mc = mission_control_is_active();
     if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
 
     uint64_t cur_sid = space_manager_active_space();
+    if (!cur_sid || !sid) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     if (cur_sid == sid) return SPACE_OP_ERROR_SAME_SPACE;
 
     uint32_t cur_did = space_display_id(cur_sid);
     uint32_t new_did = space_display_id(sid);
+    if (!cur_did || !new_did) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     bool focus_display = cur_did != new_did;
 
     bool is_animating = display_manager_display_is_animating(new_did);
@@ -977,7 +1023,7 @@ enum space_op_error space_manager_focus_space(uint64_t sid)
             return SPACE_OP_ERROR_SCRIPTING_ADDITION;
         }
         debug("Space focus: scripting addition refused; gesture backend\n");
-        if (!space_manager_focus_space_using_gesture(new_did, sid))
+        if (!space_manager_focus_space_using_gesture(new_did, sid, NULL))
             return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     }
 
@@ -990,10 +1036,12 @@ enum space_op_error space_manager_switch_space(uint64_t sid)
     if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
 
     uint64_t cur_sid = space_manager_active_space();
+    if (!cur_sid || !sid) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
     if (cur_sid == sid) return SPACE_OP_ERROR_SAME_SPACE;
 
     uint32_t cur_did = space_display_id(cur_sid);
     uint32_t did     = space_display_id(sid);
+    if (!cur_did || !did) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
 
     bool is_src_animating = display_manager_display_is_animating(cur_did);
     if (is_src_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
@@ -1002,7 +1050,8 @@ enum space_op_error space_manager_switch_space(uint64_t sid)
     if (is_dst_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
 
     if (cur_did != did) {
-        space_manager_swap_space_with_space_on_display(cur_did, cur_sid, did, sid);
+        enum space_op_error result = space_manager_swap_space_with_space_on_display(cur_did, cur_sid, did, sid);
+        if (result != SPACE_OP_ERROR_SUCCESS) return result;
         if (!display_manager_focus_display(cur_did, cur_sid))
             return SPACE_OP_ERROR_SCRIPTING_ADDITION;
         return SPACE_OP_ERROR_SUCCESS;

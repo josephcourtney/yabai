@@ -135,7 +135,7 @@ def test_focus_reconciliation_requires_live_agreement_and_validates_pair_before_
     assert "event_loop_post" in focus and "CGPostMouseEvent" not in focus
     assert display.index("space_display_id(new_sid)!=new_did")<display.index("g_display_manager.current_display_id=new_did")
     assert "g_space_manager.current_space_id==new_sid" in display
-    assert "param1==1 && !application_is_frontmost(application)" in EV
+    assert "param1==SPACE_FOCUS_REPLAY && !application_is_frontmost(application)" in EV
 
 
 def test_application_subscription_capacity(tmp_path):

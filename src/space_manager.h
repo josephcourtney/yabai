@@ -91,7 +91,12 @@ bool space_manager_mirror_space(struct space_manager *sm, uint64_t sid, enum win
 void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count);
 bool space_manager_confirm_window_on_space(uint64_t sid, uint32_t wid);
 void space_manager_move_window_to_space(uint64_t sid, struct window *window);
-bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid);
+// Only live notifications carry the even generation sampled at enqueue.
+// Replayed notifications still update focus bookkeeping, never switch Spaces.
+enum { SPACE_FOCUS_REPLAY = 1 };
+int space_manager_focus_generation(void);
+void space_manager_record_explicit_focus(bool success);
+void space_manager_follow_focus(struct window *window, int generation);
 enum space_op_error space_manager_focus_space(uint64_t sid);
 enum space_op_error space_manager_switch_space(uint64_t sid);
 enum space_op_error space_manager_swap_space_with_space(uint64_t acting_sid, uint64_t selector_sid);

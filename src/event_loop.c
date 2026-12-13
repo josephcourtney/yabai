@@ -618,7 +618,7 @@ static void application_admit(struct process *process,struct application *applic
     if (window_manager_find_lost_front_switched_event(&g_window_manager, process->pid)) {
         // A delayed admission may outlive the original activation.
         if(application_is_frontmost(application))
-            event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, 1);
+            event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, process, SPACE_FOCUS_REPLAY);
         window_manager_remove_lost_front_switched_event(&g_window_manager, process->pid);
     }
 
@@ -807,24 +807,15 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         return;
     }
     if(!psn_equals(&process->psn,&application->psn) ||
-       (param1==1 && !application_is_frontmost(application))) return;
+       (param1==SPACE_FOCUS_REPLAY && !application_is_frontmost(application))) return;
 
-    if (g_space_manager.skip_window_focus_animation) {
-        uint64_t psn_sid = process_manager_active_space_for_psn(application->connection);
-
+    if (g_space_manager.skip_window_focus_animation && param1 == space_manager_focus_generation()) {
         uint64_t last_cmd_tab_time = __atomic_load_n(&__last_cmd_tab_time, __ATOMIC_RELAXED);
         float dt = ((float) read_os_timer() - last_cmd_tab_time) * (1000.0f / (float)read_os_freq());
         if (dt > 1500.0f) {
             CFTypeRef dummy = NULL;
             AXUIElementCopyAttributeValue(application->ref, CFSTR("__fence"), &dummy);
             if (dummy) CFRelease(dummy);
-        }
-
-        if (__atomic_load_n(&__pending_window_focus, __ATOMIC_RELAXED) == false) {
-            if (psn_sid && !space_is_visible(psn_sid)) {
-                SLSSpaceSetFrontPSN(g_connection, psn_sid, process->psn);
-                space_manager_focus_space_using_gesture(space_display_id(psn_sid), psn_sid);
-            }
         }
     }
 
@@ -874,6 +865,8 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         return;
     }
 
+    if (window->application == application && !__atomic_load_n(&__pending_window_focus, __ATOMIC_ACQUIRE))
+        space_manager_follow_focus(window, param1);
     window_did_receive_focus(&g_window_manager, &g_mouse_state, window);
     event_signal_push(SIGNAL_WINDOW_FOCUSED, window);
     __atomic_store_n(&__pending_window_focus, false, __ATOMIC_RELEASE);
@@ -1402,14 +1395,7 @@ static EVENT_HANDLER(WINDOW_FOCUSED)
 
     debug("%s: %s %d\n", __FUNCTION__, window->application->name, window->id);
 
-    if (g_space_manager.skip_window_focus_animation) {
-        uint64_t sid = window_space(window->id);
-        if (sid && !space_is_visible(sid)) {
-            SLSSpaceSetFrontPSN(g_connection, sid, window->application->psn);
-            space_manager_focus_space_using_gesture(space_display_id(sid), sid);
-        }
-    }
-
+    space_manager_follow_focus(window, param1);
     window_did_receive_focus(&g_window_manager, &g_mouse_state, window);
     event_signal_push(SIGNAL_WINDOW_FOCUSED, window);
 }
@@ -1706,7 +1692,7 @@ static EVENT_HANDLER(WINDOW_DEMINIMIZED)
     }
 
     if (window_manager_find_lost_focused_event(&g_window_manager, window->id)) {
-        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) window->id, 0);
+        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) window->id, SPACE_FOCUS_REPLAY);
         window_manager_remove_lost_focused_event(&g_window_manager, window->id);
     }
 
@@ -3346,6 +3332,8 @@ static bool event_loop_try_post(struct event_loop *event_loop, enum event_type t
                       type == DIAGNOSTIC_TICK || type == MOUSE_TAP_RETRY || type == WINDOW_CREATED;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
+    if ((type == APPLICATION_FRONT_SWITCHED || type == WINDOW_FOCUSED) && !param1)
+        param1 = space_manager_focus_generation();
     if (event_has_process(type)) process_retain(context);
     struct event_queue_item item = { type, param1, context, diag_level() ? diag_now() : 0 };
     if (!event_queue_push(&event_loop->queue, limit, item)) {

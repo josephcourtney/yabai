@@ -1885,7 +1885,10 @@ static void handle_domain_display(FILE *rsp, struct token domain, char *message)
         struct selector selector = parse_display_selector(rsp, &message, acting_did, false);
         if (selector.did_parse && selector.did) {
             if (acting_did != selector.did) {
-                if (!display_manager_focus_display(selector.did, display_space_id(selector.did)))
+                uint64_t sid = display_space_id(selector.did);
+                bool focused = sid && display_manager_focus_display(selector.did, sid);
+                space_manager_record_explicit_focus(focused);
+                if (!focused)
                     daemon_fail(rsp, "could not verify focus of windowless display without desktop click.\n");
             } else {
                 daemon_fail(rsp, "cannot focus an already focused display.\n");
@@ -1895,6 +1898,7 @@ static void handle_domain_display(FILE *rsp, struct token domain, char *message)
         struct selector selector = parse_space_selector(rsp, &message, display_space_id(acting_did), false);
         if (selector.did_parse && selector.sid) {
             enum space_op_error result = display_manager_focus_space(acting_did, selector.sid);
+            space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
             if (result == SPACE_OP_ERROR_SAME_DISPLAY) {
                 daemon_fail(rsp, "acting display does not contain the given space.\n");
             } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
@@ -1946,6 +1950,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_space_selector(rsp, &message, acting_sid, false);
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_focus_space(selector.sid);
+                space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
                 if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot focus an already focused space.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
@@ -1960,6 +1965,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_space_selector(rsp, &message, acting_sid, false);
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_switch_space(selector.sid);
+                space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
                 if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot focus an already focused space.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
