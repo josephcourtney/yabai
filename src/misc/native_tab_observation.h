@@ -108,10 +108,10 @@ static inline bool nt_read_string(struct nt_reader r, AXUIElementRef ref, CFStri
 }
 
 // Do not truncate a partial array into a complete tab set.
-static inline CFArrayRef nt_read_array(struct nt_reader r, AXUIElementRef ref, CFStringRef key, CFIndex limit)
+static inline CFArrayRef nt_read_rows(struct nt_reader r, AXUIElementRef ref, CFStringRef key,
+                                       CFIndex count, CFIndex limit)
 {
-    CFIndex count = 0;
-    if (!nt_read_budget(r) || !nt_read_ok(r, r.api->count(ref, key, &count)) || count <= 0) return NULL;
+    if (count <= 0) return NULL;
     if (count > limit) {
         r.out->status = NT_CAPACITY;
         return NULL;
@@ -139,6 +139,33 @@ static inline CFArrayRef nt_read_array(struct nt_reader r, AXUIElementRef ref, C
         }
     }
     return rows;
+}
+
+static inline CFArrayRef nt_read_array(struct nt_reader r, AXUIElementRef ref, CFStringRef key, CFIndex limit)
+{
+    CFIndex count = 0;
+    if (!nt_read_budget(r) || !nt_read_ok(r, r.api->count(ref, key, &count))) return NULL;
+    return nt_read_rows(r, ref, key, count, limit);
+}
+
+// AppKit may publish the selected control as the strip value. This is
+// evidence of selection only. Member window bindings remain independent.
+static inline CFArrayRef nt_read_selection(struct nt_reader r, AXUIElementRef strip, bool *via_value)
+{
+    CFIndex count = 0;
+    if (!nt_read_budget(r)) return NULL;
+    AXError err = r.api->count(strip, kAXSelectedChildrenAttribute, &count);
+    *via_value = err == kAXErrorAttributeUnsupported;
+    if (!*via_value) {
+        if (!nt_read_ok(r, err)) return NULL;
+        return nt_read_rows(r, strip, kAXSelectedChildrenAttribute, count, 1);
+    }
+    if (!nt_read_budget(r)) return NULL;
+    CFTypeRef value = NULL;
+    bool valid = nt_read_ok(r, r.api->copy(strip, kAXValueAttribute, &value)) && nt_read_element(r, value);
+    CFArrayRef result = valid ? CFArrayCreate(NULL, &value, 1, &kCFTypeArrayCallBacks) : NULL;
+    if (value) CFRelease(value);
+    return result;
 }
 
 static inline bool nt_read_owner(struct nt_reader r, AXUIElementRef ref, pid_t expected)
@@ -214,7 +241,8 @@ static inline struct nt_observation nt_observe_tabs(const struct nt_observation_
     out.tabs = (unsigned)CFArrayGetCount(tabs);
     if (out.tabs != job->count || !job->bindings || !nt_read_element(r, job->strip) ||
         !CFEqual(job->strip, strip) || (out.tabs < 2 && !job->revision)) goto done;
-    selection = nt_read_array(r, strip, kAXSelectedChildrenAttribute, 1);
+    bool via_value = false, recheck_value = false;
+    selection = nt_read_selection(r, strip, &via_value);
     if (!selection) goto done;
     for (unsigned i = 0; i < out.tabs; ++i) {
         AXUIElementRef tab = (AXUIElementRef)CFArrayGetValueAtIndex(tabs, i);
@@ -243,8 +271,8 @@ static inline struct nt_observation nt_observe_tabs(const struct nt_observation_
     check = nt_read_array(r, strip, kAXTabsAttribute, NT_MAX_MEMBERS);
     if (!check || !CFEqual(check, tabs)) goto done;
     CFRelease(check);
-    check = nt_read_array(r, strip, kAXSelectedChildrenAttribute, 1);
-    if (!check || !CFEqual(check, selection)) goto done;
+    check = nt_read_selection(r, strip, &recheck_value);
+    if (!check || via_value != recheck_value || !CFEqual(check, selection)) goto done;
     CFRelease(check);
     check = nt_read_array(r, job->host, kAXChildrenAttribute, NT_OBS_CHILDREN);
     if (!check || !CFEqual(check, children) || !nt_read_window(r, job->host, job->selected, true)) goto done;

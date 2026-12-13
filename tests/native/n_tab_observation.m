@@ -9,7 +9,8 @@ enum fault {
     NORMAL, UNSUPPORTED, NO_VALUE, BAD_ROLE, DIALOG, CHILD, DESKTOP, BAD_OWNER, FOREIGN_CONTROL,
     UNKNOWN_ORDER, HIDDEN_IN, WRONG_SPACE, NO_SERVER, MALFORMED, SHORT_PAGE, ERROR_PAGE,
     INVALID_ITEM, DUPLICATE, TWO_STRIPS, NO_STRIP, CHANGED_TABS, CHANGED_SELECTION,
-    MULTI_SELECTED, MISSING_SELECTED, WRONG_WID, TOO_MANY_CHILDREN, TOO_MANY_TABS, DETACHED_STRIP, EXPIRE_LAST
+    MULTI_SELECTED, MISSING_SELECTED, WRONG_WID, TOO_MANY_CHILDREN, TOO_MANY_TABS, DETACHED_STRIP, EXPIRE_LAST,
+    STRIP_VALUE, VALUE_CHANGED, VALUE_FOREIGN, VALUE_BAD_TYPE, VALUE_ERROR, VALUE_SWITCH_SOURCE, COUNT_FAILED
 };
 static enum fault fault;
 static uint64_t now_ns, started;
@@ -44,6 +45,12 @@ static AXError copy_value(AXUIElementRef ref, CFStringRef attr, CFTypeRef *out)
         *out = CFRetain(kCFBooleanTrue);
         return kAXErrorSuccess;
     }
+    if (CFEqual(attr, kAXValueAttribute)) {
+        assert(id == STRIP && fault >= STRIP_VALUE && fault < COUNT_FAILED);
+        int index = fault == VALUE_FOREIGN ? 50 : (fault == VALUE_CHANGED && selected_reads == 2);
+        *out = CFRetain(fault == VALUE_BAD_TYPE ? (CFTypeRef)kCFBooleanTrue : (CFTypeRef)element(CONTROL + index));
+        return fault == VALUE_ERROR ? kAXErrorCannotComplete : kAXErrorSuccess;
+    }
     CFStringRef value = NULL;
     if (CFEqual(attr, kAXRoleAttribute)) {
         if (id >= FILLER || (fault == NO_STRIP && id == STRIP)) value = kAXGroupRole;
@@ -70,6 +77,9 @@ static AXError count_values(AXUIElementRef ref, CFStringRef attr, CFIndex *count
     } else {
         assert(CFEqual(attr, kAXSelectedChildrenAttribute));
         ++selected_reads;
+        if (fault == COUNT_FAILED) return kAXErrorCannotComplete;
+        if (fault >= STRIP_VALUE && !(fault == VALUE_SWITCH_SOURCE && selected_reads == 2))
+            return kAXErrorAttributeUnsupported;
         *count = fault == MULTI_SELECTED ? 2 : fault == MISSING_SELECTED ? 0 : 1;
     }
     return kAXErrorSuccess;
@@ -252,6 +262,12 @@ static void reject(void)
 int main(void)
 {
     @autoreleasepool {
+        setup(NT_MAX_MEMBERS, STRIP_VALUE);
+        assert(observe().status == NT_SELECTED && selected_reads == 2 && pages == 16);
+        for (int issue = VALUE_CHANGED; issue <= COUNT_FAILED; ++issue) {
+            setup(2, issue);
+            assert(observe().status != NT_SELECTED);
+        }
         controls();
         reject();
     }
