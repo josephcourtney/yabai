@@ -361,9 +361,9 @@ int main(int argc, char **argv)
     }
 
     startup_stage("mouse_handler_init");
-    if (!mouse_handler_begin(&g_mouse_state, MOUSE_EVENT_MASK)) {
-        error("yabai: could not start mouse handler! abort..\n");
-    }
+    // The AX watchdog remains active even when there is no mouse tap.
+    mouse_watch_accessibility();
+    mouse_handler_begin(&g_mouse_state, MOUSE_EVENT_MASK);
 
     if (workspace_is_macos_monterey() ||
         workspace_is_macos_ventura() ||

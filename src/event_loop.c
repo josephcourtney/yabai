@@ -2122,6 +2122,16 @@ static EVENT_HANDLER(DISPLAY_RESIZED)
     event_signal_push(SIGNAL_DISPLAY_RESIZED, context);
 }
 
+static EVENT_HANDLER(MOUSE_TAP_DISABLED)
+{
+    mouse_handler_disabled(&g_mouse_state, (unsigned)param1);
+}
+
+static EVENT_HANDLER(MOUSE_TAP_RETRY)
+{
+    mouse_handler_retry(&g_mouse_state);
+}
+
 static EVENT_HANDLER(MOUSE_DOWN)
 {
     if (mission_control_is_active())                     goto out;
@@ -3163,6 +3173,18 @@ static void *event_loop_run(void *context)
                 available = event_queue_pop(&event_loop->queue, &next);
             }
 
+            // The tap may have been replaced by a prior configuration event.
+            // Never start (or complete) a gesture from its queued samples.
+            if (current.type >= MOUSE_DOWN && current.type <= MOUSE_MOVED &&
+                ((unsigned)current.param1 >> 8) != g_mouse_state.generation) {
+                ++g_mouse_state.stale_samples;
+                CFRelease(current.context);
+                profile_end_and_print();
+                if (available) current = next;
+                else available = event_queue_pop(&event_loop->queue, &current);
+                continue;
+            }
+
             diag_owner = true;
             diag_own_request = false;
             diag_current_event = (unsigned)current.type + 1;
@@ -3237,12 +3259,12 @@ static void *event_loop_run(void *context)
     return NULL;
 }
 
-void event_loop_post(struct event_loop *event_loop, enum event_type type, void *context, int param1)
+static bool event_loop_try_post(struct event_loop *event_loop, enum event_type type, void *context, int param1)
 {
-    // Only hover/move samples and incoming client connections may be refused
-    // at the reserve threshold. Drag, up/down, completion and lifecycle
-    // events carry state/ownership and cannot safely be silently dropped.
-    bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE || type == DIAGNOSTIC_TICK;
+    // Only retryable work may be refused at the reserve threshold. A
+    // rejected context is disposed here, regardless of the caller.
+    bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE ||
+                      type == DIAGNOSTIC_TICK || type == MOUSE_TAP_RETRY;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
     if (event_has_process(type)) process_retain(context);
@@ -3251,17 +3273,22 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
         if (type == MOUSE_MOVED) {
             if (context) CFRelease(context);
             __atomic_add_fetch(&event_loop->rejected_motion, 1, __ATOMIC_RELAXED);
-            return;
+            return false;
+        }
+        if (type == MOUSE_TAP_RETRY) {
+            __atomic_add_fetch(&g_mouse_state.retry_refusals, 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_mouse_state.retry_pending, false, __ATOMIC_RELEASE);
+            return false;
         }
         if (type == DIAGNOSTIC_TICK) {
             __atomic_add_fetch(&diag_tick_skipped,1,__ATOMIC_RELAXED);
             __atomic_store_n(&diag_timer_pending,false,__ATOMIC_RELEASE);
-            return;
+            return false;
         }
         if (type == DAEMON_MESSAGE) {
             message_request_reject(context);
             __atomic_add_fetch(&event_loop->rejected_ipc, 1, __ATOMIC_RELAXED);
-            return;
+            return false;
         }
 
         // Fail closed rather than corrupting ownership or losing a terminal
@@ -3274,6 +3301,12 @@ void event_loop_post(struct event_loop *event_loop, enum event_type type, void *
     if (!__atomic_exchange_n(&event_loop->wake_pending, true, __ATOMIC_ACQ_REL)) {
         dispatch_semaphore_signal(event_loop->semaphore);
     }
+    return true;
+}
+
+void event_loop_post(struct event_loop *event_loop, enum event_type type, void *context, int param1)
+{
+    event_loop_try_post(event_loop, type, context, param1);
 }
 
 bool event_loop_begin(struct event_loop *event_loop)

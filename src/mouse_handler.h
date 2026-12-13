@@ -67,6 +67,15 @@ struct mouse_state
     pthread_t thread;
     dispatch_semaphore_t ready;
     volatile bool stop_requested;
+    // Owner sets the requested mask and changes generation only after join.
+    uint32_t requested_mask;
+    unsigned generation;
+    unsigned failures;
+    uint64_t retry_refusals;
+    uint64_t stale_samples;
+    uint64_t retry_at;
+    bool retry_pending;
+    bool thread_failed;
     bool consume_mouse_click;
     bool drag_detected;
     CGEventRef consumed_event;
@@ -122,5 +131,8 @@ void mouse_drop_try_adjust_bsp_grid(struct window_manager *wm, struct view *view
 void mouse_state_init(struct mouse_state *mouse_state);
 bool mouse_handler_begin(struct mouse_state *mouse_state, uint32_t mask);
 void mouse_handler_end(struct mouse_state *mouse_state);
+static void mouse_handler_retry(struct mouse_state *state);
+static void mouse_handler_disabled(struct mouse_state *state, unsigned generation);
+static const char *mouse_handler_status(struct mouse_state *state);
 
 #endif

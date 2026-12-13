@@ -253,8 +253,6 @@ void window_manager_apply_rules_to_window(struct space_manager *sm, struct windo
 
 void window_manager_set_focus_follows_mouse(struct window_manager *wm, enum ffm_mode mode)
 {
-    mouse_handler_end(&g_mouse_state);
-
     if (mode == FFM_DISABLED) {
         mouse_handler_begin(&g_mouse_state, MOUSE_EVENT_MASK);
     } else {
