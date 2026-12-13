@@ -390,18 +390,23 @@ static inline void sls_window_disable_shadow(uint32_t id)
 
 static inline CFArrayRef cfarray_of_cfnumbers(void *values, size_t size, int count, CFNumberType type)
 {
-    CFNumberRef temp[count];
+    // Window singletons and up to 32 display inventories of 4096 Spaces.
+    if (!values || count <= 0 || count > 32 * 4096 ||
+        !((type == kCFNumberSInt32Type && size == sizeof(uint32_t)) ||
+          (type == kCFNumberSInt64Type && size == sizeof(uint64_t)))) return NULL;
 
-    for (int i = 0; i < count; ++i) {
-        temp[i] = CFNumberCreate(NULL, type, ((char *)values) + (size * i));
+    CFNumberRef local[16];
+    CFNumberRef *temp = count <= 16 ? local : malloc(sizeof(*temp) * (size_t)count);
+    if (!temp) return NULL;
+    int used = 0;
+    for (; used < count; ++used) {
+        temp[used] = CFNumberCreate(NULL, type, (const char *)values + size * (size_t)used);
+        if (!temp[used]) break;
     }
-
-    CFArrayRef result = CFArrayCreate(NULL, (const void **)temp, count, &kCFTypeArrayCallBacks);
-
-    for (int i = 0; i < count; ++i) {
-        CFRelease(temp[i]);
-    }
-
+    CFArrayRef result = used == count ?
+        CFArrayCreate(NULL, (const void **)temp, count, &kCFTypeArrayCallBacks) : NULL;
+    while (used) CFRelease(temp[--used]);
+    if (temp != local) free(temp);
     return result;
 }
 

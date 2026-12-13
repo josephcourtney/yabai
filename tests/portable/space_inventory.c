@@ -48,6 +48,13 @@ struct diag_span {int value;};
 uint32_t space_display_id(uint64_t sid);
 #include "../../src/space.c"
 
+static uint32_t displays[] = {3};
+static uint64_t spaces[] = {7};
+#define display_manager_active_display_list(n) (*(n)=1,displays)
+#define display_space_list(d,n) (*(n)=1,spaces)
+#define window_space(wid) ((wid)==101?7:0)
+#include "process_space.inc"
+
 static void check(int failure,int count,int delivered,bool expected)
 {
     fail=failure; reported=count; rows=delivered; step=0;
@@ -61,6 +68,11 @@ static void check(int failure,int count,int delivered,bool expected)
 }
 int main(void)
 {
+    for (int i=0;i<=5;++i) {
+        fail=i; reported=rows=1; step=0;
+        assert(process_manager_active_space_for_psn(11)==(fail ? 0 : 7));
+        for(int j=1;j<=4;++j) assert(!refs[j]);
+    }
     for(int i=1;i<=4;++i) check(i,2,2,false);
     check(5,2,2,false);
     for (int error=0;error<3;++error) {

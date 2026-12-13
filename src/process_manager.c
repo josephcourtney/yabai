@@ -90,7 +90,7 @@ uint64_t process_manager_active_space_for_psn(int connection)
 
     int display_count;
     uint32_t *display_list = display_manager_active_display_list(&display_count);
-    if (!display_list) return sid;
+    if (!display_list || display_count < 1 || display_count > 32) return sid;
 
     int space_count = 0;
     uint64_t *space_list = NULL;
@@ -98,7 +98,7 @@ uint64_t process_manager_active_space_for_psn(int connection)
     for (int i = 0; i < display_count; ++i) {
         int count;
         uint64_t *list = display_space_list(display_list[i], &count);
-        if (!list) continue;
+        if (!list || count < 1 || count > 4096) return sid;
 
         //
         // NOTE(asmvik): display_space_list(..) uses a linear allocator,
@@ -115,16 +115,20 @@ uint64_t process_manager_active_space_for_psn(int connection)
     uint32_t options = 0x2;
 
     CFArrayRef space_list_ref = cfarray_of_cfnumbers(space_list, sizeof(uint64_t), space_count, kCFNumberSInt64Type);
+    if (!space_list_ref) return sid;
     CFArrayRef window_list_ref = SLSCopyWindowsWithOptionsAndTags(g_connection, connection, space_list_ref, options, &set_tags, &clear_tags);
     if (!window_list_ref) goto err;
 
-    int count = CFArrayGetCount(window_list_ref);
-    if (!count) goto out;
+    if (CFGetTypeID(window_list_ref) != CFArrayGetTypeID()) goto out;
+    CFIndex count = CFArrayGetCount(window_list_ref);
+    if (count < 1 || count > 65536) goto out;
 
-    CFTypeRef query = SLSWindowQueryWindows(g_connection, window_list_ref, count);
+    CFTypeRef query = SLSWindowQueryWindows(g_connection, window_list_ref, (int)count);
+    if (!query) goto out;
     CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
 
-    while (SLSWindowIteratorAdvance(iterator)) {
+    if (!iterator) { CFRelease(query); goto out; }
+    while (count-- > 0 && SLSWindowIteratorAdvance(iterator)) {
         uint64_t tags = SLSWindowIteratorGetTags(iterator);
         uint64_t attributes = SLSWindowIteratorGetAttributes(iterator);
         uint32_t parent_wid = SLSWindowIteratorGetParentID(iterator);

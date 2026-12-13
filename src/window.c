@@ -954,6 +954,7 @@ uint32_t window_parent(uint32_t wid)
     uint32_t parent_wid = 0;
 
     CFArrayRef window_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
+    if (!window_ref) return 0;
 
     CFTypeRef query = SLSWindowQueryWindows(g_connection, window_ref, 1);
     if (!query) goto err2;
@@ -982,6 +983,7 @@ int window_level(uint32_t wid)
 
     if (workspace_is_macos_ventura() || workspace_is_macos_sonoma() || workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
         CFArrayRef window_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
+        if (!window_ref) return 0;
 
         CFTypeRef query = SLSWindowQueryWindows(g_connection, window_ref, 1);
         if (!query) goto err2;
@@ -1044,6 +1046,7 @@ uint64_t window_tags(uint32_t wid)
 {
     uint64_t tags = 0;
     CFArrayRef window_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
+    if (!window_ref) return 0;
 
     CFTypeRef query = SLSWindowQueryWindows(g_connection, window_ref, 1);
     if (!query) goto err2;
