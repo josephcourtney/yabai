@@ -150,3 +150,19 @@ The standalone fixture passed all 15 phases, including native detachment and clo
 The 65-event standalone and 89-event managed archives verified with zero losses and cleanup passed. No remaining Zen process, daemon or ordinary window. Session mode 20 restored and verified, original desktop 1440 × 900 points, identical signed suite. Available points and scaling both changed, so this does not establish a single cause. The smaller layout failure remains open.
 
 Private evidence-06.tgz, SHA-256 `b058cee49bf7e5e324d9fdcb54b38b7dc1e0349560a93edeaf53753bcdd6b2e4`, preserves the profile experiment, mode adapters and both managed and standalone results.
+
+## Visible limits and mouse delivery on 7d4878c
+
+On the same Tart guest, `7d4878cbd50059198dfe3b449ca3c52c9f047ad6` passed 1,292 local tests, four skips, 56 native checks, 483 dashboard tests and Gate B. All five suite hashes matched 1bb3ce1. The earlier focused G1 run passed 38 checks.
+
+### G1 visible mismatch
+
+Helper SHA-256 `b424e1325f380d7d5332681bb110dd5a134939392c2e3bb409afb65c3cb066a5` resolved all dependencies on arm64 26B123. The same helper tested a centered, visible, mouse-ignoring accessory window on an empty single display. WID 455 passed the pre-read CG and AppKit identity checks after 304,040,000 ns. The first read again yielded four raw zeros. The first mismatch stopped the trial. Independent desktop check empty. Visibility and a run-loop interval were insufficient under this control. No ABI validation, automatic retry or production consumer. Further investigation needs a discriminating publication witness, such as an independently observed constraint update in a different application lifecycle.
+
+### K1 unmodified mouse delivery
+
+A private guest-only controller included the existing qualification UI driver's guarded CG/AX hit checks and reserved release, launching only its own AppKit receiver. The first baseline refused before input. Instrumentation on the second showed AX focus and sole window but no foreground confirmation. Servicing the controller's default run loop instead of sleeping allowed the exact foreground check to pass. All attempts retained. The final ad hoc helper hash was `fbcc0796bb20ad7a66a1322e86665d5deec5464d5e6bd5e1fba909bb5c2256e6`.
+
+Without a daemon the receiver PID 38843 WID 468 recorded 20 events. With inert daemon PID 38908 and one independently enumerated enabled HID tap 1914544919 mask 1073742046, PID 38962 WID 474 recorded the identical event types and coordinates. Both had a down/up at (620,341), a down at (620,411), 16 drag events at ten-point increments, then release at (780,411). Endpoint and ownership checks passed, no residual daemon or ordinary window. This is ordinary unmodified synthetic HID delivery in a float Space. No modifier resize, physical input, tap refusal, permission revocation or performance claim.
+
+Private evidence-07.tgz contains the adapters and logs. SHA-256 `33a32e39026f98905ce7858d505f3a0493908d8531dd937fdf6423198f00af38`.

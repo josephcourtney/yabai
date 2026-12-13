@@ -1,5 +1,7 @@
 # K1 and K2 development checkpoint · 2026-12-12
 
+[December 13 Tart results](tart-qualification-2026-12-13.md#managed-zen-at-2880--1800-points) cover controlled guest trials. Host qualification remains open.
+
 ## Lineage
 
 The initially clean local main was b76188e9. A fetch identified origin/main 66fbf2530e8a1dcb55a0bb7e7ccf667b52fded0a and origin/feature/r1-registration-recovery-20261211 c3dad9d20a686178ceda5713670d3a5b692c576d. Both add the December 12 planning review to their respective branches. The updated ledger matches. R1 retains its own implementation history and additional design and qualification material. The development checkout tracks the latter branch, a direct descendant of 9f9e9585. Neither main nor the detached qualification checkouts were changed.

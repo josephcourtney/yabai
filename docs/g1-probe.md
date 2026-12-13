@@ -1,5 +1,7 @@
 # G1 WindowServer size probe · 2026-12-12
 
+[December 13 Tart results](tart-qualification-2026-12-13.md#g1-visible-mismatch) cover controlled guest trials. Host qualification remains open.
+
 [Tart qualification](tart-qualification-2026-12-13.md) records the 9cb25b22 guest build and the first G1 mismatch on 26B123. The ABI remains inconclusive. Subsequent G2 and FQ corrections require fresh combined qualification.
 
 **Status** — The helper resolved the required symbols on macOS 26A434 arm64.

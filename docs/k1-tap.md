@@ -1,5 +1,7 @@
 # K1 mouse tap and Accessibility loss
 
+[December 13 Tart results](tart-qualification-2026-12-13.md#k1-unmodified-mouse-delivery) cover controlled guest trials. Host qualification remains open.
+
 2026-12-12 · U02 and U03 · development candidate based on
 `c3dad9d20a686178ceda5713670d3a5b692c576d`. The implementation commit belongs
 in the integration ledger. The native fixture evidence below came from a
