@@ -189,6 +189,8 @@ def validate_record(record):
                 ("macos_build","arch","hardware_model","sip_status","version","macos"))
             or type(record["memory_bytes"]) is not int or record["memory_bytes"] <= 0):
         raise ValueError("invalid host")
+    if "logical_cpus" in record and (type(record["logical_cpus"]) is not int or record["logical_cpus"] <= 0):
+        raise ValueError("invalid logical CPU count")
     config = record["config"]
     if (not all(config[k] in ("on","off") for k in CONFIG_FLAGS)
             or type(config["window_reconciliation_interval"]) is not int):
@@ -264,6 +266,10 @@ def compare_records(reference: dict, candidate: dict) -> dict:
     try:
         before, after = validate_record(reference), validate_record(candidate)
         mismatches = [k for k in keys if reference[k] != candidate[k]]
+        # Preserve comparisons of two archived schema-1 records. A new
+        # measurement must never inherit the other run's CPU allocation.
+        if reference.get("logical_cpus") != candidate.get("logical_cpus"):
+            mismatches.append("logical_cpus")
         if before != after:
             mismatches.append("window/Space/display counts")
         if reference["profile"] != "off":
@@ -293,6 +299,7 @@ def compare_records(reference: dict, candidate: dict) -> dict:
                             violations.append({"mode": mode, "repeat": i, "metric": q+"."+k,
                                                "observed": v, "limit": limit})
     return {"status": "fail" if violations else "pass", "violations": violations,
+            "cpu_count_verified": "logical_cpus" in reference,
             "within_run_id_checks": {key:stable_workload(data["repeats"])
                                      for key,data in (("reference",reference),("candidate",candidate))}}
 
@@ -382,6 +389,7 @@ def main() -> int:
                 "checkout": head, "binary_sha256": stamp, "macos": run("sw_vers", "-productVersion"),
                 "macos_build": run("sw_vers", "-buildVersion"), "arch": platform.machine(),
                 "hardware_model": run("sysctl", "-n", "hw.model"),
+                "logical_cpus": int(run("sysctl", "-n", "hw.logicalcpu")),
                 "memory_bytes": int(run("sysctl", "-n", "hw.memsize")),
                 "profile": a.profile, "config": config_snapshot(CANDIDATE),
                 "sip_status": run("csrutil", "status"), "version": run(str(CANDIDATE), "--version"),
@@ -419,7 +427,8 @@ def main() -> int:
             write_private(a.output, data)
             if data["profile_before"] != data["profile_after"]:
                 raise RuntimeError("diagnostic session changed during measurement")
-        if (tracked_changes() or git("rev-parse", "HEAD") != head or fingerprint() != stamp
+        if (data["logical_cpus"] <= 0 or int(run("sysctl", "-n", "hw.logicalcpu")) != data["logical_cpus"]
+                or tracked_changes() or git("rev-parse", "HEAD") != head or fingerprint() != stamp
                 or identity() != daemon or config_snapshot(CANDIDATE) != data["config"]):
             raise RuntimeError("checkout or executable changed during baseline")
         if reference is None:

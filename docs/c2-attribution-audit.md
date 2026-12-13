@@ -53,3 +53,9 @@ The schema 1 collector previously discarded query identities after counting. Rep
 Older count-only reports remain replayable. The comparison now reports ID-check coverage separately for each input. Use fresh checks on both sides for strict qualification. Neither ID stability during query samples nor matching counts across runs establish continuous identity, application generation, quiet background work or fixture equivalence. There are no new idle probes. No threshold or sampling change.
 
 54 baseline tests passed, including simulated schedules, equal-count changes within and between repeats, reordering, malformed coverage, missing elapsed time and mixed historical coverage. This is collector evidence only. Preserve all seven historical Q1 violations.
+
+## Virtual CPU allocation · December 13
+
+The Tart guest exposes VirtualMac2,1 and two logical CPUs. The model string and RAM alone cannot verify identical vCPU allocations. Eight regression cases failed in a separate guest source copy. The collector now reads hw.logicalcpu before and after measurement and requires a positive stable count. The comparator requires a matching positive integer on both sides whenever either record supplies the field. Two historical schema-1 inputs still reproduce their original comparison with cpu_count_verified false. Never retrofit a count onto an archived record. All 62 focused tests passed after the correction. This leaves budgets unchanged. Host scheduling contention and matching the real application workload still require separate controls.
+
+The pinned 037a9a4 reference calls AXIsProcessTrustedWithOptions with prompting enabled. Guest trust for a new candidate cannot establish prior authorization for that historical executable. No old daemon was launched. The [guest diagnostic screen](tart-qualification-2026-12-13.md) cannot close comparative Q1.

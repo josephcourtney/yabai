@@ -278,3 +278,27 @@ def test_elapsed_must_cover_declared_schedule(mode):
     assert m.compare_records(ref,candidate)["within_run_id_checks"]=={"reference":False,"candidate":True}
     candidate["repeats"][-1][mode]["resources"]["elapsed_s"]=14.99 if mode=="idle" else 17.84
     assert m.compare_records(ref,candidate)["status"]=="unmatched"
+
+
+@pytest.mark.parametrize("count", [1, 4, True, 2.0, 0, None, "2"])
+def test_cpu_count_mismatch_or_invalid(count):
+    reference = fixture_record()
+    reference["proposed_standard_budgets"] = m.budget(reference["repeats"])
+    candidate = deepcopy(reference)
+    reference["logical_cpus"] = 2
+    candidate["logical_cpus"] = count
+    assert m.compare_records(reference, candidate)["status"] == "unmatched"
+
+
+def test_cpu_evidence_preserves_historical_comparison_only():
+    reference = fixture_record()
+    reference["proposed_standard_budgets"] = m.budget(reference["repeats"])
+    candidate = deepcopy(reference)
+    assert m.compare_records(reference, candidate)["cpu_count_verified"] is False
+    candidate["logical_cpus"] = 2
+    assert m.compare_records(reference, candidate)["status"] == "unmatched"
+    reference["logical_cpus"] = 2
+    assert m.compare_records(reference, candidate)["cpu_count_verified"] is True
+    assert m.compare_records(reference, candidate)["status"] == "pass"
+    del candidate["logical_cpus"]
+    assert m.compare_records(reference, candidate)["status"] == "unmatched"
