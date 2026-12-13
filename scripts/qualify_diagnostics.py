@@ -1,7 +1,7 @@
 """Local read-only diagnostic foundation smoke and preliminary profile attribution."""
 import argparse
 import json
-import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -12,8 +12,9 @@ from diagnostic_capture import compare, invoke, private_write
 from startup_evidence import StartupEvidence
 from qualify_runtime import qualification_environment
 from measure_c2_attribution import (ROOT, DOMAINS, command, inspect_idle, verify,
-    wait_ready, check_identity, stop_child, socket_query, cli_query)
-from measure_c0_baseline import config_snapshot, count_reply, distribution, write_private
+    wait_ready, check_identity, stop_child, socket_query, cli_query, workload_snapshot,
+    check_workload, check_row, reply_metrics, digest as file_digest)
+from measure_c0_baseline import config_snapshot, check_profile, distribution, unique_fields, write_private
 
 
 def check(condition, message):
@@ -21,43 +22,88 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def desktop_counts():
-    return {d: socket_query(d,"legacy")["count"] for d in DOMAINS}
+ROUNDS = 20
+MODES = ("cli", "framed")
 
 
-def settle_counts(read_counts, *, samples=10, consecutive=3, interval=.75):
-    """Bounded count stabilization, not a proof of identical window identity."""
+def profile_boundary(status, name, pid, session):
+    check_profile(status, name)
+    check(status["daemon_pid"] == pid and status["session"] == session
+          and type(status.get("schema")) is int and status["schema"] == 1,
+          "profile session or daemon changed")
+
+
+def settle_workload(read_workload, *, samples=10, consecutive=3, interval=.75):
+    """Bounded stabilization by ID sets. Reuse between observations remains possible."""
     observations = []
     streak = 0
     for i in range(samples):
-        current = read_counts()
+        current = read_workload()
+        check_workload(current)
         streak = streak + 1 if observations and current == observations[-1] else 1
         observations.append(current)
         if streak >= consecutive:
-            return {"stable":True,"observations":observations,"counts":current}
+            return {"stable":True,"observations":observations,"workload":current}
         if i+1 < samples:
             time.sleep(interval)
-    return {"stable":False,"observations":observations,"counts":observations[-1]}
+    return {"stable":False,"observations":observations,"workload":observations[-1]}
 
 
 def record_sample(block, domain, mode, result, expected):
+    actual = {k:result[k] for k in ("count","ids_sha256")}
     row = {"domain":domain,"mode":mode,"measurements":result,
-           "expected_count":expected,"count_matched":result["count"]==expected}
+           "expected_count":expected["count"],"count_matched":result["count"]==expected["count"],
+           "identity_matched":actual == expected}
     block["rows"].append(row)
+    check_row(row, {domain:actual})
     if not row["count_matched"]:
         block["count_mismatches"] += 1
-    return row["count_matched"]
+    if not row["identity_matched"]:
+        block["identity_mismatches"] += 1
+    return row["identity_matched"]
 
 
-def finish_profile(block, initial_stable, expected, end_counts):
-    block["end_counts"] = end_counts
-    matched = (initial_stable and not block["count_mismatches"]
-               and block["start_counts"] == expected and end_counts == expected)
+def finish_profile(block, initial_stable, expected, end_workload):
+    check_workload(expected)
+    check_workload(block["start_workload"])
+    check_workload(end_workload)
+    block["end_workload"] = end_workload
+    order = [(domain,mode) for domain in DOMAINS for mode in MODES] * ROUNDS
+    complete = [(row["domain"],row["mode"]) for row in block["rows"]] == order
+    matched = (initial_stable and complete and not block["identity_mismatches"]
+               and block["start_workload"] == expected and end_workload == expected)
     block["workload_matched"] = matched
     block["summary"] = ({d:{mode:distribution([r["measurements"]["total_ms"] for r in block["rows"]
-                       if r["domain"]==d and r["mode"]==mode]) for mode in ("cli","framed")}
+                       if r["domain"]==d and r["mode"]==mode]) for mode in MODES}
                        for d in DOMAINS} if matched else None)
     block["outcome"] = "measured" if matched else "unmatched_workload"
+
+
+def client_phases(line):
+    phases = json.loads(line, object_pairs_hook=unique_fields)
+    durations = ("prepare_ns","connect_ns","send_ns","receive_ns","output_ns")
+    check(isinstance(phases,dict) and set(phases) == set(durations) | {
+        "schema","client_wall_ns","client_cpu_ns","entry_to_client_ns"}
+        and all(type(n) is int and 0 <= n < 2**64 for n in phases.values())
+        and phases["schema"] == 1
+        and sum(phases[k] for k in durations) == phases["client_wall_ns"],
+        "invalid CLI phase evidence")
+    return phases
+
+
+def expect_rejection(result, expected):
+    check(result.returncode == 1 and not result.stdout and result.stderr == expected + "\n",
+          "missing specific diagnostic rejection")
+
+
+def stop_and_record(child, capture, report, output):
+    try:
+        stop_child(child)
+    finally:
+        report["daemon_exit"] = child.returncode
+        report["startup"]["daemon_stderr"] = capture.finish()
+        write_private(output, report)
+    check(child.returncode in (0, -signal.SIGINT), "unexpected daemon termination")
 
 
 def main():
@@ -73,7 +119,8 @@ def main():
     ref = command(["git","rev-parse","HEAD"]).stdout.strip()
     digest = verify(ROOT, ref)
     command(["codesign","--verify",observer])
-    report = {"schema":1,"status":"incomplete","checkout":ref,"binary_sha256":digest,
+    observer_digest = file_digest(observer)
+    report = {"observer_sha256":observer_digest,"schema":2,"status":"incomplete","checkout":ref,"binary_sha256":digest,
               "cases":{},"profiles":{},"structural_violations":None}
     write_private(output, report)
     startup = report["startup"] = {}
@@ -88,42 +135,46 @@ def main():
             return invoke([str(binary),"-m","diagnostics",*tokens])
         config = config_snapshot(binary)
         report["config"] = config
-        report["initial_counts"] = desktop_counts()
+        report["initial_workload"] = workload_snapshot()
         start = query("--status")
-        check(start["profile"]==0 and bool(start["session"]), "default profile or session invalid")
+        profile_boundary(start,"off",child.pid,start["session"])
         report["cases"]["default_off"] = start
-        def expect_failure(*tokens):
+        def expect_failure(reason, *tokens):
+            check_identity(child,binary)
             r = subprocess.run([str(binary),"-m","diagnostics",*tokens],
                 capture_output=True,text=True,timeout=12)
-            check(r.returncode!=0,"invalid diagnostic command unexpectedly accepted")
-        expect_failure("--profile","invalid")
-        expect_failure("--check","geometry")
-        expect_failure("--snapshot","extra")
-        expect_failure("--mark")
+            expect_rejection(r,reason)
+        expect_failure("invalid diagnostic profile","--profile","invalid")
+        expect_failure("only structural checks implemented","--check","geometry")
+        expect_failure("unexpected diagnostic argument","--snapshot","extra")
+        expect_failure("enable recording before marking an incident","--mark")
         report["cases"]["invalid_commands"] = "passed"
-        settlement = report["count_settlement"] = settle_counts(desktop_counts)
-        counts = report["counts"] = settlement["counts"]
+        settlement = report["settlement"] = settle_workload(workload_snapshot)
+        expected = report["workload"] = settlement["workload"]
         write_private(output,report)
-        for name,value in (("off",0),("minimal",1),("standard",2),("trace",3)):
+        for name in ("off","minimal","standard","trace"):
             status = query("--profile",name)
-            check(status["profile"]==value and status["session"]==start["session"],"profile change failed")
+            profile_boundary(status,name,child.pid,start["session"])
             block = report["profiles"][name] = {
                 "outcome":"incomplete","rows":[],"count_mismatches":0,
-                "start_counts":desktop_counts(),"start_status":status,"summary":None}
+                "identity_mismatches":0,"start_workload":workload_snapshot(),"start_status":status,"summary":None}
             # Screening only. Retain unmatched samples as evidence, never
             # mix them into comparative distributions or silently rebaseline.
-            for _ in range(20):
+            for _ in range(ROUNDS):
                 for domain in DOMAINS:
                     check_identity(child,binary)
-                    for mode in ("cli","framed"):
-                        result = cli_query(binary,domain) if mode=="cli" else socket_query(domain,mode)
-                        matched = record_sample(block,domain,mode,result,counts[domain])
+                    for mode in MODES:
+                        result = (cli_query(binary,domain,identify=True) if mode=="cli"
+                                  else socket_query(domain,mode,identify=True))
+                        matched = record_sample(block,domain,mode,result,expected[domain])
                         if not matched and "first_mismatch_status" not in block:
                             block["first_mismatch_status"] = query("--status")
                             write_private(output,report)
                         time.sleep(.03)
-            finish_profile(block,settlement["stable"],counts,desktop_counts())
+            end = workload_snapshot()
             block["status"] = query("--status")
+            profile_boundary(block["status"],name,child.pid,start["session"])
+            finish_profile(block,settlement["stable"],expected,end)
             write_private(output,report)
         report["profile_comparison"] = ("matched_screening" if
             all(b["workload_matched"] for b in report["profiles"].values())
@@ -178,42 +229,49 @@ def main():
             check(json.loads(path.read_text())==incident,"incident export mismatch")
         report["cases"]["manual_incident"] = incident
         query("--clear-incident")
-        before = query("--snapshot")
-        try:
-            observed = invoke([str(observer),"--cg-only"],timeout=6)
-            full_observed = invoke([str(observer)],timeout=6)
-        except (OSError,ValueError,subprocess.SubprocessError) as exc:
-            observed = full_observed = None
-            report["cases"]["observer_error"] = type(exc).__name__
-        after = query("--snapshot")
-        report["cases"]["observer"] = {"before":before,"after":after,
-            "cg":observed,"full":full_observed,
-            "comparison":compare(before,observed,after) if observed else {"outcome":"unobservable"}}
+        observations = report["cases"]["observer"] = {}
+        for kind, flags in (("cg",["--cg-only"]), ("full",[])):
+            check(file_digest(observer)==observer_digest, "observer changed")
+            before = query("--snapshot")
+            witness = observations[kind] = {"before":before}
+            try:
+                observed = invoke([str(observer),*flags],timeout=6)
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                observed = None
+                witness["error"] = type(exc).__name__
+            after = query("--snapshot")
+            witness.update(after=after, observation=observed,
+                           comparison=compare(before,observed,after) if observed else {"outcome":"unobservable"})
         cli = subprocess.run([str(binary),"--ipc-profile","-m","query","--windows","id"],
             capture_output=True,text=True,check=True,timeout=12)
         # Validate response shape, but a changed desktop is not a malformed reply.
-        report["cases"]["cli_profile_window_count"] = count_reply(cli.stdout)
+        report["cases"]["cli_profile_windows"] = reply_metrics(cli.stdout, True)
         lines = [s.removeprefix("YABAI_IPC_PROFILE ") for s in cli.stderr.splitlines()
                  if s.startswith("YABAI_IPC_PROFILE ")]
         check(len(lines)==1,"missing CLI profile")
-        report["cases"]["cli_phases"] = json.loads(lines[0])
-        query("--disable")
+        report["cases"]["cli_phases"] = client_phases(lines[0])
+        profile_boundary(query("--disable"),"off",child.pid,start["session"])
         check(config_snapshot(binary)==config,"diagnostic commands changed production configuration")
         report["cases"]["configuration_unchanged"] = True
-        report["final_counts"] = desktop_counts()
-        if report["final_counts"] != counts:
+        report["final_workload"] = workload_snapshot()
+        if (report["final_workload"] != expected or
+                report["cases"]["cli_profile_windows"] != expected["windows"]):
             report["profile_comparison"] = "unmatched_workload"
+        check_identity(child,binary)
+        check(verify(ROOT,ref)==digest and file_digest(observer)==observer_digest, "build changed")
+        check(result["structural"]=="pass" and type(report["structural_violations"]) is int
+              and report["structural_violations"]==0, "structural check failed or unavailable")
         report["functional_smoke"] = "completed"
-        report["status"] = ("measured" if report["profile_comparison"]=="matched_screening"
-                            else "functional_measured_unmatched")
     except (Exception,KeyboardInterrupt) as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
         print(f"FAIL: {report['error']}",file=sys.stderr)
         return 1
     finally:
-        stop_child(child)
-        startup["daemon_stderr"] = capture.finish()
-        write_private(output,report)
+        stop_and_record(child,capture,report,output)
+    inspect_idle()
+    report["status"] = ("measured" if report["profile_comparison"]=="matched_screening"
+                            else "functional_measured_unmatched")
+    write_private(output,report)
     if report["status"]=="functional_measured_unmatched":
         print(f"Functional smoke completed; performance comparison unmatched: {output}",file=sys.stderr)
         return 1

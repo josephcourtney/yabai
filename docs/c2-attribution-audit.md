@@ -37,3 +37,11 @@ The initial validation fixture represented idle raw latency as an empty object. 
 New candidate comparisons read diagnostics status outside the measured intervals and check schema, PID, effective profile and matching session at both boundaries. The collector never sets a profile. A mismatch or unavailable status stops the candidate measurement. The original uninstrumented C0 path does not require diagnostic commands. Historical labels still lack these witnesses. Two endpoint samples cannot exclude an intervening change.
 
 The C0/C2, guided and profile suites passed 318 checks together. Inputs were synthetic. No historical private timing artifact was regraded, no live IPC was issued and all seven Q1 failures stand.
+
+## Diagnostic profile screening after 0267ec1e
+
+A synthetic replacement in round eight of twenty returned measured with unchanged counts in the separate O1–O4 smoke. Schema 2 in [qualify_diagnostics.py](../scripts/qualify_diagnostics.py) now uses the C2 order-independent ID digests for stabilization, block boundaries and individual CLI and framed requests. It requires all 120 rows per profile in order, unchanged effective profile, session and process at boundaries, and exact CLI phase accounting. Digest work occurs after the timed reads. Raw unmatched rows remain available. ID reuse and events between observations remain possible. Short screening samples cannot qualify overhead.
+
+The four rejection controls require their specific server errors. Separate CG and full observer brackets preserve partial coverage. Structural violations and unobservable structural checks leave the run incomplete, as do unexpected termination and loss of build identity. Independent observation can still be unavailable in a measured screening report. Inspect both comparisons separately.
+
+379 Textual-enabled diagnostic and C0/C2 tests passed, including synthetic full smoke runs with identity substitution, transport failure, unavailable observation, structural failure and PID drift. No live measurement or change to any performance budget. Historical schema 1 reports remain count-only. Follow the [isolation procedure](operator-session-2026-12-13.md) for native smoke.

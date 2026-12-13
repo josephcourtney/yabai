@@ -1,52 +1,199 @@
-"""Qualification count stabilization and unmatched workload accounting."""
+"""Matched diagnostic screening on synthetic C2 ID-only replies."""
+import json
 import sys
 from pathlib import Path
+import pytest
+
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import qualify_diagnostics as m
 sys.path.pop(0)
 
 
-def counts(windows):
-    return {"displays":1,"spaces":3,"windows":windows}
+def workload(windows=6, offset=0):
+    return {domain:m.reply_metrics(json.dumps([{"id":i+1+offset} for i in range(count)]),True)
+            for domain,count in zip(m.DOMAINS,(1,3,windows))}
 
 
-def test_settle_accepts_three_consecutive_counts(monkeypatch):
+def test_settle_requires_three_consecutive_sets(monkeypatch):
     monkeypatch.setattr(m.time,"sleep",lambda _: None)
-    values=iter(map(counts,[6,7,7,7,8]))
-    result=m.settle_counts(lambda: next(values))
-    assert result == {"stable":True,"observations":list(map(counts,[6,7,7,7])),"counts":counts(7)}
+    samples = [workload(7),workload(),workload(offset=1),workload(),workload(),workload()]
+    values = iter(samples)
+    assert m.settle_workload(lambda:next(values)) == {
+        "stable":True,"observations":samples,"workload":workload()}
 
 
 def test_settle_bounded_on_churn(monkeypatch):
     monkeypatch.setattr(m.time,"sleep",lambda _: None)
-    values=iter(map(counts,[6,7,6,7]))
-    result=m.settle_counts(lambda: next(values),samples=4)
+    values=iter(map(workload,[6,7,6,7]))
+    result=m.settle_workload(lambda:next(values),samples=4)
     assert result["stable"] is False
     assert len(result["observations"]) == 4
 
 
-def test_unmatched_retains_raw_samples_without_summary():
-    block={"rows":[],"count_mismatches":0,"start_counts":counts(6)}
-    assert m.record_sample(block,"windows","cli",{"count":6,"total_ms":1},6)
-    assert not m.record_sample(block,"windows","framed",{"count":7,"total_ms":2},6)
-    m.finish_profile(block,True,counts(6),counts(6))
-    assert len(block["rows"]) == 2
-    assert block["rows"][1]["expected_count"] == 6
-    assert block["count_mismatches"] == 1
-    assert block["outcome"] == "unmatched_workload"
-    assert block["summary"] is None
+@pytest.mark.parametrize("case", ["matched","churn","count","replaced","start","end","short","duplicate","order"])
+def test_profile_screening(case):
+    expected = workload()
+    other = workload(offset=1)
+    block = {"rows":[],"count_mismatches":0,"identity_mismatches":0,
+             "start_workload":other if case=="start" else expected}
+    for i in range(20):
+        for domain in m.DOMAINS:
+            for mode in ("cli","framed"):
+                actual = expected
+                if i==7 and domain=="windows" and mode=="framed":
+                    if case=="replaced":
+                        actual = other
+                    if case=="count":
+                        actual = workload(7)
+                metrics = dict(actual[domain],total_ms=1)
+                if mode=="framed":
+                    metrics.update(connect_ms=.1,client_send_ms=.2,first_byte_ms=.8,receive_tail_ms=.2)
+                assert m.record_sample(block,domain,mode,metrics,expected[domain]) == (actual==expected)
+    rows = block["rows"]
+    assert len(rows)==120
+    if case=="short":
+        rows.pop()
+    if case=="duplicate":
+        rows[-1]=rows[0]
+    if case=="order":
+        rows.reverse()
+    m.finish_profile(block,case!="churn",expected,other if case=="end" else expected)
+    assert block["count_mismatches"] == int(case=="count")
+    assert block["identity_mismatches"] == int(case in ("count","replaced"))
+    assert block["workload_matched"] == (case=="matched")
+    assert (block["summary"] is not None) == (case=="matched")
+    assert block["outcome"] == ("measured" if case=="matched" else "unmatched_workload")
 
 
-def test_matched_profile_only_summarizes_complete_groups():
-    block={"rows":[],"count_mismatches":0,"start_counts":counts(6)}
-    for domain, count in counts(6).items():
-        for mode in ("cli","framed"):
-            m.record_sample(block,domain,mode,{"count":count,"total_ms":1},count)
-    m.finish_profile(block,True,counts(6),counts(6))
-    assert block["workload_matched"]
-    assert block["summary"] is not None
-    m.finish_profile(block,False,counts(6),counts(6))
-    assert not block["workload_matched"]
-    assert block["summary"] is None
-    m.finish_profile(block,True,counts(6),counts(7))
-    assert not block["workload_matched"]
+@pytest.mark.parametrize("change", [{"schema":True},{"daemon_pid":12},{"profile":True},
+                                    {"profile":0},{"session":"b"*32}])
+def test_boundary(change):
+    normal = dict(schema=1,daemon_pid=11,profile=1,session="a"*32)
+    m.profile_boundary(normal,"minimal",11,"a"*32)
+    with pytest.raises((ValueError,RuntimeError)):
+        m.profile_boundary({**normal,**change},"minimal",11,"a"*32)
+
+
+@pytest.mark.parametrize("code,out,err", [(1,"","rejected\n"),(0,"","rejected\n"),
+    (1,"","connection failed\n"),(1,"success","rejected\n"),(-11,"","")])
+def test_negative_control_requires_server_reason(code,out,err):
+    result = m.subprocess.CompletedProcess([],code,out,err)
+    if (code,out,err)==(1,"","rejected\n"):
+        m.expect_rejection(result,"rejected")
+    else:
+        with pytest.raises(RuntimeError):
+            m.expect_rejection(result,"rejected")
+
+
+@pytest.mark.parametrize("code",[0,-2,-9,75,None])
+def test_shutdown_evidence(monkeypatch,tmp_path,code):
+    from types import SimpleNamespace
+    def stop(child):
+        if code is None:
+            raise TimeoutError
+        child.returncode=code
+    monkeypatch.setattr(m,"stop_child",stop)
+    capture=SimpleNamespace(finish=lambda:{"complete":True})
+    report={"startup":{},"status":"incomplete"}
+    path=tmp_path/"report.json"
+    args=(SimpleNamespace(returncode=None),capture,report,path)
+    if code in (0,-2):
+        m.stop_and_record(*args)
+    else:
+        with pytest.raises((RuntimeError,TimeoutError)):
+            m.stop_and_record(*args)
+    assert json.loads(path.read_text())=={"startup":{"daemon_stderr":{"complete":True}},
+                                          "status":"incomplete","daemon_exit":code}
+
+
+def phases():
+    return dict(schema=1,prepare_ns=1,connect_ns=1,send_ns=1,receive_ns=1,output_ns=1,
+                client_wall_ns=5,client_cpu_ns=2,entry_to_client_ns=6)
+
+
+@pytest.mark.parametrize("change",[{"client_wall_ns":6},{"client_cpu_ns":False},{"extra":0},
+                                   {"entry_to_client_ns":-1},{"schema":True}])
+def test_invalid_cli_phases(change):
+    with pytest.raises(RuntimeError):
+        m.client_phases(json.dumps({**phases(),**change}))
+
+
+@pytest.mark.parametrize("case",["normal","replacement","observer_failure","bad_status","transport","violation","unobservable"])
+def test_disposable_smoke_adapters(monkeypatch,tmp_path,case):
+    from types import SimpleNamespace
+    report = tmp_path/"report"
+    child = SimpleNamespace(pid=11,stderr=None,returncode=None)
+    monkeypatch.setattr(m.sys,"argv",["smoke","--output",str(report)])
+    monkeypatch.setattr(m.sys,"platform","darwin")
+    monkeypatch.setattr(m.time,"sleep",lambda _:None)
+    monkeypatch.setattr(m.subprocess,"Popen",lambda *a,**kw:child)
+    monkeypatch.setattr(m,"StartupEvidence",lambda _:SimpleNamespace(finish=lambda:{"complete":True}))
+    monkeypatch.setattr(m,"stop_child",lambda proc:setattr(proc,"returncode",-2))
+    monkeypatch.setattr(m,"command",lambda *a,**kw:SimpleNamespace(stdout="abcd"))
+    for name in ("inspect_idle","check_identity","wait_ready","config_snapshot","verify","file_digest"):
+        monkeypatch.setattr(m,name,lambda *a,**kw:"fixed")
+    monkeypatch.setattr(m,"workload_snapshot",workload)
+    calls=[]
+    def cli(binary,domain,*,identify):
+        assert identify
+        calls.append(domain)
+        return dict(workload(offset=int(case=="replacement" and len(calls)==90))[domain],total_ms=1)
+    def framed(domain,mode,*,identify):
+        assert mode=="framed" and identify
+        return dict(workload()[domain],total_ms=1,connect_ms=.1,client_send_ms=.2,
+                    first_byte_ms=.8,receive_tail_ms=.2)
+    monkeypatch.setattr(m,"cli_query",cli)
+    monkeypatch.setattr(m,"socket_query",framed)
+    def run(argv,**kw):
+        if "--ipc-profile" in argv:
+            output = json.dumps([{"id":i+1} for i in range(6)])
+            return m.subprocess.CompletedProcess(argv,0,output,"YABAI_IPC_PROFILE "+json.dumps(phases()))
+        reason = {"--profile":"invalid diagnostic profile","--check":"only structural checks implemented",
+                  "--snapshot":"unexpected diagnostic argument","--mark":"enable recording before marking an incident"}[argv[3]]
+        return m.subprocess.CompletedProcess(argv,1,"",("connection failed" if case=="transport" else reason)+"\n")
+    monkeypatch.setattr(m.subprocess,"run",run)
+    status = dict(schema=1,session="a"*32,daemon_pid=11,profile=0,incident=0,
+                  reconciliation=dict.fromkeys("submitted completed registration_attempts registration_prepared registered registration_failed".split(),0),
+                  title_observations=dict.fromkeys("submitted completed applied superseded expired failed gone".split(),0))
+    def invoke(argv,**kw):
+        if "diagnostics" not in argv:
+            if case=="observer_failure" and "--cg-only" not in argv:
+                raise OSError
+            return {"schema":1}
+        token = argv[3]
+        if token=="--profile":
+            status["profile"]=("off","minimal","standard","trace").index(argv[4])
+        elif token=="--disable":
+            status["profile"]=0
+        elif token=="--status" and calls and case=="bad_status":
+            return dict(status,daemon_pid=12)
+        elif token=="--snapshot":
+            return dict(status,snapshot={"truncated":False})
+        elif token=="--check":
+            if case=="violation":
+                return dict(structural="structural_violation",snapshot={"structural_violations":1})
+            return dict(structural="unobservable" if case=="unobservable" else "pass",
+                        snapshot={"structural_violations":0})
+        elif token=="--history":
+            return {"events":[dict(kind=i,seq=i,name="event") for i in (1,2)]}
+        elif token=="--mark":
+            return dict(status,incident=1)
+        elif token=="--incident":
+            return dict(id=1,complete=True,pre=[],post=[])
+        else:
+            assert token in ("--status","--clear-incident")
+        return dict(status)
+    monkeypatch.setattr(m,"invoke",invoke)
+    monkeypatch.setattr(m,"compare",lambda *a:{"outcome":"compared"})
+    assert m.main()==int(case in ("transport","bad_status","replacement","violation","unobservable"))
+    data=json.loads(report.read_text())
+    assert data["daemon_exit"]==-2
+    if case in ("transport","bad_status","violation","unobservable"):
+        assert data["status"]=="incomplete" and "error" in data
+        return
+    assert len(calls)==240
+    assert data["status"]==("functional_measured_unmatched" if case=="replacement" else "measured")
+    assert data["profiles"]["minimal"]["identity_mismatches"]==int(case=="replacement")
+    obs=data["cases"]["observer"]
+    assert obs["cg"]["comparison"]["outcome"]=="compared"
+    assert obs["full"]["comparison"]["outcome"]==("unobservable" if case=="observer_failure" else "compared")
