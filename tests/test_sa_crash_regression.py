@@ -16,11 +16,16 @@ def test_autoreleased_array_literals_are_not_manually_released():
         assert not re.search(r"\[\s*"+re.escape(name)+r"\s+release\s*\]",PAYLOAD)
 
 
-def test_focus_runs_on_dock_main_queue_and_drains_before_ack():
-    case=PAYLOAD.split("case SA_OPCODE_SPACE_FOCUS:",1)[1].split("case SA_OPCODE_SPACE_CREATE:",1)[0]
-    assert "dispatch_sync(dispatch_get_main_queue()" in case
-    assert case.index("ipc_now_ms()<deadline")<case.index("do_space_focus(message)")
-    assert "@autoreleasepool" in case
+def test_space_requests_share_one_deadline_and_release_connection_storage():
+    dispatcher=PAYLOAD.split("static unsigned char payload_main_request(",1)[1].split("static unsigned char do_space_move(",1)[0]
+    assert "dispatch_async(dispatch_get_main_queue(), work)" in dispatcher
+    assert "dispatch_block_wait(work, timeout)" in dispatcher
+    assert dispatcher.index("@autoreleasepool") < dispatcher.index("ipc_now_ms() < deadline") < dispatcher.index("result = handler()")
+    assert "return completed ? result : SA_ACK_UNCONFIRMED" in dispatcher
+    for function in ("do_space_move", "do_space_command"):
+        entry=PAYLOAD.split("static unsigned char "+function+"(",1)[1].split("\n}",1)[0]
+        copy, callback=entry.split("return payload_main_request(deadline,",1)
+        assert "unpack(" in copy and "message" not in callback
     serve=PAYLOAD.split("static void payload_serve(int fd)",1)[1].split("static void *handle_connection",1)[0]
     assert serve.index("@autoreleasepool { result=handle_message")<serve.index("ipc_write_exact(fd,&result")
 

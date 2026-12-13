@@ -380,7 +380,7 @@ static bool dock_spaces_object_valid(id object)
 // live controller contents, and it rechecks these dependencies before use.
 static bool space_move_available;
 
-static bool space_move_object_ivar(Class cls, const char *name)
+static bool space_object_ivar(Class cls, const char *name)
 {
     Ivar ivar = class_getInstanceVariable(cls, name);
     const char *encoding = ivar ? ivar_getTypeEncoding(ivar) : NULL;
@@ -392,7 +392,7 @@ static bool space_move_capable(void)
     if (!platform_admitted || !move_space_fp || !dock_spaces || !dp_desktop_picture_manager) return false;
     Class spaces = object_getClass(dock_spaces);
     Class pictures = object_getClass(dp_desktop_picture_manager);
-    return spaces && pictures && space_move_object_ivar(spaces, "_displaySpaces") &&
+    return spaces && pictures && space_object_ivar(spaces, "_displaySpaces") &&
            class_getInstanceMethod(spaces, @selector(spacesForDisplay:)) &&
            class_getInstanceMethod(spaces, @selector(displayIDForSpace:)) &&
            class_getInstanceMethod(pictures, @selector(moveSpace:toDisplay:displayUUID:));
@@ -549,66 +549,27 @@ static inline uint64_t get_space_id(id space)
     return ((uint64_t (*)(id, SEL)) objc_msgSend)(space, @selector(spid));
 }
 
-static inline id space_for_display_with_id(CFStringRef display_uuid, uint64_t space_id)
-{
-    if (!display_uuid) return nil;
-    NSArray *spaces_for_display = ((NSArray *(*)(id, SEL, CFStringRef)) objc_msgSend)(dock_spaces, @selector(spacesForDisplay:), display_uuid);
-    for (id space in spaces_for_display) {
-        if (space_id == get_space_id(space)) {
-            return space;
-        }
-    }
-    return nil;
-}
-
-static inline id display_space_for_display_uuid(CFStringRef display_uuid)
-{
-    id result = nil;
-
-    NSArray *display_spaces = get_ivar_value(dock_spaces, "_displaySpaces");
-    if (!display_uuid) return nil;
-    if (display_spaces != nil) {
-        for (id display_space in display_spaces) {
-            id display_source_space = get_ivar_value(display_space, "_currentSpace");
-            uint64_t sid = get_space_id(display_source_space);
-            CFStringRef uuid = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), sid);
-            bool match = uuid && CFEqual(uuid, display_uuid);
-            if (uuid) CFRelease(uuid);
-            if (match) {
-                result = display_space;
-                break;
-            }
-        }
-    }
-
-    return result;
-}
-
-static inline id display_space_for_space_with_id(uint64_t space_id)
-{
-    NSArray *display_spaces = get_ivar_value(dock_spaces, "_displaySpaces");
-    if (display_spaces != nil) {
-        for (id display_space in display_spaces) {
-            id display_source_space = get_ivar_value(display_space, "_currentSpace");
-            if (get_space_id(display_source_space) == space_id) {
-                return display_space;
-            }
-        }
-    }
-    return nil;
-}
-
 struct space_move_request {
     uint64_t source, after, replacement;
     uint8_t focus;
 };
 
-static bool space_move_number(id number, int64_t *value)
+static bool space_inventory_number(id number, int64_t *value)
 {
     return [number isKindOfClass:[NSNumber class]] &&
            CFGetTypeID((CFTypeRef)number) == CFNumberGetTypeID() &&
            !CFNumberIsFloatType((CFNumberRef)number) &&
            CFNumberGetValue((CFNumberRef)number, kCFNumberSInt64Type, value);
+}
+
+static bool space_inventory_entry(NSDictionary *space, uint64_t *sid, int64_t *type)
+{
+    int64_t value;
+    if (![space isKindOfClass:[NSDictionary class]] ||
+        !space_inventory_number(space[@"ManagedSpaceID"] ?: space[@"id64"], &value) || value <= 0 ||
+        !space_inventory_number(space[@"type"], type) || *type < 0) return false;
+    *sid = (uint64_t)value;
+    return true;
 }
 
 // Observe the source and anchor exactly once, and require a remaining user
@@ -634,11 +595,9 @@ static bool space_move_inventory(struct space_move_request move, CFStringRef fro
         budget -= spaces.count;
         uint64_t previous = 0;
         for (NSDictionary *space in spaces) {
-            int64_t value, type;
-            if (![space isKindOfClass:[NSDictionary class]] ||
-                !space_move_number(space[@"ManagedSpaceID"] ?: space[@"id64"], &value) || value <= 0 ||
-                !space_move_number(space[@"type"], &type)) return false;
-            uint64_t sid = (uint64_t)value;
+            uint64_t sid;
+            int64_t type;
+            if (!space_inventory_entry(space, &sid, &type)) return false;
             if (sid == move.source) {
                 if (found || type != 0 ||
                     (applied ? (!dst || previous != move.after) : !src)) return false;
@@ -658,7 +617,7 @@ static bool space_move_inventory(struct space_move_request move, CFStringRef fro
     return saw_from && saw_to && found && anchor && (same || remaining) && (!move.replacement || replacement);
 }
 
-static id space_move_object(CFStringRef uuid, uint64_t sid)
+static id space_on_display(CFStringRef uuid, uint64_t sid)
 {
     NSArray *spaces = ((NSArray *(*)(id, SEL, CFStringRef))objc_msgSend)(dock_spaces, @selector(spacesForDisplay:), uuid);
     if (![spaces isKindOfClass:[NSArray class]] || spaces.count > 4096) return nil;
@@ -672,13 +631,13 @@ static id space_move_object(CFStringRef uuid, uint64_t sid)
     return match;
 }
 
-static id space_move_display(uint64_t current)
+static id space_controller_for_current(uint64_t current)
 {
     NSArray *displays = get_ivar_value(dock_spaces, "_displaySpaces");
     if (!current || ![displays isKindOfClass:[NSArray class]] || displays.count > 128) return nil;
     id match = nil;
     for (id display in displays) {
-        if (!space_move_object_ivar(object_getClass(display), "_currentSpace")) return nil;
+        if (!space_object_ivar(object_getClass(display), "_currentSpace")) return nil;
         id space = get_ivar_value(display, "_currentSpace");
         if (!space || !class_getInstanceMethod(object_getClass(space), @selector(spid))) return nil;
         if (get_space_id(space) != current) continue;
@@ -706,13 +665,13 @@ static unsigned char space_move_on_main(struct space_move_request move, uint64_t
     if ((move.focus && current != move.source) || (!same && target != move.after) ||
         (!!move.replacement != (!same && current == move.source))) return SA_ACK_REFUSED;
 
-    id source = space_move_object(from, move.source);
-    id anchor = space_move_object(to, move.after);
-    id src_display = space_move_display(current);
-    id dst_display = space_move_display(target);
-    id replacement = move.replacement ? space_move_object(from, move.replacement) : nil;
+    id source = space_on_display(from, move.source);
+    id anchor = space_on_display(to, move.after);
+    id src_display = space_controller_for_current(current);
+    id dst_display = space_controller_for_current(target);
+    id replacement = move.replacement ? space_on_display(from, move.replacement) : nil;
     if (!source || !anchor || !src_display || !dst_display ||
-        (current != move.source && !space_move_object(from, current)) ||
+        (current != move.source && !space_on_display(from, current)) ||
         ((src_display == dst_display) != same) || (move.replacement && !replacement)) return SA_ACK_REFUSED;
     unsigned did = ((unsigned (*)(id, SEL, id))objc_msgSend)(dock_spaces, @selector(displayIDForSpace:), anchor);
     if (!did || SLSManagedDisplayGetCurrentSpace(cid, from) != current ||
@@ -744,7 +703,7 @@ static unsigned char space_move_on_main(struct space_move_request move, uint64_t
 
     if (!same && move.focus) {
         if (ipc_now_ms() >= deadline || SLSManagedDisplayGetCurrentSpace(cid, to) != target ||
-            space_move_display(target) != dst_display || ipc_now_ms() >= deadline) return SA_ACK_UNCONFIRMED;
+            space_controller_for_current(target) != dst_display || ipc_now_ms() >= deadline) return SA_ACK_UNCONFIRMED;
         NSArray *ns_dest_monitor_space = @[ @(target) ];
         SLSHideSpaces(cid, (CFArrayRef)ns_dest_monitor_space);
         SLSManagedDisplaySetCurrentSpace(cid, to, move.source);
@@ -756,23 +715,25 @@ static unsigned char space_move_on_main(struct space_move_request move, uint64_t
 
 // A timed-out block can remain queued or in progress. Keep its slot until
 // the owner drains it, and never capture the connection's request buffer.
-static bool space_move_pending;
+static bool space_command_pending;
 
-static unsigned char payload_main_request(bool *pending, uint64_t deadline, unsigned char (^handler)(void))
+static unsigned char payload_main_request(uint64_t deadline, unsigned char (^handler)(void))
 {
     uint64_t now = ipc_now_ms();
-    if (now >= deadline || deadline - now > SA_OPERATION_MS ||
-        __atomic_exchange_n(pending, true, __ATOMIC_ACQ_REL)) return SA_ACK_REFUSED;
+    if (now >= deadline || deadline - now > SA_OPERATION_MS) return SA_ACK_REFUSED;
+    // A prior request might still change topology. Refusal would allow the
+    // focus client to issue a competing gesture before that request drains.
+    if (__atomic_exchange_n(&space_command_pending, true, __ATOMIC_ACQ_REL)) return SA_ACK_UNCONFIRMED;
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(deadline - now) * NSEC_PER_MSEC);
     __block unsigned char result = SA_ACK_REFUSED;
     dispatch_block_t work = dispatch_block_create(0, ^{
         @autoreleasepool {
             if (ipc_now_ms() < deadline) result = handler();
         }
-        __atomic_store_n(pending, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&space_command_pending, false, __ATOMIC_RELEASE);
     });
     if (!work) {
-        __atomic_store_n(pending, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&space_command_pending, false, __ATOMIC_RELEASE);
         return SA_ACK_REFUSED;
     }
     bool completed = true;
@@ -793,107 +754,148 @@ static unsigned char do_space_move(char *message, uint64_t deadline)
     unpack(move.after);
     unpack(move.replacement);
     unpack(move.focus);
-    return payload_main_request(&space_move_pending, deadline, ^{
+    return payload_main_request(deadline, ^{
         return space_move_on_main(move, deadline);
     });
 }
 
 typedef void (*remove_space_call)(id space, id display_space, id dock_spaces, uint64_t space_id1, uint64_t space_id2);
-static bool do_space_destroy(char *message)
+// Compare complete user membership on the addressed display. Creation must
+// add exactly one member and destruction must remove only the requested one.
+struct user_space_set {
+    uint64_t ids[256];
+    unsigned count;
+};
+
+static bool user_space_contains(const struct user_space_set *set, uint64_t sid)
 {
-    if (dock_spaces == nil || remove_space_fp == 0) return false;
+    for (unsigned i = 0; i < set->count; ++i) if (set->ids[i] == sid) return true;
+    return false;
+}
 
-    uint64_t space_id;
-    unpack(space_id);
-
-    CFStringRef display_uuid = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), space_id);
-    if (!display_uuid) return false;
-    uint64_t active_space_id = SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(), display_uuid);
-
-    id space = space_for_display_with_id(display_uuid, space_id);
-    id display_space = display_space_for_display_uuid(display_uuid);
-    if (!space || !display_space) { CFRelease(display_uuid); return false; }
-
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        ((remove_space_call) remove_space_fp)(space, display_space, dock_spaces, space_id, space_id);
-    });
-
-    if (active_space_id == space_id) {
-        uint64_t dest_space_id = SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(), display_uuid);
-        id dest_space = space_for_display_with_id(display_uuid, dest_space_id);
-        set_ivar_value(display_space, "_currentSpace", [dest_space retain]);
+static bool user_space_read(CFStringRef uuid, struct user_space_set *set)
+{
+    set->count = 0;
+    NSArray *displays = [(NSArray *)SLSCopyManagedDisplaySpaces(SLSMainConnectionID()) autorelease];
+    if (![displays isKindOfClass:[NSArray class]] || displays.count > 128) return false;
+    bool found = false;
+    for (NSDictionary *display in displays) {
+        if (![display isKindOfClass:[NSDictionary class]]) return false;
+        NSString *identifier = display[@"Display Identifier"];
+        if (![identifier isKindOfClass:[NSString class]]) return false;
+        if (![identifier isEqualToString:(NSString *)uuid]) continue;
+        if (found) return false;
+        found = true;
+        NSArray *spaces = display[@"Spaces"];
+        if (![spaces isKindOfClass:[NSArray class]] || spaces.count > 4096) return false;
+        for (NSDictionary *space in spaces) {
+            uint64_t sid;
+            int64_t type;
+            if (!space_inventory_entry(space, &sid, &type)) return false;
+            if (type != 0) continue;
+            if (set->count == sizeof(set->ids) / sizeof(set->ids[0]) || user_space_contains(set, sid)) return false;
+            set->ids[set->count++] = sid;
+        }
     }
+    return found && set->count;
+}
 
-    CFRelease(display_uuid);
+static bool user_space_one_more(const struct user_space_set *larger, const struct user_space_set *smaller)
+{
+    if (larger->count != smaller->count + 1) return false;
+    for (unsigned i = 0; i < smaller->count; ++i)
+        if (!user_space_contains(larger, smaller->ids[i])) return false;
     return true;
 }
 
-static bool do_space_create(char *message)
+static unsigned char space_command_on_main(enum sa_opcode op, uint64_t sid, uint64_t deadline)
 {
-    if (dock_spaces == nil || add_space_fp == 0) return false;
+    if (![NSThread isMainThread] || !sid || !platform_admitted || !dock_spaces ||
+        ipc_now_ms() >= deadline) return SA_ACK_REFUSED;
+    Class cls = object_getClass(dock_spaces);
+    if (!cls || !space_object_ivar(cls, "_displaySpaces") ||
+        !class_getInstanceMethod(cls, @selector(spacesForDisplay:))) return SA_ACK_REFUSED;
 
-    uint64_t space_id;
-    unpack(space_id);
+    int cid = SLSMainConnectionID();
+    CFStringRef uuid = (CFStringRef)[(id)SLSCopyManagedDisplayForSpace(cid, sid) autorelease];
+    if (!uuid || CFGetTypeID(uuid) != CFStringGetTypeID()) return SA_ACK_UNCONFIRMED;
+    uint64_t active = SLSManagedDisplayGetCurrentSpace(cid, uuid);
+    id controller = space_controller_for_current(active);
+    id space = space_on_display(uuid, sid);
+    if (!controller || !space || (active != sid && !space_on_display(uuid, active))) return SA_ACK_UNCONFIRMED;
 
-    CFStringRef __block display_uuid = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), space_id);
-    if (!display_uuid) return false;
-    __block bool ok = false;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        id new_space = macOSSequoia
-                     ? [[objc_getClass("ManagedSpace") alloc] init]
-                     : [[objc_getClass("Dock.ManagedSpace") alloc] init];
-        id display_space = display_space_for_display_uuid(display_uuid);
-        if (new_space && display_space) { asm__call_add_space(new_space, display_space, add_space_fp); ok = true; }
-        CFRelease(display_uuid);
-    });
-    return ok;
+    if (op == SA_OPCODE_SPACE_FOCUS) {
+        SEL selector = macOSSequoia ? @selector(currentSpaceForDisplayUUID:) : @selector(currentSpaceforDisplayUUID:);
+        if (!class_getInstanceMethod(cls, selector)) return SA_ACK_REFUSED;
+        id current = ((id (*)(id, SEL, CFStringRef))objc_msgSend)(dock_spaces, selector, uuid);
+        if (!current || !class_getInstanceMethod(object_getClass(current), @selector(spid)) ||
+            get_space_id(current) != active || SLSManagedDisplayGetCurrentSpace(cid, uuid) != active)
+            return SA_ACK_UNCONFIRMED;
+        if (ipc_now_ms() >= deadline) return SA_ACK_REFUSED;
+        if (active == sid) return SA_ACK_ACCEPTED;
+        NSArray *ns_source_space = @[ @(active) ];
+        NSArray *ns_dest_space = @[ @(sid) ];
+        SLSShowSpaces(cid, (CFArrayRef)ns_dest_space);
+        SLSHideSpaces(cid, (CFArrayRef)ns_source_space);
+        SLSManagedDisplaySetCurrentSpace(cid, uuid, sid);
+        if (SLSManagedDisplayGetCurrentSpace(cid, uuid) != sid) return SA_ACK_UNCONFIRMED;
+        set_ivar_value(controller, "_currentSpace", [space retain]);
+        return ipc_now_ms() < deadline ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+    }
+
+    struct user_space_set before, after;
+    if (!user_space_read(uuid, &before)) return SA_ACK_REFUSED;
+    if (op == SA_OPCODE_SPACE_CREATE) {
+        if (!add_space_fp || before.count == sizeof(before.ids) / sizeof(before.ids[0])) return SA_ACK_REFUSED;
+        Class managed = objc_getClass(macOSSequoia ? "ManagedSpace" : "Dock.ManagedSpace");
+        if (!managed || !class_getInstanceMethod(managed, @selector(init)) ||
+            !class_getInstanceMethod(managed, @selector(spid))) return SA_ACK_REFUSED;
+        id created = [[managed alloc] init];
+        if (!created) return SA_ACK_REFUSED;
+        if (SLSManagedDisplayGetCurrentSpace(cid, uuid) != active || ipc_now_ms() >= deadline) {
+            [created release];
+            return SA_ACK_REFUSED;
+        }
+        // Keep a scoped reference for the ID readback across the existing
+        // private add call's ownership handoff.
+        [[created retain] autorelease];
+        asm__call_add_space(created, controller, add_space_fp);
+        if (ipc_now_ms() >= deadline) return SA_ACK_UNCONFIRMED;
+        uint64_t added = get_space_id(created);
+        if (!added || user_space_contains(&before, added) ||
+            !user_space_read(uuid, &after) || !user_space_contains(&after, added) ||
+            !user_space_one_more(&after, &before)) return SA_ACK_UNCONFIRMED;
+    } else if (op == SA_OPCODE_SPACE_DESTROY) {
+        if (!remove_space_fp || before.count < 2 || !user_space_contains(&before, sid) ||
+            SLSManagedDisplayGetCurrentSpace(cid, uuid) != active || ipc_now_ms() >= deadline)
+            return SA_ACK_REFUSED;
+        [[controller retain] autorelease];
+        [[space retain] autorelease];
+        ((remove_space_call)remove_space_fp)(space, controller, dock_spaces, sid, sid);
+        if (ipc_now_ms() >= deadline || !user_space_read(uuid, &after) ||
+            user_space_contains(&after, sid) || !user_space_one_more(&before, &after))
+            return SA_ACK_UNCONFIRMED;
+        uint64_t visible = SLSManagedDisplayGetCurrentSpace(cid, uuid);
+        if (active == sid) {
+            id replacement = visible ? space_on_display(uuid, visible) : nil;
+            if (!replacement || !user_space_contains(&after, visible) || ipc_now_ms() >= deadline)
+                return SA_ACK_UNCONFIRMED;
+            if (space_controller_for_current(visible) != controller) {
+                if (space_controller_for_current(active) != controller) return SA_ACK_UNCONFIRMED;
+                set_ivar_value(controller, "_currentSpace", [replacement retain]);
+            }
+        } else if (visible != active) return SA_ACK_UNCONFIRMED;
+    } else return SA_ACK_REFUSED;
+    return ipc_now_ms() < deadline ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
 }
 
-// Space controller objects are Dock-owned. Keep lookup and mutation on its main thread.
-static bool do_space_focus(char *message)
+static unsigned char do_space_command(enum sa_opcode op, char *message, uint64_t deadline)
 {
-    if (![NSThread isMainThread] || dock_spaces == nil) return false;
-
-    uint64_t dest_space_id;
-    unpack(dest_space_id);
-
-    bool ok = false;
-    if (dest_space_id) {
-        CFStringRef dest_display = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), dest_space_id);
-        if (!dest_display) return false;
-        id source_space = macOSSequoia
-                        ? ((id (*)(id, SEL, CFStringRef)) objc_msgSend)(dock_spaces, @selector(currentSpaceForDisplayUUID:), dest_display)
-                        : ((id (*)(id, SEL, CFStringRef)) objc_msgSend)(dock_spaces, @selector(currentSpaceforDisplayUUID:), dest_display);
-        uint64_t source_space_id = get_space_id(source_space);
-        // Do not begin a transition from inconsistent Dock/WindowServer state.
-        if (!source_space_id ||
-            SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(),dest_display)!=source_space_id) {
-            CFRelease(dest_display);
-            return false;
-        }
-
-        if (source_space_id == dest_space_id) ok = true;
-        else if (source_space_id) {
-            id dest_space = space_for_display_with_id(dest_display, dest_space_id);
-            if (dest_space != nil) {
-                id display_space = display_space_for_space_with_id(source_space_id);
-                if (display_space != nil) {
-                    NSArray *ns_source_space = @[ @(source_space_id) ];
-                    NSArray *ns_dest_space = @[ @(dest_space_id) ];
-                    SLSShowSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_dest_space);
-                    SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_source_space);
-                    SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), dest_display, dest_space_id);
-                    set_ivar_value(display_space, "_currentSpace", [dest_space retain]);
-                    // This is a readback of the WindowServer effect, not proof
-                    // that yabai has processed its asynchronous notification.
-                    ok = SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(),dest_display)==dest_space_id;
-                }
-            }
-        }
-
-        CFRelease(dest_display);
-    }
-    return ok;
+    uint64_t sid;
+    unpack(sid);
+    return payload_main_request(deadline, ^{
+        return space_command_on_main(op, sid, deadline);
+    });
 }
 
 static bool do_window_scale(char *message)
@@ -1304,23 +1306,10 @@ static unsigned char handle_message(char *message,uint64_t deadline)
 {
     enum sa_opcode op = *message++;
     switch (op) {
-    case SA_OPCODE_SPACE_FOCUS: {
-        __block unsigned char result=SA_ACK_REFUSED;
-        dispatch_sync(dispatch_get_main_queue(), ^{
-            // A queued operation whose deadline expired must not begin.
-            @autoreleasepool {
-                if(ipc_now_ms()<deadline)
-                    result=do_space_focus(message)?SA_ACK_ACCEPTED:SA_ACK_UNCONFIRMED;
-            }
-        });
-        return result;
-    }
-    case SA_OPCODE_SPACE_CREATE: {
-        return do_space_create(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
-    }
-    case SA_OPCODE_SPACE_DESTROY: {
-        return do_space_destroy(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
-    }
+    case SA_OPCODE_SPACE_FOCUS:
+    case SA_OPCODE_SPACE_CREATE:
+    case SA_OPCODE_SPACE_DESTROY:
+        return do_space_command(op, message, deadline);
     case SA_OPCODE_SPACE_MOVE: {
         return do_space_move(message, deadline);
     }

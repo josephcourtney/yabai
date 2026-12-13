@@ -1,4 +1,4 @@
-"""Compile only the Space move path. No payload constructor or private symbols."""
+"""Compile all four Space operations in isolation. No payload constructor or private symbols."""
 from pathlib import Path
 import subprocess
 import sys
@@ -13,15 +13,14 @@ def test_move_owner_and_observations(tmp_path):
     chunks = []
     for start, stop in [
         ("static bool space_move_available;", "static void init_instances()"),
-        ("static inline id get_ivar_value(", "static inline id space_for_display_with_id("),
-        ("struct space_move_request {", "typedef void (*remove_space_call)"),
+        ("static inline id get_ivar_value(", "static bool do_window_scale("),
         ("static uint32_t payload_attributes(void)", "static void do_handshake("),
     ]:
         chunks.append(source[source.index(start):source.index(stop)])
-    case = source[source.index("case SA_OPCODE_SPACE_MOVE:"):source.index("case SA_OPCODE_WINDOW_MOVE:")]
+    case = source[source.index("case SA_OPCODE_SPACE_FOCUS:"):source.index("case SA_OPCODE_WINDOW_MOVE:")]
     assert "space_move_available = space_move_capable();" in source
     chunks.append("static unsigned char perform(char *message, uint64_t deadline) {"
-                  "switch (*message++) {" + case + "default: abort(); }}")
+                  "enum sa_opcode op = *message++; switch (op) {" + case + "default: abort(); }}")
     body = "\n".join(chunks)
     assert "constructor" not in body and "load_payload" not in body
     (tmp_path / "move.inc").write_text(body)
