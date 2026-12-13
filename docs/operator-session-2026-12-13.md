@@ -131,3 +131,9 @@ Nine controls initially failed across invalid capture authority and inaccurate c
 ### Driver targeting controls
 
 A synthetic foreground row with unreadable bounds previously exposed the fixture behind it to a click. The driver now requires a bounded, well-formed CG inventory before hit testing and rejects ambiguous AX rows, foreign owners and invalid action arguments before acting. The close control must belong to the same process and focus must still match. All 236 qualification-related tests passed including the sanitized synthetic driver. No input was sent. Observation and dispatch remain separate OS calls, so isolation is still essential.
+
+## Optional two-point fixture inset on 26B123
+
+In Tart, the first RQ1 anchor had cached frame [0,31,1440,788]. The matching CG ID and PID occupied [-1,30,1442,790] on the 1440 × 900 display. The scope guard correctly stopped the test and the runner restored the empty Space. The measurements are consistent with an extra point on every side. The cause remains unproven.
+
+On an explicitly authorized **empty** target only, add `--fixture-inset` alongside `--provision-empty` to RQ or FQ to characterize this condition. The opt-in provisioner requires enabled zero padding and an empty BSP root in the current session. It applies two points on each edge and checks readback and scope. After guarded cleanup it restores zero before restoring the layout and label. A changed, missing or occupied target cannot authorize a padding write. Verify the padding evidence and restored state in the report. This trial cannot qualify original edge-to-edge placement. Do not weaken containment or infer a foreign window is safe from a small coordinate difference.

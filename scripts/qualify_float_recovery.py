@@ -266,6 +266,7 @@ class Session:
         self.daemon=self.fixture=None
         self.dock=self.session=self.topology=self.original=None
         self.provisioned=False
+        self.inset_pending=False
         self.rule_label="yabai-fq-"+self.nonce
         self.scratch_label="yabai-fq-scratch-"+self.nonce
         self.active_phase=None
@@ -364,6 +365,46 @@ class Session:
             raise Pending("target Space not empty")
         return s,tracked
 
+    def padding(self):
+        data=self.query("diagnostics","--snapshot")
+        snap=data["snapshot"]
+        views=[v for v in snap["views"] if v["sid"]==self.a.space_id]
+        if (data["session"]!=self.session or snap["truncated"] is not False or
+            snap["structural_violations"]!=0 or len(views)!=1 or
+            not views[0]["flags"] & 0x080): # VIEW_ENABLE_PADDING
+            raise Refused("unverified empty Space padding")
+        root=views[0]["root"]
+        if type(root) is not int or not 0<=root<len(snap["nodes"]):
+            raise Refused("missing empty BSP root")
+        node=snap["nodes"][root]
+        if (node["sid"]!=self.a.space_id or node["windows"]!=[] or node["count"]!=0
+            or any(node[k]!=-1 for k in ("parent","left","right"))):
+            raise Refused("expected an empty BSP root")
+        values=views[0]["padding"]
+        if len(values)!=4 or any(type(v) is not int for v in values):
+            raise Refused("invalid padding evidence")
+        return values
+
+    def inset(self, *, restore=False):
+        # Only accept symmetric values. The CLI and snapshot order differ.
+        guard=self.cleanup_guard if restore else lambda:self.guard(empty=True)
+        guard()
+        before=self.padding()
+        if restore and before==[0]*4:
+            self.inset_pending=False
+            return
+        if before!=[2 if restore else 0]*4:
+            raise Refused("unexpected original or changed fixture padding")
+        guard()
+        self.inset_pending=True
+        target=0 if restore else 2
+        self.command("space",self.a.space_index,"--padding","abs:"+":".join([str(target)]*4))
+        guard()
+        if self.padding()!=[target]*4:
+            raise Refused("fixture padding did not verify")
+        self.report["padding_restored" if restore else "fixture_inset"]=target
+        self.inset_pending=not restore
+
     def start(self):
         if yabai_pids() or find_scroot() or borders_pids():
             raise Refused("stop the production daemon and borders/Scroot explicitly; no automatic service changes")
@@ -398,6 +439,8 @@ class Session:
             self.provisioned=True
             self.command("space",self.a.space_index,"--layout","bsp")
         self.guard(empty=True)
+        if self.a.fixture_inset:
+            self.inset()
         if self.registration_only:
             if not self.a.provision_empty:
                 raise Refused("registration-only requires explicit --provision-empty label authorization")
@@ -783,9 +826,11 @@ class Session:
             errors.append("owned daemon exited before cleanup")
         elif self.daemon:
             try:
-                if self.provisioned or self.expected_label or self.retired:
+                if self.provisioned or self.expected_label or self.retired or self.inset_pending:
                     converge(self.cleanup_guard,timeout=12)
                     self.cleanup_guard()
+                if self.inset_pending:
+                    self.inset(restore=True)
                 if self.provisioned:
                     self.command("space",self.a.space_index,"--layout",self.original)
                     _,s=self.cleanup_guard()
@@ -828,6 +873,8 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--allow-ui",action="store_true")
     p.add_argument("--provision-empty",action="store_true")
+    p.add_argument("--fixture-inset",action="store_true",
+                   help="temporarily inset an empty zero-padding BSP Space by two points for CG borders")
     p.add_argument("--registration-only",action="store_true")
     p.add_argument("--recording-off",action="store_true")
     add_options(p)
@@ -836,6 +883,8 @@ def main():
         p.error("macOS and explicit --allow-ui required")
     if a.recording_off and not a.registration_only:
         p.error("--recording-off requires --registration-only")
+    if a.fixture_inset and not a.provision_empty:
+        p.error("--fixture-inset requires --provision-empty")
     if min(a.space_index,a.space_id,a.display_id)<1:
         p.error("positive exact Space and display IDs required")
     if not (math.isfinite(a.countdown) and math.isfinite(a.prepare_timeout) and

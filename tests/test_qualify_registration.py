@@ -167,3 +167,55 @@ def test_cleanup_does_not_pass_after_daemon_disappears():
     session.expected_label = ""
     session.log_files = []
     assert session.cleanup()["result"] == "failed"
+
+
+def inset_session():
+    s=object.__new__(rq.Session)
+    s.a=SimpleNamespace(space_id=7,space_index=2)
+    s.session="current"
+    s.inset_pending=False
+    s.guard=lambda *,empty: empty
+    s.cleanup_guard=lambda: None
+    s.report={"actions":[]}
+    node=dict(sid=7,parent=-1,left=-1,right=-1,count=0,windows=[])
+    view=dict(sid=7,flags=896,root=0,padding=[0]*4)
+    snap=dict(truncated=False,structural_violations=0,nodes=[node],views=[view])
+    s.query=lambda *_: dict(session="current",snapshot=snap)
+    def command(*args):
+        s.report["actions"].append(args)
+        view["padding"]=list(map(int,args[-1].split(":")[1:]))
+    s.command=command
+    return s,snap
+
+
+def test_fixture_inset_round_trip_on_empty_root():
+    s,snap=inset_session()
+    s.inset()
+    assert s.inset_pending and s.padding()==[2]*4
+    s.inset(restore=True)
+    assert not s.inset_pending and s.padding()==[0]*4
+    assert s.report["actions"]==[("space",2,"--padding","abs:2:2:2:2"),
+                                 ("space",2,"--padding","abs:0:0:0:0")]
+
+
+@pytest.mark.parametrize("fault", ["stale","truncated","disabled","missing","occupied","custom","changed","foreign"])
+def test_fixture_inset_refuses_unverified_or_changed_state(fault):
+    s,snap=inset_session()
+    v=snap["views"][0]
+    if fault=="stale": s.session="other"
+    if fault=="truncated": snap["truncated"]=True
+    if fault=="disabled": v["flags"]=0
+    if fault=="missing": v["root"]=-1
+    if fault=="occupied": snap["nodes"][0]["windows"]=[5]
+    if fault=="custom": v["padding"]=[0,1,0,1]
+    if fault=="foreign": s.guard=lambda **_:pytest.fail("unexpected guard")
+    if fault in ("changed","foreign"):
+        s.inset_pending=True
+        v["padding"]=[3 if fault=="changed" else 2]*4
+        if fault=="foreign":
+            def refuse():
+                raise rq.Refused("foreign")
+            s.cleanup_guard=refuse
+    with pytest.raises(rq.Refused):
+        s.inset(restore=s.inset_pending)
+    assert not s.report["actions"]
