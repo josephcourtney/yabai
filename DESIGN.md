@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed af1b04fc, verified inventory and admission guards, passive notification reporting and supervised G1 tooling. The subsequent c8f5b869 G2 tree adapter remains offline. Preflight refused isolation. No live, comparative or promotion gate advanced.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed af1b04fc, verified inventory and admission guards, passive notification reporting and supervised G1 tooling. Later work through 22aea5bb adds checked F1 and query observations, GQ4 terminal review and Q1 workload controls. The c8f5b869 G2 tree adapter remains offline. Preflight refused isolation. No live, comparative or promotion gate advanced.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  
