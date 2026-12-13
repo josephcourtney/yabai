@@ -2133,6 +2133,10 @@ static bool managed_move_confirmed(struct window *window, uint64_t sid)
     return false;
 }
 
+static enum window_op_error managed_anchor_transfer(struct space_manager *sm, struct window_manager *wm,
+                                                     struct window *moving, struct view *source,
+                                                     struct window *anchor, struct view *target, bool warp);
+
 enum window_op_error window_manager_stack_window(struct space_manager *sm, struct window_manager *wm, struct window *a, struct window *b)
 {
     TIME_FUNCTION;
@@ -2144,33 +2148,22 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc
     struct window_node *a_node = view_find_window_node(a_view, a->id);
     if (!managed_stack_valid(wm, a_view, a_node)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
     if (!view_stack_has_room(a_node, b->id)) return WINDOW_OP_ERROR_MAX_STACK;
-    if (!space_manager_confirm_window_on_space(a_view->sid, a->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-
     struct view *b_view = window_manager_find_managed_window(wm, b);
+    if (b_view && !managed_stack_valid(wm, b_view, view_find_window_node(b_view, b->id)))
+        return WINDOW_OP_ERROR_INVALID_DST_NODE;
+    if (a_view != b_view && (b_view || window_check_flag(b, WINDOW_FLOAT))) {
+        enum window_op_error result = managed_anchor_transfer(sm, wm, b, b_view, a, a_view, false);
+        if (result != WINDOW_OP_ERROR_SUCCESS) return result;
+    } else if (!space_manager_confirm_window_on_space(a_view->sid, a->id) ||
+               !space_manager_confirm_window_on_space(a_view->sid, b->id)) {
+        return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    }
     if (b_view) {
-        if (!managed_stack_valid(wm, b_view, view_find_window_node(b_view, b->id)))
-            return WINDOW_OP_ERROR_INVALID_DST_NODE;
-        if (!space_manager_confirm_window_on_space(b_view->sid, b->id) ||
-            (a_view != b_view && !managed_move_confirmed(b, a_view->sid)))
-            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
         space_manager_untile_window(b_view, b);
         window_manager_remove_managed_window(wm, b->id);
         window_manager_purify_window(wm, b);
     } else if (window_check_flag(b, WINDOW_FLOAT)) {
-        if (!window_manager_is_window_eligible(b)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
-        if (window_check_flag(b, WINDOW_STICKY)) {
-            // Keep FLOAT set so unstick cannot first tile b on the active Space.
-            window_manager_make_window_sticky(sm, wm, b, false);
-            if (window_check_flag(b, WINDOW_STICKY)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
-        }
-        if (!space_manager_confirm_window_on_space(a_view->sid, b->id)) {
-            uint64_t sid = window_space(b->id);
-            if (!sid || !space_manager_confirm_window_on_space(sid, b->id) ||
-                !managed_move_confirmed(b, a_view->sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-        }
         window_manager_set_float_state(b, FLOAT_NONE, 0, FLOAT_USER);
-    } else if (!space_manager_confirm_window_on_space(a_view->sid, b->id)) {
-        return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
     }
 
     a_node = view_find_window_node(a_view, a->id);
@@ -2200,15 +2193,16 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
     struct window_node *b_node = view_find_window_node(b_view, b->id);
     if (!managed_stack_valid(wm, a_view, a_node)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
     if (!managed_stack_valid(wm, b_view, b_node)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
-    if (!space_manager_confirm_window_on_space(a_view->sid, a->id) ||
-        !space_manager_confirm_window_on_space(b_view->sid, b->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    if (a_view == b_view &&
+        (!space_manager_confirm_window_on_space(a_view->sid, a->id) ||
+         !space_manager_confirm_window_on_space(b_view->sid, b->id))) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     if (a_node == b_node) return WINDOW_OP_ERROR_SAME_STACK;
     if (b_node->insert_dir == STACK && !view_stack_has_room(b_node, a->id))
         return WINDOW_OP_ERROR_MAX_STACK;
     if (a_view != b_view && view_find_window_node(b_view, a->id)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
 
-    if (a_node->parent && b_node->parent &&
+    if (a_view == b_view && a_node->parent && b_node->parent &&
         a_node->parent == b_node->parent &&
         a_node->window_count == 1) {
         if (window_node_contains_window(b_node, b_view->insertion_point)) {
@@ -2277,15 +2271,8 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
 
             window_manager_animate_window_list(window_list, ts_buf_len(window_list));
         } else {
-            if (!managed_move_confirmed(a, b_view->sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-            if (wm->focused_window_id == a->id) {
-                struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, a_view->sid, 1, a->id);
-                if (next) {
-                    window_manager_focus_window_with_raise(&next->application->psn, next->id, next->ref);
-                } else {
-                    _SLPSSetFrontProcessWithOptions(&g_process_manager.finder_psn, 0, kCPSNoWindows);
-                }
-            }
+            enum window_op_error result = managed_anchor_transfer(sm, wm, a, a_view, b, b_view, true);
+            if (result != WINDOW_OP_ERROR_SUCCESS) return result;
 
             //
             // :NaturalWarp
@@ -2518,6 +2505,127 @@ static bool window_send_confirmed(struct space_manager *sm, struct window_manage
            space_display_id(send->src.sid) == send->src.did &&
            space_display_id(send->dst.sid) == send->dst.did &&
            window_send_current(sm,wm,send);
+}
+
+// Warp and stack move one operand. The stationary window must still own
+// the same leaf after every native operation, including a focus rank read.
+struct managed_anchor {
+    struct window_send_identity id;
+    struct window_node *node;
+    enum view_type layout;
+    int insert_dir;
+    bool warp;
+};
+
+static bool managed_anchor_current(struct space_manager *sm, struct window_manager *wm,
+                                   struct window_send *send, struct managed_anchor *anchor)
+{
+    struct view *target = send->dst.view;
+    if (send->mapped) {
+        if (!window_send_endpoint_current(sm,&send->src) ||
+            !managed_stack_valid(wm,send->mapped,view_find_window_node(send->mapped,send->moving.wid))) return false;
+    } else if (!window_send_registered(wm,send->moving) ||
+               !window_check_flag(send->moving.window,WINDOW_FLOAT)) return false;
+    return window_send_in_time(send) && window_send_endpoint_current(sm,&send->dst) &&
+           window_send_registered(wm,anchor->id) &&
+           window_manager_find_managed_window(wm,anchor->id.window) == target &&
+           target->layout == anchor->layout && view_find_window_node(target,anchor->id.wid) == anchor->node &&
+           managed_stack_valid(wm,target,anchor->node) && anchor->node->insert_dir == anchor->insert_dir &&
+           ((anchor->warp && anchor->insert_dir != STACK) || view_stack_has_room(anchor->node,send->moving.wid)) &&
+           !view_find_window_node(target,send->moving.wid);
+}
+
+static bool managed_anchor_observe(struct space_manager *sm, struct window_manager *wm,
+                                   struct window_send *send, struct managed_anchor *anchor)
+{
+    return managed_anchor_current(sm,wm,send,anchor) && creation_server_owner(anchor->id.wid,anchor->id.pid) &&
+           space_manager_confirm_window_on_space(send->dst.sid,anchor->id.wid) &&
+           space_transfer_destination_valid(send->dst.sid) && space_display_id(send->dst.sid) == send->dst.did;
+}
+
+static bool managed_anchor_confirmed(struct space_manager *sm, struct window_manager *wm,
+                                     struct window_send *send, struct managed_anchor *anchor)
+{
+    return window_send_confirmed(sm,wm,send,send->dst.sid) && managed_anchor_observe(sm,wm,send,anchor) &&
+           window_send_current(sm,wm,send) && managed_anchor_current(sm,wm,send,anchor);
+}
+
+static enum window_op_error managed_anchor_transfer(struct space_manager *sm, struct window_manager *wm,
+                                                     struct window *moving, struct view *source,
+                                                     struct window *anchor, struct view *target, bool warp)
+{
+    struct window_send send = {
+        .start=diag_now(), .epoch=diag_epoch, .mission=g_mission_control_reconcile_generation,
+        .moving=window_send_identify(moving), .mapped=source,
+        .dst={.sid=target->sid,.view=target,.uuid=target->uuid}
+    };
+    struct managed_anchor fixed = {
+        .id=window_send_identify(anchor), .node=view_find_window_node(target,anchor->id),
+        .layout=target->layout, .warp=warp
+    };
+    bool requested = false;
+    uint32_t focused = wm->focused_window_id;
+    if (!fixed.node || !send.dst.sid || !window_send_registered(wm,send.moving)) goto uncertain;
+    fixed.insert_dir = fixed.node->insert_dir;
+    if (source) {
+        send.src = (struct window_send_endpoint){.sid=source->sid,.view=source,.uuid=source->uuid};
+    }
+    send.dst.did = space_display_id(send.dst.sid);
+    if (!send.dst.did) goto uncertain;
+    if (!source) {
+        if (!window_manager_is_window_eligible(moving)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+        if (window_check_flag(moving,WINDOW_STICKY)) {
+            // A sticky window has no unique source. Validate the observation
+            // and both registrations before requesting the unstick alone.
+            if (window_read_spaces(send.moving.wid,NULL,NULL) <= 0 ||
+                !managed_anchor_observe(sm,wm,&send,&fixed) ||
+                !creation_server_owner(send.moving.wid,send.moving.pid) ||
+                !managed_anchor_current(sm,wm,&send,&fixed) || !window_send_registered(wm,send.moving) ||
+                window_manager_find_managed_window(wm,moving) || !window_check_flag(moving,WINDOW_FLOAT))
+                goto uncertain;
+            requested = true;
+            if (!scripting_addition_set_sticky(send.moving.wid,false)) goto uncertain;
+        }
+        send.src.sid = window_single_space(send.moving.wid);
+        if (!send.src.sid || !window_send_in_time(&send) ||
+            !creation_server_owner(send.moving.wid,send.moving.pid) || !window_send_registered(wm,send.moving) ||
+            !window_send_in_time(&send) || window_manager_find_managed_window(wm,moving) ||
+            !window_check_flag(moving,WINDOW_FLOAT)) goto uncertain;
+        // Record a confirmed unstick even if the subsequent move fails.
+        // Leave FLOAT set until the final layout commit.
+        if (requested) window_clear_flag(moving,WINDOW_STICKY);
+        send.src.view = table_find(&sm->view,&send.src.sid);
+        send.src.uuid = send.src.view ? send.src.view->uuid : NULL;
+    }
+    if (!send.src.sid) goto uncertain;
+    send.src.did = space_display_id(send.src.sid);
+    if (!send.src.did ||
+        !managed_anchor_observe(sm,wm,&send,&fixed) || !window_send_confirmed(sm,wm,&send,send.src.sid) ||
+        !managed_anchor_current(sm,wm,&send,&fixed) || (warp && wm->focused_window_id != focused)) goto uncertain;
+    if (send.src.sid == send.dst.sid) return WINDOW_OP_ERROR_SUCCESS;
+
+    requested = true;
+    if (!managed_batch_requested(send.dst.sid,&send.moving.wid,1) || !window_send_current(sm,wm,&send)) goto uncertain;
+    bool refocus = warp && focused == send.moving.wid;
+    struct window *next = refocus ?
+        window_manager_find_window_on_space_by_rank_filtering_window(wm,send.src.sid,1,send.moving.wid) : NULL;
+    if (!window_send_current(sm,wm,&send)) goto uncertain;
+    struct window_send_identity candidate = window_send_identify(next);
+    if (next && (!window_send_registered(wm,candidate) || !creation_server_owner(candidate.wid,candidate.pid) ||
+                 !space_manager_confirm_window_on_space(send.src.sid,candidate.wid))) goto uncertain;
+    if (!managed_anchor_confirmed(sm,wm,&send,&fixed) ||
+        (warp && wm->focused_window_id != focused) || (next && !window_send_registered(wm,candidate))) goto uncertain;
+    if (refocus) {
+        if (next) window_manager_focus_window_with_raise(&next->application->psn,next->id,next->ref);
+        else _SLPSSetFrontProcessWithOptions(&g_process_manager.finder_psn,0,kCPSNoWindows);
+        // Raising can block on AX. Do not edit either tree on stale evidence.
+        if (!managed_anchor_confirmed(sm,wm,&send,&fixed)) goto uncertain;
+    }
+    return WINDOW_OP_ERROR_SUCCESS;
+
+uncertain:
+    if (requested) space_membership_probe_schedule();
+    return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 }
 
 // Freeze both complete leaves before the first native observation. Dispatch

@@ -1,4 +1,4 @@
-"""Drive production send and stack swap through the wire and membership readers."""
+"""Drive production send, swap, warp and stack through the wire and membership readers."""
 from pathlib import Path
 import re
 import subprocess
@@ -30,12 +30,15 @@ def move(tmp_path_factory):
             "insert_feedback_rekey": "assert(!node->feedback_window.id);",
         },
         "event_loop.c": {"space_membership_probe_schedule": "++probes;"},
+        "space_manager.c": {"space_manager_active_space": "abort();"},
         "window_manager.c": {
+            "window_manager_is_window_eligible": "return true;",
+            "window_manager_animate_window": "++animations;",
             "window_manager_should_manage_window": "return true;",
             "window_manager_purify_window": "return;",
             "window_manager_adjust_layer": "++layers;",
             "window_manager_animate_window_list": "++animations;",
-            "window_manager_focus_window_with_raise": "++focuses;",
+            "window_manager_focus_window_with_raise": "test_focus();",
             "window_manager_find_window_on_space_by_rank_filtering_window": "return test_focus_candidate();",
         },
     }
@@ -67,6 +70,8 @@ def move(tmp_path_factory):
     })
     wrap("window_manager.c", {
         "creation_server_owner": "test_owner",
+        "scripting_addition_set_sticky": "test_unstick",
+        "scripting_addition_order_window": "test_order",
         "diag_now": "test_now",
         "SLSSpaceSetFrontPSN": "test_front",
         "_SLPSSetFrontProcessWithOptions": "test_finder",
@@ -98,6 +103,14 @@ def move(tmp_path_factory):
 
 
 @pytest.mark.parametrize("mode", [
+    "warp-focus-expired", "warp-focus-anchor", "warp-focus-dead",
+    "warp", "warp-unfocused", "warp-before-owner", "warp-rank-expired", "warp-rank-focus",
+    "warp-rank-dead", "warp-rank-token", "warp-rank-space", "warp-rank-owner", "warp-rank-anchor",
+    "warp-rank-moving", "warp-epoch", "warp-no-candidate", "warp-before-token",
+    "stack", "stack-before-retired", "stack-anchor", "stack-anchor-owner", "stack-display",
+    "stack-expired", "stack-anchor-token", "stack-moving", "float", "float-local", "float-empty",
+    "unstick", "unstick-local", "unstick-before-owner", "unstick-before-anchor", "unstick-before-invalid",
+    "unstick-failed", "unstick-expired", "unstick-multi", "unstick-dead", "unstick-anchor", "unstick-budget",
     "single", "same", "sticky", "empty", "lost-ack", "delayed", "cleanup", "full", "direct",
     "swap", "swap-first", "swap-second", "swap-regress", "swap-cleanup", "swap-missing",
     "duplicate", "fractional", "bad-readback", "lost-delayed", "swap-lost", "swap-withdrawn-first",

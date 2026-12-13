@@ -1,5 +1,49 @@
 # C3 window transfer audit and acceptance plan
 
+## Cross-Space warp and stack
+
+Warp moves the acting window. Stack moves the selected window. Both now
+use the same single-window transfer checks with a stationary anchor. The
+owner captures window and application identities, Space and display
+bindings, the destination leaf, layout and insertion direction. It checks
+registration, WindowServer ownership, exact membership, managed links,
+capacity and the shared three-second deadline before transfer and before
+editing the trees. Managed same-Space operations retain their local paths.
+
+- A focused warp verifies the rank candidate's registration, direct owner
+  and source membership, the current focus and both operands after rank
+  lookup. An empty rank result retains the Finder fallback. Raising can
+  block on AX, so verify the move and anchor again after the focus request.
+- A floating window needs a single observed source. A sticky window first
+  needs a valid nonempty observation, current identity and a verified
+  anchor. Send only the unstick request, leaving FLOAT in place. Record the
+  unstick only after acknowledgement, a single observed Space and a renewed
+  check of the moving window. If already at the destination, omit the move.
+  Clear FLOAT through the existing state transition only at stack commit.
+- Uncertainty after a request schedules one membership probe. An unstick or
+  focus request may already have succeeded. Do not compensate or retry.
+  A lost unstick acknowledgement can leave the cached flag stale. Separate
+  reads still race native changes and the owner deadline cannot interrupt
+  in-flight native work. No live behavior or Q3 qualification is inferred.
+
+The first 36 new [native scenarios](../tests/native/c3_move.m) failed 26
+cases against the previous implementation. Three additional scenarios
+first failed when the focus request expired, invalidated the moving window
+or displaced the anchor. The corrected run passed 123 offline pytest
+cases, including 117 ASan/UBSan move fixture scenarios. The fixture uses
+in-memory transfer transport, mocks native effects and checks prohibited
+imports before execution. Cases cover both focus paths, rank and owner
+drift, retirement, delayed or failed unstick, stale sticky membership,
+local and remote floating placement, and cumulative expiry across unstick
+and move. Checks include exact request and probe counts, unchanged leaf
+contents on failure, float and sticky state, and dependent effects.
+
+```
+python3 -m pytest -q tests/test_c3_move.py tests/test_k1_tree.py \
+  tests/test_space_swap.py tests/test_s01_executor.py tests/test_c1_membership.py \
+  tests/test_s01_restore.py tests/test_s01_scratchpad.py
+```
+
 ## Cross-Space managed window swaps
 
 The two leaves involved in a managed window swap can each hold 32 windows.
@@ -46,9 +90,7 @@ python3 -m pytest -q tests/test_c3_move.py tests/test_k1_tree.py \
 
 These sequential reads cannot prevent server changes after observation.
 The owner deadline gates entry to each request and local publication.
-Backend calls already underway keep their own timeouts. Cross-Space warp
-and stack still need single-member and stationary-anchor coverage including
-warp's focus lookup and the floating unstick branch. Live Q3 is open.
+Backend calls already underway keep their own timeouts. Live Q3 is open.
 
 ## Ordinary single-window sends
 
@@ -95,8 +137,7 @@ The deadline cannot interrupt native calls or roll back effects already
 underway. Separate reads still race server changes. Reuse of a display ID
 requires a visible epoch or view change to distinguish the replacement.
 An empty focus result still follows the existing Finder fallback. Later
-rule effects, independent stack and warp checks, and live Q3
-qualification remain outside this change.
+rule effects and live Q3 qualification remain outside this change.
 
 ## Cross-display swap follow-up
 
@@ -145,8 +186,7 @@ python3 -m pytest -q tests/test_space_swap.py tests/test_k1_tree.py \
 These checks cannot make separate native reads atomic or preempt an
 already-running OS or backend call. A server-side change can still race
 the final observation. Late settlement and supersession across owner events
-remain open. Stack and warp paths still need
-independent incarnation and aggregate-deadline coverage. No Q3 or exact
+remain open. No Q3 or exact
 build acceptance is inferred.
 
 ## Original audit
