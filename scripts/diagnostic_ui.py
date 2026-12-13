@@ -30,9 +30,10 @@ class Dashboard(App):
         ("q", "quit", "Quit"),
     ]
 
-    def __init__(self, client, current, view="overview", interval=5, search="", directory=None, feed=None):
+    def __init__(self, client, current, view="overview", interval=5, search="", directory=None, feed=None, retained=None):
         super().__init__()
         self.client, self.current, self.view_name = client, current, view
+        self.retained = retained
         self.interval, self.search, self.directory, self.feed = interval, search, directory, feed
         self.paused = self.busy = False
         self.stale = ""
@@ -48,9 +49,16 @@ class Dashboard(App):
         help_text = "/ Search   Esc Cancel   q Quit"
         if self.client:
             help_text += "   Space Pause   r Refresh   p Profile   m Mark   e Export"
+        if self.retained:
+            help_text += "   b Back   n Next   g Revision   c Compare"
         yield Static(help_text, id="help")
 
     def on_mount(self):
+        if self.retained:
+            self.bind("b", "step(-1)")
+            self.bind("n", "step(1)")
+            self.bind("g", "prompt('revision')")
+            self.bind("c", "prompt('compare')")
         if self.feed:
             self.feed.start()
         self.draw_sample()
@@ -69,7 +77,7 @@ class Dashboard(App):
     def draw_health(self):
         health = self.query_one("#health", Static)
         if not self.client:
-            health.update("OFFLINE    Retained evidence only")
+            health.update("OFFLINE    Reading history" if self.busy else "OFFLINE    Retained evidence only")
             return
         age = max(0, time.monotonic() - self.current.received)
         stale = self.stale or ("overdue" if age > max(15, self.interval * 2) else "")
@@ -126,6 +134,39 @@ class Dashboard(App):
             if self.is_running:
                 self.draw_sample()
 
+    def action_step(self, direction):
+        result = self.current.selection
+        revision = result["revision"]
+        ordered = result["retained"]
+        for target in ordered if direction > 0 else reversed(ordered):
+            if (target - revision) * direction > 0:
+                self.navigate(target)
+                return
+        self.notice("No further retained revision in that direction.")
+
+    def navigate(self, revision, compare=None):
+        if self.busy:
+            self.notice("Wait for the current revision request.")
+            return
+        self.busy = True
+        self.draw_health()
+        self.select_revision(revision, compare)
+
+    @work
+    async def select_revision(self, revision, compare):
+        try:
+            self.current = await asyncio.to_thread(self.retained.select, revision, compare)
+            if compare is not None:
+                self.view_name = "overview"
+            self.notice("")
+            self.query_one("#content").scroll_home(animate=False)
+        except ERRORS:
+            self.notice("Selection refused. Check revision range and order. Previous view retained.")
+        finally:
+            self.busy = False
+            if self.is_running:
+                self.draw_sample()
+
     def action_view(self, view):
         if not self.client:
             self.view_name = view
@@ -159,6 +200,10 @@ class Dashboard(App):
         prompt = self.query_one(Input)
         prompt.placeholder = ("Profile: off, minimal, standard or trace. Enter applies."
                               if mode == "profile" else "Literal terms. Enter applies, empty clears.")
+        if mode == "revision":
+            prompt.placeholder = "Exact revision number. Enter selects and clears comparison."
+        elif mode == "compare":
+            prompt.placeholder = "Earlier revision number. Enter compares, empty clears."
         prompt.value = self.search if mode == "filter" else ""
         prompt.display = True
         prompt.focus()
@@ -175,6 +220,16 @@ class Dashboard(App):
         if mode == "filter":
             self.search = value
             self.draw_sample()
+        elif mode in ("revision", "compare") and self.retained:
+            current = self.current.selection["revision"]
+            if mode == "compare" and not value:
+                self.navigate(current)
+            elif not value.isascii() or not value.isdecimal() or len(value) > 20:
+                self.notice("Expected an unsigned revision number.")
+            elif mode == "compare":
+                self.navigate(current, int(value))
+            else:
+                self.navigate(int(value))
         elif mode == "profile":
             if value in PROFILES:
                 self.action_control(value)

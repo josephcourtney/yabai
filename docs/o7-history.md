@@ -3,8 +3,7 @@
 The [history inspector](../scripts/diagnostic_history.py) reads saved
 schema-1 data and prints JSON. It does not open IPC, look up live identifiers,
 run a daemon or replay effects. This increment follows [O6](o6-console.md).
-Periodic checkpoint persistence, direct dashboard navigation and native
-incident qualification are still open.
+The [offline dashboard](o6-console.md) supports direct revision navigation. Periodic checkpoint persistence and native incident qualification remain open.
 
 ## Inspection
 

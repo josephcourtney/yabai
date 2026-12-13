@@ -237,3 +237,145 @@ def test_stream_pages_are_contiguous_and_bounded(console, monkeypatch):
         feed.apply(dict(frame, type="events", sequence=i, events=[event(i)]), state)
     assert [entry["seq"] for entry in feed.read().events] == [7,8,9]
     assert feed.read().evicted == 3
+
+
+def revision(n, **fields):
+    snap = {"revision":n, "epoch":1, "ns":n*10, "structural_violations":0, "sequence":n,
+            "truncated":False, "views":[], "nodes":[], "windows":[{
+                "id":3, "pid":5, "application_generation":1, "generation":2,
+                "managed_space":0, "cached_frame":[n,0,100,200]}]}
+    snap.update(fields)
+    return {"schema":1, "session":"A", "snapshot":snap}
+
+
+def save_chain(directory, *records):
+    paths = []
+    for n, record in enumerate(records):
+        path = directory / f"{n}.json"
+        path.write_text(json.dumps(record))
+        path.chmod(0o600)
+        paths.append(str(path))
+    return paths
+
+
+@pytest.fixture
+def offline_only(console, monkeypatch):
+    def denied(*args, **kwargs):
+        pytest.fail("Unexpected live request")
+    monkeypatch.setattr(console, "Client", denied)
+    monkeypatch.setattr(console, "Feed", denied)
+    monkeypatch.setattr(console.capture, "invoke", denied)
+    return console
+
+
+def test_history_cli(offline_only, tmp_path, capsys):
+    console = offline_only
+    import diagnostic_history as history
+    a, b, c = revision(1), revision(2), revision(5)
+    files = save_chain(tmp_path, a, history.delta(a,b), c)
+    base = ["--history", *files]
+    assert console.main(base + ["--compare","2"]) == 0
+    text = capsys.readouterr().out
+    assert "Compare 2 to 5" in text and "GAP 2 to 5" in text and "revision_gap" in text
+    assert '"cached_frame":[[2,0,100,200],[5,0,100,200]]' in text
+    assert console.main(base + ["--revision","2","--view","windows"]) == 0
+    assert "Cached [2,0,100,200]" in capsys.readouterr().out
+    assert console.main(base + ["--revision","4","--view","windows"]) == 1
+    text = capsys.readouterr().out
+    assert "UNOBSERVABLE" in text and "No exact checkpoint" in text and "Window 3" not in text
+    assert console.main(base + ["--compare","3"]) == 1
+    assert "missing_endpoint" in capsys.readouterr().out
+    for args in (["--mark"], ["--profile","trace"], ["--export","--directory",str(tmp_path)],
+                 ["--ui","--socket","unused"], ["--compare","1","--view","bsp"]):
+        with pytest.raises(SystemExit):
+            console.main(base + args)
+    with pytest.raises(SystemExit):
+        console.main(["--binary","unused","--revision","1"])
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"epoch":2},"topology_change"), ({"truncated":True},"partial"),
+    ({"views":[{"sid":77,"root":99}]},"invalid_node_reference")])
+def test_history_refuses_unobservable_comparison(offline_only, tmp_path, capsys, change, reason):
+    files = save_chain(tmp_path, revision(3), revision(4,**change))
+    assert offline_only.main(["--history",*files,"--compare","3"]) == 1
+    text = capsys.readouterr().out
+    assert "Compare 3 to 4   UNOBSERVABLE" in text and reason in text and "row_changed" not in text
+    if "truncated" in change:
+        assert offline_only.main(["--history",*files]) == 1
+        assert "PARTIAL" in capsys.readouterr().out
+
+
+def test_history_rejects_invalid_chains(offline_only, tmp_path):
+    console = offline_only
+    for tail in (revision(1), dict(revision(2),session="B"), revision(2,sequence=0)):
+        files = save_chain(tmp_path, revision(1), tail)
+        with pytest.raises(ValueError):
+            console.Retained(files).select(1)
+    with pytest.raises(ValueError):
+        console.Retained([files[0]] * 33)
+    with pytest.raises(ValueError):
+        console.Retained(files[:1]).select(1,1)
+    Path(files[0]).chmod(0o644)
+    with pytest.raises(ValueError):
+        console.Retained(files[:1])
+
+
+def test_history_incident_coverage_local_to_selection(offline_only, tmp_path):
+    console = offline_only
+    incident = dict(revision(2), id=3, complete=False, pre_lost=2, post_lost=1,
+                    pre=[{"seq":3,"ns":21,"revision":2,"kind":4,"name":"mark"}],post=[])
+    files = save_chain(tmp_path, {"schema":1, "kind":"incident","incident":incident},revision(4))
+    history = console.Retained(files)
+    text = console.render(history.select(2),"timeline","not-found")
+    assert "PARTIAL event coverage" in text and "pre lost 2" in text
+    assert "mark" in console.render(history.select(2),"timeline")
+    later = history.select()
+    assert later.events == () and later.incident is None
+    assert "No event evidence" in console.render(later,"timeline")
+
+
+def test_history_textual_pilot(offline_only, tmp_path):
+    pytest.importorskip("textual")
+    from diagnostic_ui import Dashboard
+    from textual.widgets import Static
+
+    async def session():
+        files = save_chain(tmp_path, revision(1),revision(3),revision(4,truncated=True))
+        history = offline_only.Retained(files)
+        app = Dashboard(None, history.select(), retained=history)
+        async with app.run_test(size=(118,34)) as pilot:
+            def rows():
+                return str(app.query_one("#rows", Static).content)
+
+            async def press(*keys):
+                await pilot.press(*keys)
+                await app.workers.wait_for_complete()
+
+            assert "PARTIAL" in rows()
+            await press("b")
+            assert app.current.selection["revision"] == 3 and "GAP 1 to 3" in rows()
+            await press("c","1","enter")
+            assert "Compare 1 to 3" in rows() and "row_changed" in rows()
+            await press("c","enter")
+            assert not app.current.comparison
+            await press("3","g","2","enter")
+            assert "UNOBSERVABLE" in rows() and "Window 3" not in rows()
+            await press("n")
+            assert "Window 3" in rows() and app.current.selection["revision"] == 3
+            await press("c","3","enter")
+            assert app.current.selection["revision"] == 3 and not app.current.comparison
+            await press("g","1","enter","m","p","e","r")
+            assert app.current.selection["revision"] == 1 and not app.prompt_mode
+    asyncio.run(session())
+
+
+def test_history_entrypoint_without_site_packages(tmp_path):
+    import subprocess
+
+    files = save_chain(tmp_path, revision(1),revision(2))
+    cmd = [sys.executable,"-S",str(SCRIPTS/"diagnostic_console.py"),"--history",*files]
+    good = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    assert good.returncode == 0 and "Revision 2   RETAINED" in good.stdout
+    bad = subprocess.run(cmd+[files[-1]], capture_output=True, text=True, timeout=10)
+    assert bad.returncode == 2 and "History refused" in bad.stderr

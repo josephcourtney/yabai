@@ -95,6 +95,92 @@ class Sample:
     received: float = 0
     gaps: int = 0
     evicted: int = 0
+    selection: dict | None = None
+    comparison: dict | None = None
+
+
+class Retained:
+    """Keep bounded source records. O7 owns validation, navigation and comparison."""
+    def __init__(self, paths):
+        # O7 imports the shared console validators. Load it only for offline history.
+        import diagnostic_history as history
+        require(0 < len(paths) <= history.MAX_RECORDS, "history file limit")
+        self.records = []
+        total = 0
+        for path in paths:
+            record = history.load(path)
+            total += len(history.encoded(record))
+            require(total <= history.MAX_INPUT, "history byte limit")
+            self.records.append(record)
+
+    def select(self, revision=None, compare=None):
+        import diagnostic_history as history
+        result = history.reconstruct(self.records, revision)
+        selected = result.pop("checkpoint")
+        revision = result["revision"]
+        diff = None
+        if compare is not None:
+            require(unsigned(compare) and compare < revision, "expected an earlier revision")
+            base = history.reconstruct(self.records, compare)["checkpoint"]
+            if selected and base:
+                diff = history.compare(base, selected)
+            else:
+                diff = {"before":compare, "after":revision, "outcome":"unobservable",
+                        "gaps":["missing_endpoint"]}
+        status = {"session":result["session"], "revision":revision, "sequence":result["watermark"]}
+        report = None
+        for record in self.records:
+            if record.get("kind") == "incident" or (record.get("kind") is None and "pre" in record):
+                candidate = record["incident"] if record.get("kind") == "incident" else record
+                if candidate["snapshot"]["revision"] == revision:
+                    report = candidate
+                    status.update(incident=report["id"], incident_complete=report["complete"])
+                    break
+        return Sample(status, selected["snapshot"] if selected else None,
+                      incident(report) if report else (), report, "history",
+                      selection=result, comparison=diff)
+
+
+def history_lines(sample, view):
+    result = sample.selection
+    lines = [f'Revision {result["revision"]}   {result["outcome"].upper()}   '
+             f'watermark {dump(result["watermark"])}',
+             'Retained revisions   ' + ' '.join(map(str, result["retained"]))]
+    if not sample.snapshot:
+        lines.append("No exact checkpoint. No state inferred.")
+    if result["watermark"] is None:
+        lines.append("Event watermark unobservable.")
+    for gap in result["gaps"]:
+        lines.append(f'GAP {gap["from"]} to {gap["to"]}   ' + ", ".join(gap["reasons"]))
+    if result["first_observed_structural_issue"]:
+        lines.append("First observed structural issue   " + dump(result["first_observed_structural_issue"]))
+    if sample.incident:
+        report = sample.incident
+        if not report["complete"] or report["pre_lost"] or report["post_lost"]:
+            lines.append(f'PARTIAL event coverage   complete {dump(report["complete"])}   '
+                         f'pre lost {report["pre_lost"]}   post lost {report["post_lost"]}')
+    elif view in ("timeline", "incidents", "performance"):
+        lines.append("No event evidence at this revision. Activity unobservable.")
+    diff = sample.comparison
+    if diff:
+        lines.append(f'Compare {diff["before"]} to {diff["after"]}   {diff["outcome"].upper()}   '
+                     'Causality unobservable.')
+        if diff["gaps"]:
+            lines.append("Endpoint limitations   " + ", ".join(diff["gaps"]))
+        if diff.get("tree_errors"):
+            lines.append("Endpoint tree checks   " + dump(diff["tree_errors"]))
+        if diff.get("clipped"):
+            lines.append("PARTIAL comparison   O7 change lists clipped.")
+    return lines
+
+
+def comparison_rows(diff):
+    if diff["outcome"] != "endpoint_comparison":
+        return []
+    return ([{"focused":diff["focused"]}, {"active_space":diff["active_space"]}]
+            + [{"window":row} for row in diff["changes"]]
+            + [{"changed_view":sid} for sid in diff["changed_views"]]
+            + [{"changed_node":path} for path in diff["changed_nodes"]])
 
 
 def offline(path):
@@ -218,6 +304,8 @@ def render(sample, view, search=""):
     require(view in VIEWS and len(search) <= MAX_FILTER, "invalid view or filter")
     s, snap = sample.status, sample.snapshot
     lines = [f"{view.upper()}   {sample.source}   session {dump(s['session'])}"]
+    if sample.selection:
+        lines.extend(history_lines(sample, view))
     if snap:
         lines.append("Snapshot " + dump({k:snap.get(k) for k in
                      ("revision", "epoch", "ns", "focused", "active_space", "structural_violations")}))
@@ -226,7 +314,11 @@ def render(sample, view, search=""):
     lines.append("Independent membership, constraints and current AX/CG geometry are unobservable.")
     if search:
         lines.append("Literal filter   " + dump(search))
-    if view == "overview":
+    if sample.comparison and view == "overview":
+        data = comparison_rows(sample.comparison)
+    elif sample.selection and not snap:
+        data = []
+    elif view == "overview":
         if snap:
             lines.append("Model   " + "   ".join(f"{len(snap[k])} {k}" for k in ("views","windows","nodes")))
         profile = s.get("profile")
@@ -245,8 +337,11 @@ def render(sample, view, search=""):
             lines.append("Zero-based node indices   |   Raw areas before feasibility analysis")
             data = [dict(row, index=i) for i, row in enumerate(data)]
     elif view == "timeline":
-        lines.append(f"Ring overwritten {dump(s.get('overwritten'))}   Stream gaps {sample.gaps}"
-                     f"   Client evictions {sample.evicted}   |   Newest first")
+        if sample.selection:
+            lines.append("Retained incident events only   |   Newest first")
+        else:
+            lines.append(f"Ring overwritten {dump(s.get('overwritten'))}   Stream gaps {sample.gaps}"
+                         f"   Client evictions {sample.evicted}   |   Newest first")
         data = reversed(sample.events)
     elif view == "incidents":
         if sample.incident:
@@ -271,6 +366,8 @@ def render(sample, view, search=""):
             text = describe(row, view)
             lines.append(text if len(text) <= MAX_LINE else text[:MAX_LINE] + " ... [clipped]")
         total += 1
+    if sample.selection and total > MAX_LINES:
+        lines.append("PARTIAL display   Narrow the filter to see more rows.")
     lines.append(f"Showing {min(total, MAX_LINES)} of {total} matching rows")
     return "\n".join(lines)
 
@@ -402,6 +499,9 @@ def main(argv=None):
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--binary", type=Path, help="executable of the already running daemon")
     target.add_argument("--offline", type=Path, help="private incident export")
+    target.add_argument("--history", type=Path, nargs="+", help="ordered private O7 evidence files")
+    parser.add_argument("--revision", type=int, help="exact retained revision for --history")
+    parser.add_argument("--compare", type=int, help="earlier revision for --history overview")
     parser.add_argument("--view", choices=VIEWS, default="overview")
     parser.add_argument("--filter", default="", help="space-separated literal terms")
     parser.add_argument("--interval", type=int, choices=range(5,61), default=5, metavar="5..60")
@@ -414,7 +514,11 @@ def main(argv=None):
     action.add_argument("--export", action="store_true")
     args = parser.parse_args(argv)
     control = "export" if args.export else "mark" if args.mark else args.profile
-    if args.offline and (control or args.socket):
+    if (args.revision is not None or args.compare is not None) and not args.history:
+        parser.error("--revision and --compare require --history")
+    if args.compare is not None and args.view != "overview":
+        parser.error("--compare requires the overview view")
+    if (args.offline or args.history) and (control or args.socket):
         parser.error("offline mode is read-only")
     if args.export and not args.directory:
         parser.error("--export requires --directory")
@@ -427,17 +531,28 @@ def main(argv=None):
         if control:
             print(client.control(control, client.status()["session"], args.directory))
             return 0
-        current = client.fetch(args.view) if client else offline(args.offline)
+        retained = Retained(args.history) if args.history else None
+        if retained:
+            current = retained.select(args.revision, args.compare)
+        else:
+            current = client.fetch(args.view) if client else offline(args.offline)
         if args.ui:
             try:
                 from diagnostic_ui import Dashboard
             except ImportError:
                 parser.error("Textual unavailable. Use requirements-dashboard.txt for --ui")
             feed = Feed(client, args.socket) if args.socket else None
-            Dashboard(client, current, args.view, args.interval, args.filter, args.directory, feed).run()
+            Dashboard(client, current, args.view, args.interval, args.filter, args.directory, feed, retained).run()
         else:
             print(render(current, args.view, args.filter))
+            if retained and (current.selection["outcome"] != "retained"
+                             or current.comparison and current.comparison["outcome"] == "unobservable"):
+                return 1
     except ERRORS as exc:
+        if args.history:
+            print(f"History refused ({type(exc).__name__}). Check schema, identity, order and limits.",
+                  file=sys.stderr)
+            return 2
         reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith("attach failed: ") else type(exc).__name__
         print("Diagnostic request failed: " + reason, file=sys.stderr)
         return 1

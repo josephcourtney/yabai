@@ -97,3 +97,37 @@ ordinary dependency set skips the optional pilot. Tested client blobs
 were `9e5f75a01be088cf169a6bed2001db79cdf1c286` (CLI),
 `5ba4251871d6a901aeb091308565687b42058644` (UI) and
 `b1bde7337c09dd521360f6886fa04f5a92075a89` (tests).
+
+## Offline revision navigation and comparison
+
+The console also accepts ordered private [O7 evidence](o7-history.md) files. Keep terminal output private. This read-only mode opens no daemon or broker connection. The examples assume the named files contain revisions 120 and 124 from one session.
+
+```sh
+python3 scripts/diagnostic_console.py --history earlier.json later.json --revision 120 --view windows
+python3 scripts/diagnostic_console.py --history earlier.json later.json --compare 120 --revision 124
+uv run --no-project --isolated --with-requirements requirements-dashboard.txt \
+  python scripts/diagnostic_console.py --history earlier.json later.json --ui
+```
+
+| Key | Finite CLI | Action |
+| --- | --- | --- |
+| b, n | Choose a listed revision | Move backward or forward one retained checkpoint |
+| g | `--revision N` | Select an exact revision. The initial default is the latest retained revision. |
+| c | `--compare EARLIER` | Compare an earlier revision with the selected one in Overview. Enter on an empty prompt clears comparison. |
+
+Changing revision clears comparison. Comparison rows include focus, active Space, generation-aware window changes, changed views and changed BSP paths. Other views inspect the selected endpoint. The filter applies to rows and leaves warnings visible. An incident contributes events only at its anchored checkpoint. The simpler `--offline` mode still accepts a single incident export under its original contract.
+
+The console loads each file once. O7 checks the full chain on selection and validates local deltas. File count, permissions and canonical byte limits follow O7. Textual runs subsequent reconstruction in a single background worker. No history is persisted by this client. The retained revision list, gaps across the full chain, first observed structural issue, event loss and missing watermarks remain visible when applicable. A missing exact revision yields no snapshot. An endpoint comparison can cross a revision gap without explaining the intervening changes. Truncation, a topology epoch change or invalid tree links prevent structural comparison. The O7 comparison limit is 128 changes per category before the console's row limit.
+
+Finite `--history` returns 0 for a retained checkpoint or available endpoint comparison, 1 for a missing or truncated selection or unavailable comparison, and 2 for refused inputs. Event loss and structural issues are reported separately from checkpoint availability. These outcomes make no claim about current desktop state.
+
+### Verification of the offline integration
+
+At checkout `afda0d31` with this increment, 154 combined tests passed. They include two headless Textual pilots and an isolated Python `-S` console invocation with site packages disabled. The history tests used private synthetic records, including a delta, missing revisions, mixed sessions, repeated revisions, incomplete incidents, invalid trees and topology changes. No live daemon or desktop was used.
+
+```sh
+d=$(mktemp -d)
+UV_CACHE_DIR=.cache/uv uv run --no-project --isolated --with-requirements requirements-test.txt \
+  --with-requirements requirements-dashboard.txt python -m pytest --basetemp="$d/pytest" -q \
+  tests/test_diagnostic_{console,capture,stream,history,replay,images}.py
+```
