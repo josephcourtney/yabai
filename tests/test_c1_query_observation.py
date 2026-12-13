@@ -13,7 +13,7 @@ def test_query_observations(tmp_path):
     manifest = (src / "manifest.m").read_text()
     for unit, macro, value in (
         ("message.c", "space_manager_active_space", "fixture_active_space"),
-        ("window_manager.c", "space_window_list_for_connection", "fixture_list"),
+        ("window_manager.c", "space_read_windows", "fixture_list"),
         ("window.c", "proc_name", "fixture_name"),
     ):
         line = f'#include "{unit}"'

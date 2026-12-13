@@ -75,3 +75,78 @@
     }
     buf_free(g_window_manager.rules);
     g_window_manager.rules=NULL;
+
+    table_init(&g_window_manager.window,8,hash_wm,compare_wm);
+    struct application app = {.pid=81,.name=strdup("Editor")};
+    struct window win = {.id=123,.id_ptr=&win.id,.application=&app,
+                         .title=CFStringCreateMutableCopy(NULL,0,CFSTR("line\n雪"))};
+    table_add(&g_window_manager.window,&win.id,&win);
+    fixture_focus = &win;
+    fixture_id = win.id;
+    static const char broad[] = IPC_V2_TOKEN "\0query\0--windows\0id,pid,app,title,frame\0";
+    static const char by_display[] = IPC_V2_TOKEN "\0query\0--windows\0id\0--display\0";
+    static const char by_window[] = IPC_V2_TOKEN "\0query\0--windows\0id\0--window\0";
+    for (int i=0;i<4;++i) {
+        fd = i==0 ? submit(broad,sizeof broad) : i==1 ? submit(by_display,sizeof by_display) :
+             i==2 ? submit(by_window,sizeof by_window) : submit(restricted,sizeof restricted);
+        r = take();
+        assert(!r->id_query && !r->windows);
+        __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
+        message_request_execute(r);
+        response(fd,i==0 ? "\"title\":\"line\\n雪\"" : i==2 ? "{\n\t\"id\":123\n}\n" : expected);
+        assert(r->windows && !r->failure && r->reply[0]==(i==2 ? '{' : '['));
+        message_request_release(r);
+    }
+    fixture_complete = false;
+    fd = submit(restricted,sizeof restricted);
+    message_request_execute(take());
+    response(fd,"JSON reply unavailable");
+    fixture_complete = true;
+    fixture_count = 0;
+    fd = submit(by_display,sizeof by_display);
+    message_request_execute(take());
+    response(fd,"[]\n");
+    fixture_count = 1;
+    win.id_ptr = NULL;
+    fd = submit(broad,sizeof broad);
+    message_request_execute(take());
+    response(fd,"JSON reply unavailable");
+    win.id_ptr = &win.id;
+    fixture_focus = NULL;
+    fd = submit(by_window,sizeof by_window);
+    message_request_execute(take());
+    response(fd,"could not retrieve window details");
+
+    static const char plain[] = "query\0--windows\0id,app,title,is-grabbed\0";
+    g_mouse_state.window = &win;
+    fd = submit(plain,sizeof plain);
+    message_request_execute(take());
+    char window_bytes[256] = {0};
+    assert(ipc_recv(fd,window_bytes,sizeof window_bytes-1,ipc_now_ms()+2000)>0);
+    close(fd);
+    assert(!pthread_join(worker,NULL));
+    assert(strstr(window_bytes,"\"is-grabbed\":true") && strstr(window_bytes,"Editor"));
+    r = message_request_create();
+    assert(r);
+    r->completed = dispatch_semaphore_create(0);
+    r->body = calloc(sizeof plain+2,1);
+    memcpy(r->body,plain,sizeof plain);
+    r->deadline = ipc_now_ms()+2000;
+    __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
+    message_request_execute(r);
+    assert(r->windows && !r->reply && !r->failure);
+    g_mouse_state.window = NULL;
+    table_free(&g_window_manager.window);
+    g_window_manager.window = (struct table){0};
+    free(app.name);
+    CFRelease(win.title);
+    memset(&win,0,sizeof win);
+    g_temp_storage.used = g_temp_storage.size;
+    pthread_t formatter;
+    assert(!pthread_create(&formatter,NULL,format_snapshot,r));
+    assert(!pthread_join(formatter,NULL));
+    assert(!r->failure && strlen(window_bytes)==r->size && !memcmp(window_bytes,r->reply,r->size));
+    assert(!window_query_write(stdout,r->windows,0,true));
+    message_request_release(r);
+    ts_reset();
+    assert(!message_outstanding);

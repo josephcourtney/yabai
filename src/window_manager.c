@@ -101,57 +101,55 @@ static struct query_ids *query_ids_capture(enum query_id_kind kind, uint64_t dea
     return result;
 }
 
-void window_manager_query_windows_for_spaces(FILE *rsp, uint64_t *space_list, int space_count, uint64_t flags)
+// Selector resolution stays in the ordinary command parser. An empty list
+// requires positive inventory evidence, including filtered queries.
+static struct window_query *window_manager_capture_windows(enum window_query_scope scope, uint64_t id,
+                                                            uint64_t flags, uint64_t deadline)
 {
-    TIME_FUNCTION;
-
-    int window_count = 0;
-    uint32_t *window_list = space_window_list_for_connection(space_list, space_count, 0, &window_count, true);
-
-    fprintf(rsp, "[");
-    for (int i = 0; i < window_count; ++i) {
-        struct window *window = window_manager_find_window(&g_window_manager, window_list[i]);
-        if (window) window_serialize(rsp, window, flags); else window_nonax_serialize(rsp, window_list[i], flags);
-        if (i < window_count - 1) fprintf(rsp, ",");
-    }
-    fprintf(rsp, "]\n");
-}
-
-void window_manager_query_windows_for_display(FILE *rsp, uint32_t did, uint64_t flags)
-{
-    TIME_FUNCTION;
-
-    int space_count = 0;
-    uint64_t *space_list = display_space_list(did, &space_count);
-    window_manager_query_windows_for_spaces(rsp, space_list, space_count, flags);
-}
-
-void window_manager_query_windows_for_displays(FILE *rsp, uint64_t flags)
-{
-    TIME_FUNCTION;
-
-    int display_count = 0;
-    uint32_t *display_list = display_manager_active_display_list(&display_count);
-
-    int space_count = 0;
-    uint64_t *space_list = NULL;
-
-    for (int i = 0; i < display_count; ++i) {
-        int count;
-        uint64_t *list = display_space_list(display_list[i], &count);
-        if (!list) continue;
-
-        //
-        // NOTE(asmvik): display_space_list(..) uses a linear allocator,
-        // and so we only need to track the beginning of the first list along
-        // with the total number of spaces that have been allocated.
-        //
-
-        if (!space_list) space_list = list;
-        space_count += count;
+    if (ipc_now_ms()>=deadline || (scope!=WINDOW_QUERY_ALL && !id)) return NULL;
+    struct query_ids *all = NULL;
+    uint32_t single = (uint32_t)id, *ids = NULL;
+    int count = 0;
+    if (scope==WINDOW_QUERY_ALL) {
+        all = query_ids_capture(QUERY_IDS_WINDOWS,deadline);
+        if (!all) return NULL;
+        count = (int)all->count;
+    } else if (scope==WINDOW_QUERY_ONE) {
+        ids = &single;
+        count = 1;
+    } else {
+        int n = 1;
+        uint64_t *spaces = &id;
+        if (scope==WINDOW_QUERY_DISPLAY) {
+            size_t bytes = QUERY_IDS_MAX_SPACES*sizeof(uint64_t)+8;
+            if (g_temp_storage.used>g_temp_storage.size || bytes>g_temp_storage.size-g_temp_storage.used)
+                return NULL;
+            spaces = display_space_list((uint32_t)id,&n);
+            if (!spaces || n<=0 || n>QUERY_IDS_MAX_SPACES || ipc_now_ms()>=deadline) return NULL;
+        } else if (scope!=WINDOW_QUERY_SPACE) return NULL;
+        bool complete = false;
+        ids = space_read_windows(spaces,n,0,&count,true,&complete);
+        if (!complete || count<0 || (count && !ids)) return NULL;
     }
 
-    window_manager_query_windows_for_spaces(rsp, space_list, space_count, flags);
+    struct window_query *q = window_query_create(count,flags,scope==WINDOW_QUERY_ONE);
+    if (!q) goto fail;
+    for (int i=0; i<count; ++i) {
+        if (ipc_now_ms()>=deadline) goto fail;
+        uint32_t wid = all ? (uint32_t)all->values[i] : ids[i];
+        struct window *w = window_manager_find_window(&g_window_manager,wid);
+        if (!wid || (!w && scope==WINDOW_QUERY_ONE) ||
+            (w && (w->id!=wid || __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id)) ||
+            !window_query_collect(q,i,w,wid) ||
+            (w && __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id)) goto fail;
+    }
+    if (ipc_now_ms()>=deadline) goto fail;
+    free(all);
+    return q;
+fail:
+    free(all);
+    window_query_free(q);
+    return NULL;
 }
 
 bool window_manager_rule_matches_window(struct rule *rule, struct window *window, char *window_title, char *window_role, char *window_subrole)

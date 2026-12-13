@@ -31,7 +31,32 @@ static int fixture_mission_index(uint64_t sid)
 }
 #define display_manager_display_id_arrangement fixture_arrangement
 #define space_manager_mission_control_index fixture_mission_index
+static struct window *fixture_focus;
+static uint64_t fixture_spaces[] = {42,43};
+static int fixture_count = 1;
+static bool fixture_complete = true;
+static uint64_t *fixture_display_spaces(uint32_t did,int *count)
+{
+    assert(pthread_main_np() && did==77);
+    *count = 2;
+    return fixture_spaces;
+}
+static uint32_t *fixture_read_windows(uint64_t *spaces,int n,int cid,int *count,bool minimized,bool *complete)
+{
+    static uint32_t wid = 123;
+    assert(pthread_main_np() && !cid && minimized);
+    assert(n==(spaces==fixture_spaces ? 2 : 1) && *spaces==42);
+    *count = fixture_count;
+    *complete = fixture_complete;
+    return fixture_count ? &wid : NULL;
+}
+#define window_manager_focused_window(wm) fixture_focus
+#define display_manager_active_display_id() 77
+#define space_manager_active_space() 42
 #include "message.c"
+#undef window_manager_focused_window
+#undef display_manager_active_display_id
+#undef space_manager_active_space
 #undef display_manager_display_id_arrangement
 #undef space_manager_mission_control_index
 #undef query_ids_capture

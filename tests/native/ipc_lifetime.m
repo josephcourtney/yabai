@@ -53,7 +53,7 @@ static void response(int fd, const char *contains)
     assert(!pthread_join(worker, NULL));
 }
 
-static void *format_policy(void *arg)
+static void *format_snapshot(void *arg)
 {
     assert(!pthread_main_np());
     message_format_reply(arg);
@@ -114,7 +114,7 @@ static void test_policy_queries(void)
         memset(g_temp_storage.memory,0xaa,g_temp_storage.size);
         g_temp_storage.used=g_temp_storage.size;
         pthread_t writer;
-        assert(!pthread_create(&writer,NULL,format_policy,r));
+        assert(!pthread_create(&writer,NULL,format_snapshot,r));
         assert(!pthread_join(writer,NULL));
         assert(!r->failure && r->size==reference.size && !memcmp(r->reply,reference.reply,r->size));
         assert(!policy_write(stdout,r->list,0));

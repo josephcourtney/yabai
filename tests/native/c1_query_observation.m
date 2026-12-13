@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 static uint64_t fixture_active_space(void);
-static uint32_t *fixture_list(uint64_t *, int, int, int *, bool);
+static uint32_t *fixture_list(uint64_t *, int, int, int *, bool, bool *);
 static int fixture_name(int, void *, uint32_t);
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
@@ -17,13 +17,14 @@ enum failure {
 };
 static enum failure fault;
 static struct application app = {.pid=311, .name="Tracked"};
-static struct window tracked = {.id=41, .application=&app};
+static struct window tracked = {.id=41, .id_ptr=&tracked.id, .application=&app};
 static CGRect bounds;
 static unsigned owners, pids, names, frames, alphas, missed;
 
 static uint64_t fixture_active_space(void) { return 73; }
-static uint32_t *fixture_list(uint64_t *spaces, int n, int cid, int *count, bool minimized)
+static uint32_t *fixture_list(uint64_t *spaces, int n, int cid, int *count, bool minimized, bool *complete)
 {
+    *complete=true;
     assert(n == 1 && *spaces == 73 && cid == 0 && minimized);
     static uint32_t ids[] = {41,42};
     *count = 2;

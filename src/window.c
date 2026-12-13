@@ -181,639 +181,283 @@ static bool window_query_frame_valid(CGRect frame)
            frame.size.width >= 0 && frame.size.height >= 0 && !CGRectIsInfinite(frame);
 }
 
-void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
+// Values shared by direct inspection and worker replies. Variable text uses
+// one-based offsets, so growing storage cannot invalidate previously copied
+// rows. The only shared pointers are labels from immutable string tables.
+struct window_query_row {
+    uint32_t id, app, title, scratchpad, role, subrole;
+    int pid, display, space, level, sub_level, stack_index;
+    CGRect frame;
+    float opacity;
+    const char *layer, *sub_layer, *split, *child;
+    uint64_t booleans;
+};
+
+struct window_query {
+    uint64_t flags;
+    unsigned count;
+    bool single;
+    char *text;
+    size_t used, capacity, row_max;
+    struct window_query_row rows[];
+};
+
+static struct window_query *window_query_create(unsigned count, uint64_t flags, bool single)
 {
-    TIME_FUNCTION;
-
-    if (flags == 0x0) flags |= ~flags;
-
-    int connection = 0;
-    pid_t pid = 0;
-    CGRect frame = CGRectMake(NAN, NAN, NAN, NAN);
-    uint64_t sid;
-    int level;
-    int sub_level;
-
-    if (ts_json_failed) return;
-    if ((flags & (WINDOW_PROPERTY_PID | WINDOW_PROPERTY_APP)) &&
-        (SLSGetWindowOwner(g_connection, wid, &connection) != kCGErrorSuccess || !connection ||
-         SLSConnectionGetPID(connection, &pid) != kCGErrorSuccess || pid <= 0)) {
-        ts_json_failed = true;
-        return;
+    if (count>QUERY_IDS_MAX_WINDOWS || (single && count!=1)) return NULL;
+    struct window_query *q = calloc(1,sizeof *q + count*sizeof *q->rows);
+    if (q) {
+        q->flags = flags ? flags : UINT64_MAX;
+        q->count = count;
+        q->single = single;
     }
-    if ((flags & WINDOW_PROPERTY_FRAME) &&
-        (SLSGetWindowBounds(g_connection, wid, &frame) != kCGErrorSuccess || !window_query_frame_valid(frame))) {
-        ts_json_failed = true;
-        return;
-    }
-
-    if ((flags & WINDOW_PROPERTY_DISPLAY) ||
-        (flags & WINDOW_PROPERTY_SPACE) ||
-        (flags & WINDOW_PROPERTY_IS_FULLSCREEN)) {
-        sid = window_space(wid);
-    }
-
-    uint32_t parent_wid = 0;
-    bool need_parent = flags & WINDOW_PROPERTY_ROOT_WINDOW;
-    bool need_level = flags & (WINDOW_PROPERTY_LEVEL | WINDOW_PROPERTY_LAYER);
-    if ((need_parent || need_level) &&
-        !window_read_properties(wid, need_parent ? &parent_wid : NULL, need_level ? &level : NULL)) {
-        ts_json_failed = true;
-        return;
-    }
-
-    if ((flags & WINDOW_PROPERTY_SUB_LEVEL) ||
-        (flags & WINDOW_PROPERTY_SUB_LAYER)) {
-        sub_level = window_sub_level(wid);
-    }
-
-    bool did_output = false;
-    fprintf(rsp, "{\n");
-
-    if (flags & WINDOW_PROPERTY_ID) {
-        fprintf(rsp, "\t\"id\":%d", wid);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_PID) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"pid\":%d", pid);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_APP) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char process_name[PROC_PIDPATHINFO_MAXSIZE] = {0};
-        int length = proc_name(pid, process_name, sizeof process_name);
-        if (length <= 0 || (size_t)length >= sizeof process_name || !process_name[0]) {
-            ts_json_failed = true;
-            return;
-        }
-        process_name[length] = 0;
-        fprintf(rsp, "\t\"app\":\"%s\"", ts_json_text(process_name));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_TITLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char *title = window_property_title_ts(wid);
-        char *escaped_title = ts_string_escape(title);
-
-        fprintf(rsp, "\t\"title\":\"%s\"", escaped_title ? escaped_title : title);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SCRATCHPAD) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"scratchpad\":\"%s\"", "");
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_FRAME) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"frame\":{\n\t\t\"x\":%.4f,\n\t\t\"y\":%.4f,\n\t\t\"w\":%.4f,\n\t\t\"h\":%.4f\n\t}", frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_ROLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"role\":\"%s\"", "");
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUBROLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"subrole\":\"%s\"", "");
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_ROOT_WINDOW) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"root-window\":%s", json_bool(parent_wid == 0));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_DISPLAY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        int display = display_manager_display_id_arrangement(space_display_id(sid));
-        fprintf(rsp, "\t\"display\":%d", display);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SPACE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        int space = space_manager_mission_control_index(sid);
-        fprintf(rsp, "\t\"space\":%d", space);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_LEVEL) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"level\":%d", level);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUB_LEVEL) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"sub-level\":%d", sub_level);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_LAYER) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        const char *layer = window_layer(level);
-        fprintf(rsp, "\t\"layer\":\"%s\"", layer);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUB_LAYER) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        const char *sub_layer = window_layer(sub_level);
-        fprintf(rsp, "\t\"sub-layer\":\"%s\"", sub_layer);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_OPACITY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        float opacity = window_opacity(wid);
-        if (!isfinite(opacity)) { ts_json_failed = true; return; }
-        fprintf(rsp, "\t\"opacity\":%.4f", opacity);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SPLIT_TYPE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"split-type\":\"%s\"", window_node_split_str[0]);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SPLIT_CHILD) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"split-child\":\"%s\"", window_node_child_str[CHILD_NONE]);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_STACK_INDEX) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"stack-index\":%d", 0);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_CAN_MOVE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"can-move\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_CAN_RESIZE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"can-resize\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_FOCUS) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-focus\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_SHADOW) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-shadow\":%s", json_bool(window_shadow(wid)));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_PARENT_ZOOM) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-parent-zoom\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_FULLSCREEN_ZOOM) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-fullscreen-zoom\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_AX_REFERENCE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-ax-reference\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_FULLSCREEN) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        bool is_fullscreen = space_is_fullscreen(sid);
-        fprintf(rsp, "\t\"is-native-fullscreen\":%s", json_bool(is_fullscreen));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_VISIBLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-visible\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_MINIMIZED) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-minimized\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_HIDDEN) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-hidden\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_FLOATING) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-floating\":%s", json_bool(false));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_STICKY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        bool is_sticky = window_is_sticky(wid);
-        fprintf(rsp, "\t\"is-sticky\":%s", json_bool(is_sticky));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_GRABBED) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-grabbed\":%s", json_bool(false));
-    }
-
-    fprintf(rsp, "\n}");
+    return q;
 }
 
-static void window_serialize_row(FILE *rsp, struct window *window, uint64_t flags)
+static void window_query_free(struct window_query *q)
 {
-    if (flags == 0x0) flags |= ~flags;
+    if (q) free(q->text);
+    free(q);
+}
 
-    if (ts_json_failed) return;
-    if ((flags & WINDOW_PROPERTY_FRAME) && !window_query_frame_valid(window->frame)) {
-        ts_json_failed = true;
-        return;
+static char *window_query_reserve(struct window_query *q, size_t bytes, uint32_t *offset)
+{
+    if (bytes >= IPC_REPLY_LIMIT-q->used) return NULL;
+    size_t needed = q->used+bytes+1;
+    if (needed>q->capacity) {
+        size_t capacity = q->capacity ? q->capacity : 256;
+        while (capacity<needed) capacity*=2;
+        char *buffer = realloc(q->text,capacity);
+        if (!buffer) return NULL;
+        q->text = buffer;
+        q->capacity = capacity;
     }
+    *offset = (uint32_t)q->used+1;
+    char *dst = q->text+q->used;
+    dst[bytes] = 0;
+    q->used = needed;
+    return dst;
+}
 
-    uint64_t sid;
-    int level;
-    int sub_level;
-    struct view *view;
-    struct window_node *node;
-    bool is_minimized;
-    bool is_sticky;
+static bool window_query_copy(struct window_query *q, const char *s, uint32_t *offset)
+{
+    if (!s || !*s) return true;
+    size_t n = strnlen(s,IPC_REPLY_LIMIT-q->used);
+    char *dst = window_query_reserve(q,n,offset);
+    if (!dst) return false;
+    memcpy(dst,s,n);
+    return true;
+}
 
-    if ((flags & WINDOW_PROPERTY_DISPLAY) ||
-        (flags & WINDOW_PROPERTY_SPACE) ||
-        (flags & WINDOW_PROPERTY_IS_VISIBLE)) {
-        sid = window_space(window->id);
+static bool window_query_string(struct window_query *q, CFStringRef string, uint32_t *offset)
+{
+    if (!string) return true;
+    if (CFGetTypeID(string)!=CFStringGetTypeID()) return false;
+    CFIndex n = CFStringGetLength(string), bytes = 0;
+    if (!n) return true;
+    if (n<0 || (size_t)n>=IPC_REPLY_LIMIT-q->used) return false;
+    CFRange range = CFRangeMake(0,n);
+    if (CFStringGetBytes(string,range,kCFStringEncodingUTF8,0,false,NULL,0,&bytes)!=n || bytes<=0) return false;
+    char *dst = window_query_reserve(q,(size_t)bytes,offset);
+    CFIndex written = 0;
+    return dst && CFStringGetBytes(string,range,kCFStringEncodingUTF8,0,false,
+                                  (UInt8 *)dst,bytes,&written)==n &&
+           written==bytes && !memchr(dst,0,(size_t)bytes);
+}
+
+static bool window_query_collect(struct window_query *q, unsigned index, struct window *w, uint32_t wid)
+{
+    struct window_query_row *row = &q->rows[index];
+    uint64_t flags = q->flags;
+    size_t start = q->used;
+    row->id = wid;
+    if (flags & (WINDOW_PROPERTY_PID|WINDOW_PROPERTY_APP)) {
+        if (w) {
+            if (!w->application) return false;
+            row->pid = w->application->pid;
+            if ((flags & WINDOW_PROPERTY_APP) && !window_query_copy(q,w->application->name,&row->app)) return false;
+        } else {
+            int connection = 0;
+            if (SLSGetWindowOwner(g_connection,wid,&connection)!=kCGErrorSuccess || !connection ||
+                SLSConnectionGetPID(connection,&row->pid)!=kCGErrorSuccess || row->pid<=0) return false;
+            if (flags & WINDOW_PROPERTY_APP) {
+                char name[PROC_PIDPATHINFO_MAXSIZE] = {0};
+                int n = proc_name(row->pid,name,sizeof name);
+                if (n<=0 || (size_t)n>=sizeof name || !name[0]) return false;
+                name[n] = 0;
+                if (!window_query_copy(q,name,&row->app)) return false;
+            }
+        }
     }
-
-    if ((flags & (WINDOW_PROPERTY_LEVEL | WINDOW_PROPERTY_LAYER)) &&
-        !window_read_properties(window->id, NULL, &level)) {
-        ts_json_failed = true;
-        return;
-    }
-
-    if ((flags & WINDOW_PROPERTY_SUB_LEVEL) ||
-        (flags & WINDOW_PROPERTY_SUB_LAYER)) {
-        sub_level = window_sub_level(window->id);
-    }
-
-    if ((flags & WINDOW_PROPERTY_SPLIT_TYPE) ||
-        (flags & WINDOW_PROPERTY_SPLIT_CHILD) ||
-        (flags & WINDOW_PROPERTY_STACK_INDEX) ||
-        (flags & WINDOW_PROPERTY_HAS_PARENT_ZOOM) ||
-        (flags & WINDOW_PROPERTY_HAS_FULLSCREEN_ZOOM)) {
-        view = window_manager_find_managed_window(&g_window_manager, window);
-        node = view ? view_find_window_node(view, window->id) : NULL;
-    }
-
-    if ((flags & WINDOW_PROPERTY_IS_VISIBLE) ||
-        (flags & WINDOW_PROPERTY_IS_MINIMIZED)) {
-        is_minimized = window_check_flag(window, WINDOW_MINIMIZE);
-    }
-
-    if ((flags & WINDOW_PROPERTY_IS_VISIBLE) ||
-        (flags & WINDOW_PROPERTY_IS_STICKY)) {
-        is_sticky = window_check_flag(window, WINDOW_STICKY) || window_is_sticky(window->id);
-    }
-
-    bool did_output = false;
-    fprintf(rsp, "{\n");
-
-    if (flags & WINDOW_PROPERTY_ID) {
-        fprintf(rsp, "\t\"id\":%d", window->id);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_PID) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"pid\":%d", window->application->pid);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_APP) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char *app = window->application->name;
-        char *escaped_app = ts_string_escape(app);
-
-        fprintf(rsp, "\t\"app\":\"%s\"", escaped_app ? escaped_app : app);
-        did_output = true;
-    }
-
     if (flags & WINDOW_PROPERTY_TITLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char *title = window_title_ts(window);
-        char *escaped_title = ts_string_escape(title);
-
-        fprintf(rsp, "\t\"title\":\"%s\"", escaped_title ? escaped_title : title);
-        did_output = true;
+        if (w) {
+            if (!window_query_string(q,w->title,&row->title)) return false;
+        } else {
+            CFTypeRef value = NULL;
+            CGError status = SLSCopyWindowProperty(g_connection,wid,CFSTR("kCGSWindowTitle"),&value);
+            bool valid = status==kCGErrorSuccess && window_query_string(q,value,&row->title);
+            if (value) CFRelease(value);
+            if (!valid) return false;
+        }
     }
-
-    if (flags & WINDOW_PROPERTY_SCRATCHPAD) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"scratchpad\":\"%s\"", ts_json_text(window->scratchpad));
-        did_output = true;
-    }
-
+    if (w && (flags & WINDOW_PROPERTY_SCRATCHPAD) && !window_query_copy(q,w->scratchpad,&row->scratchpad)) return false;
+    if (w && (flags & WINDOW_PROPERTY_ROLE) && !window_query_string(q,w->role,&row->role)) return false;
+    if (w && (flags & WINDOW_PROPERTY_SUBROLE) && !window_query_string(q,w->subrole,&row->subrole)) return false;
+    if (q->used-start > q->row_max) q->row_max = q->used-start;
     if (flags & WINDOW_PROPERTY_FRAME) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"frame\":{\n\t\t\"x\":%.4f,\n\t\t\"y\":%.4f,\n\t\t\"w\":%.4f,\n\t\t\"h\":%.4f\n\t}", window->frame.origin.x, window->frame.origin.y, window->frame.size.width, window->frame.size.height);
-        did_output = true;
+        row->frame = w ? w->frame : CGRectMake(NAN,NAN,NAN,NAN);
+        if ((!w && SLSGetWindowBounds(g_connection,wid,&row->frame)!=kCGErrorSuccess) ||
+            !window_query_frame_valid(row->frame)) return false;
     }
 
-    if (flags & WINDOW_PROPERTY_ROLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char *role = window_role_ts(window);
-        fprintf(rsp, "\t\"role\":\"%s\"", ts_json_text(role));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUBROLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        char *subrole = window_subrole_ts(window);
-        fprintf(rsp, "\t\"subrole\":\"%s\"", ts_json_text(subrole));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_ROOT_WINDOW) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"root-window\":%s", json_bool(window->is_root));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_DISPLAY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        int display = display_manager_display_id_arrangement(space_display_id(sid));
-        fprintf(rsp, "\t\"display\":%d", display);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SPACE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        int space = space_manager_mission_control_index(sid);
-        fprintf(rsp, "\t\"space\":%d", space);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_LEVEL) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"level\":%d", level);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUB_LEVEL) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"sub-level\":%d", sub_level);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_LAYER) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        const char *layer = window_layer(level);
-        fprintf(rsp, "\t\"layer\":\"%s\"", layer);
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_SUB_LAYER) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        const char *sub_layer = window_layer(sub_level);
-        fprintf(rsp, "\t\"sub-layer\":\"%s\"", sub_layer);
-        did_output = true;
-    }
-
+    uint64_t sid = 0;
+    if (flags & (WINDOW_PROPERTY_DISPLAY|WINDOW_PROPERTY_SPACE|(w ? WINDOW_PROPERTY_IS_VISIBLE : WINDOW_PROPERTY_IS_FULLSCREEN)))
+        sid = window_space(wid);
+    if (flags & WINDOW_PROPERTY_DISPLAY) row->display = display_manager_display_id_arrangement(space_display_id(sid));
+    if (flags & WINDOW_PROPERTY_SPACE) row->space = space_manager_mission_control_index(sid);
+    uint32_t parent = 0;
+    bool need_parent = !w && (flags & WINDOW_PROPERTY_ROOT_WINDOW);
+    bool need_level = flags & (WINDOW_PROPERTY_LEVEL|WINDOW_PROPERTY_LAYER);
+    if ((need_parent || need_level) &&
+        !window_read_properties(wid,need_parent ? &parent : NULL,need_level ? &row->level : NULL)) return false;
+    if (flags & (WINDOW_PROPERTY_SUB_LEVEL|WINDOW_PROPERTY_SUB_LAYER)) row->sub_level = window_sub_level(wid);
+    if (flags & WINDOW_PROPERTY_LAYER) row->layer = window_layer(row->level);
+    if (flags & WINDOW_PROPERTY_SUB_LAYER) row->sub_layer = window_layer(row->sub_level);
     if (flags & WINDOW_PROPERTY_OPACITY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        float opacity = window_opacity(window->id);
-        if (!isfinite(opacity)) { ts_json_failed = true; return; }
-        fprintf(rsp, "\t\"opacity\":%.4f", opacity);
-        did_output = true;
+        row->opacity = window_opacity(wid);
+        if (!isfinite(row->opacity)) return false;
     }
 
-    if (flags & WINDOW_PROPERTY_SPLIT_TYPE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"split-type\":\"%s\"", window_node_split_str[node && node->parent ? node->parent->split : 0]);
-        did_output = true;
+    if (flags & (WINDOW_PROPERTY_SPLIT_TYPE|WINDOW_PROPERTY_SPLIT_CHILD|WINDOW_PROPERTY_STACK_INDEX|
+                 WINDOW_PROPERTY_HAS_PARENT_ZOOM|WINDOW_PROPERTY_HAS_FULLSCREEN_ZOOM)) {
+        struct view *view = w ? window_manager_find_managed_window(&g_window_manager,w) : NULL;
+        struct window_node *node = view ? view_find_window_node(view,wid) : NULL;
+        unsigned split = node && node->parent ? node->parent->split : 0;
+        if (split >= array_count(window_node_split_str)) return false;
+        row->split = window_node_split_str[split];
+        row->child = window_node_child_str[node ? (window_node_is_left_child(node) ? CHILD_FIRST : CHILD_SECOND) : CHILD_NONE];
+        if ((flags & WINDOW_PROPERTY_STACK_INDEX) && node && node->window_count>1)
+            row->stack_index = window_node_index_of_window(node,wid)+1;
+        if (node && node->zoom) {
+            if (node->zoom==node->parent) row->booleans |= WINDOW_PROPERTY_HAS_PARENT_ZOOM;
+            if (node->zoom==view->root) row->booleans |= WINDOW_PROPERTY_HAS_FULLSCREEN_ZOOM;
+        }
     }
-
-    if (flags & WINDOW_PROPERTY_SPLIT_CHILD) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"split-child\":\"%s\"", window_node_child_str[node ? window_node_is_left_child(node) ? CHILD_FIRST : CHILD_SECOND : CHILD_NONE]);
-        did_output = true;
+    if (w ? w->is_root : !parent) row->booleans |= WINDOW_PROPERTY_ROOT_WINDOW;
+    if ((flags & WINDOW_PROPERTY_HAS_SHADOW) && window_shadow(wid)) row->booleans |= WINDOW_PROPERTY_HAS_SHADOW;
+    bool sticky = false;
+    if ((flags & WINDOW_PROPERTY_IS_STICKY) || (w && (flags & WINDOW_PROPERTY_IS_VISIBLE)))
+        sticky = (w && window_check_flag(w,WINDOW_STICKY)) || window_is_sticky(wid);
+    if (sticky) row->booleans |= WINDOW_PROPERTY_IS_STICKY;
+    if (!w) {
+        if ((flags & WINDOW_PROPERTY_IS_FULLSCREEN) && space_is_fullscreen(sid)) row->booleans |= WINDOW_PROPERTY_IS_FULLSCREEN;
+        return true;
     }
-
-    if (flags & WINDOW_PROPERTY_STACK_INDEX) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        int stack_index = node && node->window_count > 1 ? window_node_index_of_window(node, window->id)+1 : 0;
-        fprintf(rsp, "\t\"stack-index\":%d", stack_index);
-        did_output = true;
+    row->booleans |= WINDOW_PROPERTY_HAS_AX_REFERENCE;
+    if (window_can_move(w)) row->booleans |= WINDOW_PROPERTY_CAN_MOVE;
+    if (window_can_resize(w)) row->booleans |= WINDOW_PROPERTY_CAN_RESIZE;
+    if (wid==g_window_manager.focused_window_id) row->booleans |= WINDOW_PROPERTY_HAS_FOCUS;
+    if (window_check_flag(w,WINDOW_FULLSCREEN)) row->booleans |= WINDOW_PROPERTY_IS_FULLSCREEN;
+    if (window_check_flag(w,WINDOW_MINIMIZE)) row->booleans |= WINDOW_PROPERTY_IS_MINIMIZED;
+    if (window_check_flag(w,WINDOW_FLOAT)) row->booleans |= WINDOW_PROPERTY_IS_FLOATING;
+    if ((flags & WINDOW_PROPERTY_IS_GRABBED) && w==g_mouse_state.window) row->booleans |= WINDOW_PROPERTY_IS_GRABBED;
+    if (flags & (WINDOW_PROPERTY_IS_VISIBLE|WINDOW_PROPERTY_IS_HIDDEN)) {
+        if (!w->application) return false;
+        if (w->application->is_hidden) row->booleans |= WINDOW_PROPERTY_IS_HIDDEN;
+        if (flags & WINDOW_PROPERTY_IS_VISIBLE) {
+            uint8_t ordered = 0;
+            if (SLSWindowIsOrderedIn(g_connection,wid,&ordered)!=kCGErrorSuccess) return false;
+            if (ordered && !(row->booleans & (WINDOW_PROPERTY_IS_MINIMIZED|WINDOW_PROPERTY_IS_HIDDEN)) &&
+                (sticky || space_is_visible(sid))) row->booleans |= WINDOW_PROPERTY_IS_VISIBLE;
+        }
     }
+    return true;
+}
 
-    if (flags & WINDOW_PROPERTY_CAN_MOVE) {
-        if (did_output) fprintf(rsp, ",\n");
+static const char *window_query_text(const struct window_query *q, uint32_t offset, struct json_scratch *scratch)
+{
+    return offset ? json_text(q->text+(offset-1),scratch) : "";
+}
 
-        fprintf(rsp, "\t\"can-move\":%s", json_bool(window_can_move(window)));
-        did_output = true;
+static bool window_query_write_row(FILE *rsp, const struct window_query *q, const struct window_query_row *r,
+                                   struct json_scratch *scratch)
+{
+    _Static_assert(array_count(window_property_val)==33, "review serializer for new window properties");
+    bool comma = false;
+    scratch->used = 0;
+    if (fputs("{\n",rsp)<0) return false;
+    for (int i=0; i<array_count(window_property_val); ++i) {
+        uint64_t key = window_property_val[i];
+        if (!(q->flags & key)) continue;
+        if (fprintf(rsp,"%s\t\"%s\":",comma ? ",\n" : "",window_property_str[i])<0) return false;
+        comma = true;
+        const char *text = NULL;
+        switch (key) {
+        case WINDOW_PROPERTY_ID: fprintf(rsp,"%d",(int32_t)r->id); break;
+        case WINDOW_PROPERTY_PID: fprintf(rsp,"%d",r->pid); break;
+        case WINDOW_PROPERTY_APP: text=window_query_text(q,r->app,scratch); break;
+        case WINDOW_PROPERTY_TITLE: text=window_query_text(q,r->title,scratch); break;
+        case WINDOW_PROPERTY_SCRATCHPAD: text=window_query_text(q,r->scratchpad,scratch); break;
+        case WINDOW_PROPERTY_ROLE: text=window_query_text(q,r->role,scratch); break;
+        case WINDOW_PROPERTY_SUBROLE: text=window_query_text(q,r->subrole,scratch); break;
+        case WINDOW_PROPERTY_FRAME:
+            fprintf(rsp,"{\n\t\t\"x\":%.4f,\n\t\t\"y\":%.4f,\n\t\t\"w\":%.4f,\n\t\t\"h\":%.4f\n\t}",
+                    r->frame.origin.x,r->frame.origin.y,r->frame.size.width,r->frame.size.height);
+            break;
+        case WINDOW_PROPERTY_DISPLAY: fprintf(rsp,"%d",r->display); break;
+        case WINDOW_PROPERTY_SPACE: fprintf(rsp,"%d",r->space); break;
+        case WINDOW_PROPERTY_LEVEL: fprintf(rsp,"%d",r->level); break;
+        case WINDOW_PROPERTY_SUB_LEVEL: fprintf(rsp,"%d",r->sub_level); break;
+        case WINDOW_PROPERTY_LAYER: text=r->layer; break;
+        case WINDOW_PROPERTY_SUB_LAYER: text=r->sub_layer; break;
+        case WINDOW_PROPERTY_OPACITY: fprintf(rsp,"%.4f",r->opacity); break;
+        case WINDOW_PROPERTY_SPLIT_TYPE: text=r->split; break;
+        case WINDOW_PROPERTY_SPLIT_CHILD: text=r->child; break;
+        case WINDOW_PROPERTY_STACK_INDEX: fprintf(rsp,"%d",r->stack_index); break;
+        default: fputs(json_bool(r->booleans & key),rsp); break;
+        }
+        if (text) fprintf(rsp,"\"%s\"",text);
+        if (ts_json_failed || ferror(rsp)) return false;
     }
+    return fputs("\n}",rsp)>=0;
+}
 
-    if (flags & WINDOW_PROPERTY_CAN_RESIZE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"can-resize\":%s", json_bool(window_can_resize(window)));
-        did_output = true;
+static bool window_query_write(FILE *rsp, const struct window_query *q, uint64_t deadline, bool newline)
+{
+    if (!q || ipc_now_ms()>=deadline) return false;
+    struct json_scratch scratch = {.capacity=min(q->row_max*6,IPC_REPLY_LIMIT)};
+    if (scratch.capacity && !(scratch.memory=malloc(scratch.capacity))) return false;
+    bool ok = q->single || fputc('[',rsp)!=EOF;
+    for (unsigned i=0; ok && i<q->count; ++i) {
+        ok = ipc_now_ms()<deadline && (!i || fputc(',',rsp)!=EOF) &&
+             window_query_write_row(rsp,q,&q->rows[i],&scratch);
     }
+    free(scratch.memory);
+    return ok && (q->single || fputc(']',rsp)!=EOF) && (!newline || fputc('\n',rsp)!=EOF) &&
+           !ferror(rsp) && ipc_now_ms()<deadline;
+}
 
-    if (flags & WINDOW_PROPERTY_HAS_FOCUS) {
-        if (did_output) fprintf(rsp, ",\n");
+static void window_write_direct(FILE *rsp, struct window *w, uint32_t wid, uint64_t flags)
+{
+    if (ts_json_failed) return;
+    struct window_query *q = window_query_create(1,flags,true);
+    if (!q || !window_query_collect(q,0,w,wid) || !window_query_write(rsp,q,UINT64_MAX,false))
+        ts_json_failed = true;
+    window_query_free(q);
+}
 
-        fprintf(rsp, "\t\"has-focus\":%s", json_bool(window->id == g_window_manager.focused_window_id));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_SHADOW) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-shadow\":%s", json_bool(window_shadow(window->id)));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_PARENT_ZOOM) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        bool zoom_parent = node && node->zoom && node->zoom == node->parent;
-        fprintf(rsp, "\t\"has-parent-zoom\":%s", json_bool(zoom_parent));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_FULLSCREEN_ZOOM) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        bool zoom_fullscreen = node && node->zoom && node->zoom == view->root;
-        fprintf(rsp, "\t\"has-fullscreen-zoom\":%s", json_bool(zoom_fullscreen));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_HAS_AX_REFERENCE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"has-ax-reference\":%s", json_bool(true));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_FULLSCREEN) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-native-fullscreen\":%s", json_bool(window_check_flag(window, WINDOW_FULLSCREEN)));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_VISIBLE) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        uint8_t ordered_in = 0;
-        SLSWindowIsOrderedIn(g_connection, window->id, &ordered_in);
-
-        bool visible = ordered_in && !is_minimized && !window->application->is_hidden && (is_sticky || space_is_visible(sid));
-        fprintf(rsp, "\t\"is-visible\":%s", json_bool(visible));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_MINIMIZED) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-minimized\":%s", json_bool(is_minimized));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_HIDDEN) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-hidden\":%s", json_bool(window->application->is_hidden));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_FLOATING) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-floating\":%s", json_bool(window_check_flag(window, WINDOW_FLOAT)));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_STICKY) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        fprintf(rsp, "\t\"is-sticky\":%s", json_bool(is_sticky));
-        did_output = true;
-    }
-
-    if (flags & WINDOW_PROPERTY_IS_GRABBED) {
-        if (did_output) fprintf(rsp, ",\n");
-
-        bool grabbed = window == g_mouse_state.window;
-        fprintf(rsp, "\t\"is-grabbed\":%s", json_bool(grabbed));
-    }
-
-    fprintf(rsp, "\n}");
+void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
+{
+    window_write_direct(rsp,NULL,wid,flags);
 }
 
 void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
 {
     TIME_FUNCTION;
-
-    // Verbose registration logs share the owner thread, but their observations
-    // are independent of any in-progress command reply.
-    if (rsp == stdout) {
-        bool previous = ts_json_failed;
-        ts_json_failed = false;
-        window_serialize_row(rsp, window, flags);
-        ts_json_failed = previous;
-    } else {
-        window_serialize_row(rsp, window, flags);
-    }
-}
-
-char *window_property_title_ts(uint32_t wid)
-{
-    CFTypeRef value = NULL;
-    SLSCopyWindowProperty(g_connection, wid, CFSTR("kCGSWindowTitle"), &value);
-    if (!value) return ts_string_copy("");
-
-    char *result = ts_cfstring_copy(value);
-    CFRelease(value);
-    return result;
+    bool previous = ts_json_failed;
+    if (rsp==stdout) ts_json_failed = false;
+    window_write_direct(rsp,window,window->id,flags);
+    if (rsp==stdout) ts_json_failed = previous;
 }
 
 char *window_title_ts(struct window *window)

@@ -3136,7 +3136,8 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
     }
 }
 
-static void handle_domain_query(FILE *rsp, struct token domain, char *message)
+static void handle_domain_query(FILE *rsp, struct token domain, char *message,
+                                struct window_query **windows, uint64_t deadline)
 {
     TIME_FUNCTION;
 
@@ -3264,6 +3265,8 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
         struct properties properties = parse_properties(rsp, get_token(&message), window_property_val, window_property_str, array_count(window_property_str));
         if (properties.did_error) return;
 
+        enum window_query_scope scope = WINDOW_QUERY_ALL;
+        uint64_t id = 0;
         struct token option = properties.did_parse ? get_token(&message) : properties.token;
         if (token_equals(option, ARGUMENT_QUERY_DISPLAY)) {
             uint32_t acting_did = display_manager_active_display_id();
@@ -3277,7 +3280,8 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
                 }
             }
 
-            window_manager_query_windows_for_display(rsp, acting_did, properties.flags);
+            scope = WINDOW_QUERY_DISPLAY;
+            id = acting_did;
         } else if (token_equals(option, ARGUMENT_QUERY_SPACE)) {
             uint64_t acting_sid = space_manager_active_space();
             struct selector selector = parse_space_selector(rsp, &message, acting_sid, true);
@@ -3290,7 +3294,8 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
                 }
             }
 
-            window_manager_query_windows_for_spaces(rsp, &acting_sid, 1, properties.flags);
+            scope = WINDOW_QUERY_SPACE;
+            id = acting_sid;
         } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
             struct window *acting_window = window_manager_focused_window(&g_window_manager);
             struct selector selector = parse_window_selector(rsp, &message, acting_window, true);
@@ -3304,15 +3309,24 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
             }
 
             if (acting_window) {
-                window_serialize(rsp, acting_window, properties.flags);
-                fprintf(rsp, "\n");
+                scope = WINDOW_QUERY_ONE;
+                id = acting_window->id;
             } else {
                 daemon_fail(rsp, "could not retrieve window details.\n");
+                return;
             }
         } else if (token_is_valid(option)) {
             daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);
+            return;
+        }
+        struct window_query *result = window_manager_capture_windows(scope,id,properties.flags,deadline);
+        if (!result) {
+            ts_json_failed = true;
+        } else if (windows) {
+            *windows = result;
         } else {
-            window_manager_query_windows_for_displays(rsp, properties.flags);
+            if (!window_query_write(rsp,result,deadline,true)) ts_json_failed = true;
+            window_query_free(result);
         }
     } else {
         daemon_fail(rsp, "unknown command '%.*s' for domain '%.*s'\n", command.length, command.text, domain.length, domain.text);
@@ -3737,7 +3751,7 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)
     }
 }
 
-void handle_message(FILE *rsp, char *message)
+static void message_dispatch(FILE *rsp, char *message, struct window_query **windows, uint64_t deadline)
 {
     struct token domain = get_token(&message);
     if (token_equals(domain, "diagnostics")) {
@@ -3751,7 +3765,7 @@ void handle_message(FILE *rsp, char *message)
     } else if (token_equals(domain, DOMAIN_WINDOW)) {
         handle_domain_window(rsp, domain, message);
     } else if (token_equals(domain, DOMAIN_QUERY)) {
-        handle_domain_query(rsp, domain, message);
+        handle_domain_query(rsp, domain, message, windows, deadline);
     } else if (token_equals(domain, DOMAIN_RULE)) {
         handle_domain_rule(rsp, domain, message);
     } else if (token_equals(domain, DOMAIN_SIGNAL)) {
@@ -3759,6 +3773,11 @@ void handle_message(FILE *rsp, char *message)
     } else {
         daemon_fail(rsp, "unknown domain '%.*s'\n", domain.length, domain.text);
     }
+}
+
+void handle_message(FILE *rsp, char *message)
+{
+    message_dispatch(rsp,message,NULL,UINT64_MAX);
 }
 
 // At most four admitted requests, including timed-out requests still
@@ -3798,6 +3817,7 @@ struct message_request {
     struct query_ids *ids;
     enum policy_kind policy;
     struct policy_list *list;
+    struct window_query *windows;
     struct diag_status *status;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
@@ -3853,6 +3873,7 @@ static void message_request_release(struct message_request *r)
     if (r->completed) dispatch_release(r->completed);
     free(r->ids);
     policy_list_free(r->list);
+    window_query_free(r->windows);
     free(r->snapshot);
     free(r->status);
     free(r->history);
@@ -3879,13 +3900,19 @@ static void message_format_reply(struct message_request *r)
     } else if (r->policy) {
         if (!policy_write(rsp,r->list,r->deadline))
             r->failure = FAILURE_MESSAGE "policy list reply unavailable\n";
+    } else if (r->windows) {
+        ts_json_failed = false;
+        if (!window_query_write(rsp,r->windows,r->deadline,true))
+            r->failure = FAILURE_MESSAGE "window query reply unavailable\n";
     } else if (r->status) diag_status_write(rsp,r->status);
     else if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
     else if (r->report) diag_report_write(rsp,r->report);
     else {
         ts_json_failed = false;
-        handle_message(rsp, r->body + r->prefix);
+        // Only a queued request has a worker to receive an immutable result.
+        if (r->completed) message_dispatch(rsp,r->body+r->prefix,&r->windows,r->deadline);
+        else handle_message(rsp,r->body+r->prefix);
         if (ts_json_failed) r->failure = FAILURE_MESSAGE "JSON reply unavailable\n";
     }
     if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
@@ -4046,7 +4073,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->id_query || r->policy || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
+    if ((r->id_query || r->policy || r->windows || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

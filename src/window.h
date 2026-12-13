@@ -184,9 +184,14 @@ uint32_t window_display_id(uint32_t wid);
 uint64_t window_space(uint32_t wid);
 uint64_t window_single_space(uint32_t wid);
 uint64_t *window_space_list(uint32_t wid, int *count);
-void window_unknown_serialize(FILE *rsp, uint32_t wid, uint64_t flags);
+enum window_query_scope { WINDOW_QUERY_ALL, WINDOW_QUERY_DISPLAY, WINDOW_QUERY_SPACE, WINDOW_QUERY_ONE };
+struct window_query;
+static struct window_query *window_manager_capture_windows(enum window_query_scope scope, uint64_t id,
+                                                            uint64_t flags, uint64_t deadline);
+static bool window_query_write(FILE *rsp, const struct window_query *q, uint64_t deadline, bool newline);
+static void window_query_free(struct window_query *q);
+void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags);
 void window_serialize(FILE *rsp, struct window *window, uint64_t flags);
-char *window_property_title_ts(uint32_t wid);
 char *window_title_ts(struct window *window);
 CFStringRef window_title(struct window *window);
 bool window_shadow(uint32_t wid);

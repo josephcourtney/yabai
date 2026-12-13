@@ -116,6 +116,48 @@ uint64_t fixture_tags(CFTypeRef it) { return 1; }
 uint64_t fixture_attributes(CFTypeRef it) { return 2; }
 int fixture_level(CFTypeRef it) { return 0; }
 
+// Original traversal from abc5af27, retained solely as an independent
+// compatibility reference for the checked all-display inventory.
+static void window_manager_query_windows_for_spaces(FILE *rsp, uint64_t *space_list, int space_count, uint64_t flags)
+{
+    int window_count = 0;
+    uint32_t *window_list = space_window_list_for_connection(space_list, space_count, 0, &window_count, true);
+
+    fprintf(rsp, "[");
+    for (int i = 0; i < window_count; ++i) {
+        struct window *window = window_manager_find_window(&g_window_manager, window_list[i]);
+        if (window) window_serialize(rsp, window, flags); else window_nonax_serialize(rsp, window_list[i], flags);
+        if (i < window_count - 1) fprintf(rsp, ",");
+    }
+    fprintf(rsp, "]\n");
+}
+
+static void window_manager_query_windows_for_displays(FILE *rsp, uint64_t flags)
+{
+    int display_count = 0;
+    uint32_t *display_list = display_manager_active_display_list(&display_count);
+
+    int space_count = 0;
+    uint64_t *space_list = NULL;
+
+    for (int i = 0; i < display_count; ++i) {
+        int count;
+        uint64_t *list = display_space_list(display_list[i], &count);
+        if (!list) continue;
+
+        //
+        // NOTE(asmvik): display_space_list(..) uses a linear allocator,
+        // and so we only need to track the beginning of the first list along
+        // with the total number of spaces that have been allocated.
+        //
+
+        if (!space_list) space_list = list;
+        space_count += count;
+    }
+
+    window_manager_query_windows_for_spaces(rsp, space_list, space_count, flags);
+}
+
 static void compare(enum query_id_kind kind, const char *expected, unsigned calls)
 {
     size_t length = 0, rendered = 0;
