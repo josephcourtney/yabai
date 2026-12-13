@@ -28,3 +28,27 @@ The [G1 supervisor](g1-probe.md) resolved the dependencies and stopped on the fi
 ## Separate guest regression copies
 
 The exact checkout remained unchanged. [G2](g2-geometry.md) failed the new one-point drag assertion before cbab5892 and passed optimized and sanitized geometry afterward. Three [FQ](window-management-recovery-2026-12-10.md) clock controls failed before 2cc5f97 and all 27 runner tests passed after. Neither change is included in the Gate A identity above.
+
+## Native diagnostics and Gate B · 9cb25b22
+
+On the disposable guest with one Finder window, the native diagnostic screen completed 480 requests. The display, Space and window identity sets matched across four profiles, structural violations were zero, configuration was unchanged and the manual incident finalized. Both observer comparisons returned no candidates in scope. Reconciliation and title work were unobservable. Each cell below is a sample maximum in milliseconds (nearest-rank p99 of 20). CLI times include process launch.
+
+| Profile | Spaces CLI | Spaces framed | Windows CLI | Windows framed |
+| --- | ---: | ---: | ---: | ---: |
+| off | 12.328 | 1.681 | 14.245 | 1.898 |
+| minimal | 27.384 | 1.460 | 13.129 | 6.290 |
+| standard | 13.220 | 1.245 | 11.697 | 1.412 |
+| trace | 14.352 | 1.452 | 12.846 | 2.264 |
+
+This is a small guest screening run. Host load was uncontrolled. The seven historical Q1 violations remain open. Both this foreground child and the subsequent inventory child exited on supervised SIGINT (-2) with no replacement.
+
+The initial guest Finder Utilities window blocked the empty Space. The fixture driver refused ambiguous inventory and Finder did not hide. A separate guest-only inspection identified one standard Utilities window and one nonwindow AXScrollArea. Guest preparation closed only the exact standard Finder window after owner, title, role, close button and CG identity checks. No Finder exception was added to the fixture guards.
+
+A fresh diagnostic child with the inert config passed exact running identity, smoke and all 12 transport cases. One 1440 × 900 display and one visible empty unlabeled float Space were present. Their display ID, Space index and persistent ID were independently observed as 1. The optional visibility capture found no candidates. No scripting addition was loaded or exercised.
+
+## Gate C failures · 9cb25b22
+
+* The daemon-free Zen trial passed baseline and local base title. The first New Tab action refused initial semantic selection with count zero. It did not establish whether traversal failed or selection was missing. Managed Zen and detachments remain blocked. Profile references cleared. Archive integrity verified with 30 events and zero losses.
+* Independent RQ1 acknowledged one normal fixture window. The scope guard refused a foreign or out-of-display ordinary window before the second creation. Cached geometry cannot identify the obstructing CG row. The fixture retired, original float layout and empty label were restored and both membership and visible inventory were empty. Archive integrity verified with 26 events and zero losses. RQ2 withheld.
+* Both trials used screenshots off and passed cleanup. Subsequent preflight confirmed no daemon. At 5a062f8 the runners preserve the initial Zen traversal result and bounded focused chrome, or the first offending CG rows and exact bounds, before cleanup. Keep both failures even after fresh trials.
+* Private local evidence-01.tgz has SHA-256 `7cecd57055a6c29ba8f5c551499c81f202a54f00d36dd3a05055a95901ee2969` on both sides of the guest transfer. The archive includes earlier negative controls, guest manifests, captures and logs. It excludes browser profiles.
