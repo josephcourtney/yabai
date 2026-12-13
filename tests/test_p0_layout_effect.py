@@ -27,9 +27,11 @@ def test_reconciliation_yields_only_on_bounded_exact_ordinary_claim():
     assert "job->id" not in claim
     result=msg.split("void window_reconciliation_result(void *context)",1)[1].split("static void refresh_untracked_windows",1)[0]
     # R1 selects exactly one target rather than iterating all missing AX IDs.
-    assert "if(job->count==1)" in result
+    policy=(ROOT/"src/misc/registration_recovery.h").read_text()
+    assert "r1_page_result(c,job->sid,job->offset,job->total,job->next_offset,job->count," in result
+    assert result.index("if(reason==R1_AX_FOUND)") < result.index("window_creation_claims(app,job->items[0].ref)")
     assert "window_creation_claims(app,job->items[0].ref)" in result
     assert "bool claimed=valid && window_creation_claims(app,candidate->ref)" in result
     assert "bool current=!claimed && revision_ok && reconcile_prepare_accept" in result
     assert result.index("if(current)") < result.index("window_manager_register_window")
-    assert "if(job->count>1)" in result
+    assert "if(matches) return matches==1?R1_AX_FOUND:R1_AX_ERROR;" in policy

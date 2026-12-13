@@ -19,6 +19,8 @@ struct r1_candidate {
     uint64_t sid,seen,first,due,offset;
     unsigned failures,reason;
     bool ax_found;
+    uint64_t page_total;
+    int page_error;
 };
 struct r1_event { uint64_t seq,ns,sid; struct r1_key key; unsigned reason,detail; int status; };
 struct r1_state {
@@ -105,6 +107,29 @@ static inline struct r1_candidate *r1_pick(struct r1_state *s,uint64_t now)
     if(best) s->ordinary_turn=false;
     return best;
 }
+// A missing element, failed lookup or zero ID cannot prove a negative.
+static inline bool r1_identified(uint32_t id,int status,int missing,int *first_error)
+{
+    if(!status && id) return true;
+    if(!*first_error) *first_error=status?status:missing;
+    return false;
+}
+// Only the owner folds accepted pages. An unresolved ID can hide a miss,
+// but does not erase a later positive observation of the requested ID.
+static inline unsigned r1_page_result(struct r1_candidate *c,uint64_t sid,uint64_t offset,
+    uint64_t total,uint64_t next,unsigned matches,int *status)
+{
+    if(!c || c->sid!=sid || c->offset!=offset) return R1_STALE;
+    if(matches) return matches==1?R1_AX_FOUND:R1_AX_ERROR;
+    if(offset && c->page_total!=total) return R1_STALE;
+    if(offset && c->page_error) *status=c->page_error;
+    if(next) {
+        c->page_total=total;
+        c->page_error=*status;
+        return R1_PAGE;
+    }
+    return *status?R1_AX_ERROR:R1_AX_ABSENT;
+}
 static inline void r1_finish(struct r1_state *s,struct r1_key key,uint64_t sid,uint64_t now,
     unsigned reason,int status,uint64_t offset)
 {
@@ -113,6 +138,7 @@ static inline void r1_finish(struct r1_state *s,struct r1_key key,uint64_t sid,u
     if(!c || (sid && c->sid!=sid)) return;
     c->reason=reason;
     if(reason==R1_REGISTERED) { memset(c,0,sizeof *c); return; }
+    if(reason!=R1_PAGE) { c->page_total=0; c->page_error=0; }
     if(reason==R1_AX_ABSENT) c->ax_found=false;
     if(reason==R1_PAGE || reason==R1_STALE || reason==R1_CLAIMED) {
         c->offset=offset; c->due=r1_due(now,R1_SETTLE); return;

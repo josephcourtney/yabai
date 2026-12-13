@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../../src/misc/registration_recovery.h"
+#include "../../src/misc/reconcile_observation.h"
 static struct r1_state state;
 static void activation_priority(void)
 {
@@ -30,8 +31,56 @@ static void activation_priority(void)
     assert(!r1_pick(&state,t+7*R1_SECOND)); // no fresh gap
     memset(&state,0,sizeof state);
 }
+static void paged_evidence(void)
+{
+    struct r1_key key={42,500,1};
+    // Clean miss, malformed element, ID error, no value, zero ID, later hit,
+    // changed list length, stale Space, and duplicate match.
+    for(unsigned scenario=0;scenario<9;++scenario) {
+        memset(&state,0,sizeof state);
+        r1_begin(&state,1);
+        struct r1_candidate *c=r1_touch(&state,key,9,1);
+        c->ax_found=true;
+        int status=0;
+        for(unsigned i=0;i<RECONCILE_PAGE_CAP;++i) {
+            int err=i!=77 || !scenario?0:scenario==1?-25201:scenario==3?-25212:scenario==4?0:-25204;
+            uint32_t id=i==77 && scenario==4?0:i+1;
+            if(r1_identified(id,err,-25212,&status)) assert(id!=key.wid);
+        }
+        assert(status==(!scenario?0:scenario==1?-25201:scenario==3 || scenario==4?-25212:-25204));
+        uint64_t next=reconcile_next_offset(0,RECONCILE_PAGE_CAP,129);
+        unsigned reason=r1_page_result(c,9,0,129,next,0,&status);
+        assert(reason==R1_PAGE && next==128);
+        r1_finish(&state,key,9,2,reason,status,next);
+        r1_begin(&state,3);
+        assert(r1_touch(&state,key,9,3)==c && c->offset==128 && c->page_error==status);
+        int last=0;
+        uint32_t id=scenario==5?key.wid:129;
+        assert(r1_identified(id,0,-25212,&last));
+        unsigned matches=scenario==8?2u:(unsigned)(id==key.wid);
+        uint64_t sid=scenario==7?10:9;
+        reason=r1_page_result(c,sid,128,scenario==6?130:129,scenario==6?129:0,matches,&last);
+        assert(reason==(!scenario?R1_AX_ABSENT:scenario==5?R1_AX_FOUND:
+            scenario==6 || scenario==7?R1_STALE:R1_AX_ERROR));
+        if(scenario>=1 && scenario<=4) assert(last==status);
+        if(reason==R1_AX_FOUND) reason=R1_CLAIMED;
+        r1_finish(&state,key,sid,4,reason,last,0);
+        if(scenario==7) {
+            assert(c->offset==128 && c->page_error==status);
+            r1_finish(&state,key,9,5,R1_STALE,0,0);
+        }
+        assert(!c->offset && !c->page_error && !c->page_total);
+        assert(c->ax_found==(scenario!=0));
+        last=0;
+        assert(r1_page_result(c,9,128,129,0,1,&last)==R1_STALE);
+        assert(r1_page_result(NULL,9,0,0,0,0,&last)==R1_STALE);
+        assert(r1_page_result(c,9,0,0,0,0,&last)==R1_AX_ABSENT);
+    }
+    memset(&state,0,sizeof state);
+}
 int main(void)
 {
+    paged_evidence();
     activation_priority();
     struct r1_key tart={85176,30309,1},obsidian={90260,30453,2},reused={85176,30309,3};
     uint64_t t=10*R1_SECOND;

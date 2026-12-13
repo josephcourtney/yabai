@@ -2411,15 +2411,15 @@ static void reconcile_observe(struct reconcile_job *job)
     if (n>RECONCILE_PAGE_CAP || n>total-job->offset || (total>0 && !n)) goto done;
     job->total=total;
     uint64_t id_started=diag_now(), id_cpu=diag_clock(CLOCK_THREAD_CPUTIME_ID);
-    AXError id_error=kAXErrorSuccess;
+    int id_error=kAXErrorSuccess;
     for (CFIndex i=0; i<n; ++i) {
         if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) break;
         AXUIElementRef ref=(AXUIElementRef)CFArrayGetValueAtIndex(list,i);
-        if (!ref || CFGetTypeID(ref)!=AXUIElementGetTypeID()) continue;
         uint32_t id=0;
-        AXError id_status=_AXUIElementGetWindow(ref,&id);
-        if(id_status!=kAXErrorSuccess && id_status!=kAXErrorNoValue) id_error=id_status;
-        if (id_status==kAXErrorSuccess && id==job->target) {
+        AXError id_status=ref && CFGetTypeID(ref)==AXUIElementGetTypeID()?
+            _AXUIElementGetWindow(ref,&id):kAXErrorIllegalArgument;
+        if(!r1_identified(id,id_status,kAXErrorNoValue,&id_error)) continue;
+        if (id==job->target) {
             job->items[job->count].ref=(AXUIElementRef)CFRetain(ref);
             job->items[job->count].id=id;
             job->items[job->count++].index=job->offset+i;
@@ -2430,10 +2430,7 @@ static void reconcile_observe(struct reconcile_job *job)
     if (!reconcile_before(diag_now(),job->started,RECONCILE_BUDGET_NS)) goto expired;
     job->next_offset=(CFIndex)reconcile_next_offset((uint64_t)job->offset,(uint64_t)n,(uint64_t)total);
     job->outcome=(job->offset || job->next_offset || n<total)?RECONCILE_PARTIAL:RECONCILE_OK;
-    if(id_error!=kAXErrorSuccess && !job->count && !job->next_offset) {
-        err=id_error;
-        job->outcome=RECONCILE_AX_ERROR;
-    }
+    if(!job->count) err=id_error;
     goto done;
 expired:
     job->outcome=RECONCILE_DEADLINE;
@@ -2606,11 +2603,13 @@ void window_reconciliation_result(void *context)
         if(valid && !creation_revision_accept(&creation_titles,job->list_revision,
             g_reconcile_metadata_revision,job->list_title_sequence,job->target)) valid=false;
         if(valid && (job->outcome==RECONCILE_OK || job->outcome==RECONCILE_PARTIAL)) {
-            reason=job->next_offset?R1_PAGE:R1_AX_ABSENT;
-            offset=(uint64_t)job->next_offset;
-            if(job->count==1) {
-                struct r1_candidate *c=r1_find(s,key);
-                if(c) c->ax_found=true;
+            struct r1_candidate *c=r1_find(s,key);
+            reason=r1_page_result(c,job->sid,job->offset,job->total,job->next_offset,job->count,&job->ax_error);
+            if(reason==R1_STALE) valid=false;
+            if(reason==R1_AX_ERROR) job->outcome=RECONCILE_AX_ERROR;
+            if(reason==R1_PAGE) offset=(uint64_t)job->next_offset;
+            if(reason==R1_AX_FOUND) {
+                c->ax_found=true;
                 r1_note(s,key,job->sid,diag_now(),R1_AX_FOUND,0,0);
                 if(window_creation_claims(app,job->items[0].ref)) {
                     ++g_reconcile_ordinary_deferred;
@@ -2623,7 +2622,7 @@ void window_reconciliation_result(void *context)
                     dispatch_async(g_reconcile_worker,^{ reconcile_prepare(job); });
                     return;
                 }
-            } else if(job->count>1) { reason=R1_AX_ERROR; offset=0; }
+            }
         } else if(valid) reason=job->outcome==RECONCILE_DEADLINE?R1_DEADLINE:R1_AX_ERROR;
     } else {
         struct reconcile_candidate *candidate=&job->items[job->selected];
