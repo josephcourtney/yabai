@@ -4047,15 +4047,21 @@ static void *message_loop_run(void *context)
     return NULL;
 }
 
+#include "misc/runtime_socket.h"
+
 bool message_loop_begin(char *socket_path)
 {
-    g_message_loop.sockfd = ipc_listen(socket_path, 16);
+    char directory[64];
+    int n = snprintf(directory, sizeof directory, "/private/tmp/yabai-%lu", (unsigned long)geteuid());
+    if (n < 0 || (size_t)n >= sizeof directory) return false;
+    struct ipc_endpoint endpoint;
+    g_message_loop.sockfd = ipc_publish_daemon(&endpoint, directory, socket_path, 16);
     if (g_message_loop.sockfd < 0) return false;
     for (size_t i = 0; i < sizeof(g_message_loop.threads)/sizeof(g_message_loop.threads[0]); ++i) {
         if (pthread_create(&g_message_loop.threads[i], NULL, message_loop_run, NULL) != 0) {
             // Startup caller terminates the daemon on failure.
             close(g_message_loop.sockfd);
-            unlink(socket_path);
+            ipc_endpoint_cleanup(&endpoint, socket_path);
             return false;
         }
     }

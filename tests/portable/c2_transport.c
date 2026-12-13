@@ -6,7 +6,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "../../src/misc/socket_io.h"
+#include "../../src/misc/runtime_socket.h"
 #include "../../src/osax/protocol.h"
 #include "../../src/osax/platform.h"
 #include "../../src/osax/pattern_scan.h"
@@ -63,6 +63,64 @@ static void connection_deadline(void)
     long_path[sizeof long_path - 1] = 0;
     assert(!ipc_address(long_path, &addr) && errno == ENAMETOOLONG);
     assert(!ipc_address("", &addr) && errno == EINVAL);
+}
+
+static void private_socket(void)
+{
+    char root[]="/tmp/yabai-runtime-XXXXXX";
+    assert(mkdtemp(root));
+    char dir[80],legacy[80],other[80];
+    snprintf(dir,sizeof dir,"%s/private",root);
+    snprintf(legacy,sizeof legacy,"%s/legacy",root);
+    snprintf(other,sizeof other,"%s/other",root);
+    struct ipc_endpoint ep,again;
+    struct stat st;
+    assert(!symlink(root,dir));
+    assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
+    assert(!unlink(dir) && !mkdir(dir,0700) && !chmod(dir,0755));
+    assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
+    assert(!chmod(dir,0700));
+    assert(!symlink(dir,legacy));
+    assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
+    assert(!lstat(legacy,&st) && S_ISLNK(st.st_mode) && !unlink(legacy));
+    int file=open(legacy,O_CREAT|O_EXCL|O_WRONLY,0600);
+    assert(file>=0 && !close(file));
+    assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
+    assert(!lstat(legacy,&st) && S_ISREG(st.st_mode) && !unlink(legacy));
+    int old=ipc_listen(legacy,4);
+    assert(old>=0 && ipc_publish_daemon(&ep,dir,legacy,4)<0);
+    assert(!close(old)); // a stale old-version socket can be replaced
+    int server=ipc_publish_daemon(&ep,dir,legacy,4);
+    assert(server>=0 && ipc_endpoint_matches(&ep.identity,legacy));
+    assert(!lstat(legacy,&st) && st.st_nlink==2 && (st.st_mode&0777)==0600);
+    assert(!lstat(dir,&st) && (st.st_mode&0777)==0700);
+    for (int i=0;i<2;++i) {
+        int client=ipc_connect(i?legacy:ep.path,ipc_now_ms()+500);
+        assert(client>=0);
+        struct pollfd ready={server,POLLIN,0};
+        assert(poll(&ready,1,500)==1);
+        int peer=accept(server,NULL,NULL);
+        assert(peer>=0);
+#ifdef __APPLE__
+        assert(ipc_peer_is(peer,geteuid()) && ipc_peer_is(client,geteuid()));
+#endif
+        char c;
+        assert(ipc_write_exact(client,"x",1,ipc_now_ms()+500));
+        assert(ipc_read_exact(peer,&c,1,ipc_now_ms()+500) && c=='x');
+        close(client); close(peer);
+    }
+    assert(ipc_publish_daemon(&again,dir,legacy,4)<0);
+    assert(ipc_publish_daemon(&again,dir,other,4)<0);
+    assert(ipc_endpoint_matches(&ep.identity,legacy) && !close(server));
+    server=ipc_publish_daemon(&ep,dir,legacy,4);
+    assert(server>=0 && ipc_endpoint_matches(&ep.identity,legacy));
+    assert(!unlink(legacy));
+    int replacement=ipc_listen(legacy,4);
+    assert(replacement>=0 && !ipc_endpoint_matches(&ep.identity,legacy));
+    ipc_endpoint_cleanup(&ep,legacy);
+    assert(!lstat(legacy,&st) && S_ISSOCK(st.st_mode));
+    assert(!close(replacement) && !close(server) && !unlink(legacy));
+    assert(!rmdir(dir) && !rmdir(root));
 }
 
 static void malformed_replies(void)
@@ -291,7 +349,7 @@ static void patterns(void)
 }
 int main(void)
 {
-    connection_deadline();malformed_replies();partial_write();
+    connection_deadline();private_socket();malformed_replies();partial_write();
     transport();protocol();patterns();
     puts("C2: framing, deadlines, disconnect, SA validation/fuzz, unique scan and exact build passed");
     return 0;
