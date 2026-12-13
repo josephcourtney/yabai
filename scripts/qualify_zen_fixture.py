@@ -17,7 +17,7 @@ import uuid
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, converge, json_run,
                                  create_profile, validate_executable, dock_pid, write_json)
 from qualify_runtime import yabai_pids, find_scroot, process_executable, borders_pids
-from qualification_guidance import Guide, Requirement, State, add_options, requirement
+from qualification_guidance import permission, Guide, Requirement, State, add_options, requirement
 from qualification_evidence import Evidence, digest, valid_rect
 
 
@@ -97,8 +97,8 @@ class Fixture:
                 requirement("display_scope","Keep the chosen display and topology stable",topology,topology),
                 requirement("empty_display_space","Select an empty disposable Space on the target display",0,len(windows)),
                 requirement("pointer","Move pointer onto the target display",True,x<=px<x+w and y<=py<y+h),
-                requirement("accessibility","Authorize the native UI driver",True,bool(probe.get("ax_trusted"))),
-                requirement("event_post","Authorize native event posting",True,bool(probe.get("event_post_allowed")))]
+                permission("accessibility","Authorize the native UI driver",probe,"ax_trusted"),
+                permission("event_post","Authorize native event posting",probe,"event_post_allowed")]
 
     def native(self):
         d=self.desktop()

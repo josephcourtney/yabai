@@ -388,3 +388,43 @@ def test_owned_launchers_select_one_lease(monkeypatch,tmp_path,kind,flag):
     finally:
         for f in getattr(session,"log_files",[]):
             f.close()
+
+
+@pytest.mark.parametrize("value", ["false",2,1.0,None,{},[],True,False,1,0])
+def test_permission_witness(value):
+    from qualification_guidance import permission
+    row=permission("accessibility","driver",{"ax_trusted":value},"ax_trusted")
+    if type(value) in (int,bool) and value in (0,1):
+        assert row.ready is bool(value)
+        assert row.state == (State.SATISFIED if value else State.UNSATISFIED)
+    else:
+        assert not row.ready and row.state==State.UNOBSERVABLE
+
+
+@pytest.mark.parametrize("output", [
+    '{"authorized":"false","supported":true}', '{"authorized":true,"supported":"no"}',
+    '{"authorized":false,"authorized":true,"supported":true}', '[]', 'null',
+    '{"authorized":true,"supported":true,"displays":[{"id":true}]}'])
+def test_capture_probe_refuses_uncertain_authority(tmp_path,output):
+    helper=tmp_path/"helper"
+    helper.touch()
+    def execute(argv,**kw):
+        assert argv[1]=="probe"
+        return subprocess.CompletedProcess(argv,0,stdout=output,stderr="")
+    ev=Evidence(tmp_path,helper,"display",execute=execute)
+    assert ev.probe()["available"] is False
+    assert ev.capture("before")[0]["status"]=="unavailable"
+
+
+@pytest.mark.parametrize("result,cleanup,status", [
+    ("passed_partial_coverage","passed","partial"),("passed","passed","passed"),
+    ("passed_partial_coverage","failed","failed"),("passed",None,"failed"),
+    ("passed_unknown","passed","failed")])
+def test_final_announcement_distinguishes_coverage(result,cleanup,status):
+    stream=io.StringIO()
+    Guide(stream=stream,mode="json").finish(result,cleanup={"result":cleanup} if cleanup else None)
+    record=json.loads(stream.getvalue())
+    assert record["status"]==status
+    if status=="partial":
+        assert "partial coverage" in record["message"].lower()
+        assert "Qualification passed" not in record["message"]

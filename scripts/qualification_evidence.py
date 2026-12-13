@@ -16,6 +16,8 @@ import tarfile
 import tempfile
 import time
 
+from qualification_guidance import unique_fields
+
 MAX_FILES = 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
@@ -84,9 +86,17 @@ class Evidence:
                 raise ValueError(self.capture_disabled_reason)
             if p.returncode:
                 raise ValueError(f"capture probe exited {p.returncode}")
-            result = json.loads(p.stdout)
-            return {**result, "available": bool(result.get("authorized") and result.get("supported"))}
-        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            result = json.loads(p.stdout, object_pairs_hook=unique_fields)
+            if not isinstance(result, dict):
+                raise ValueError("invalid probe")
+            displays = result.get("displays", [])
+            if (not isinstance(displays,list) or len(displays)>32
+                    or any(not isinstance(d,dict) or type(d.get("id")) is not int
+                           or not 0 < d["id"] < 2**32 or not valid_rect(d.get("bounds")) for d in displays)
+                    or len({d["id"] for d in displays}) != len(displays)):
+                raise ValueError("invalid display inventory")
+            return {**result, "available": result.get("authorized") is True and result.get("supported") is True}
+        except (OSError, ValueError, OverflowError, RecursionError, subprocess.SubprocessError) as e:
             return {"available": False, "reason": str(e)[:200]}
 
     def _record(self, item):
@@ -116,7 +126,7 @@ class Evidence:
         targets = []
         if self.policy == "window":
             targets = [("window", str(pid), str(w["id"])) for w in windows
-                       if isinstance(pid, int) and pid > 0 and isinstance(w.get("id"), int) and w["id"] > 0]
+                       if type(pid) is int and 0 < pid < 2**31 and type(w.get("id")) is int and 0 < w["id"] < 2**32]
         elif self.policy == "all":
             targets = [("display", str(d["id"])) for d in probe.get("displays", [])]
         elif self.policy == "display" and windows:
@@ -143,7 +153,9 @@ class Evidence:
                     raise ValueError(self.capture_disabled_reason)
                 if p.returncode:
                     raise ValueError((p.stderr or f"capture failed (exit {p.returncode})")[:200])
-                metadata = json.loads(p.stdout)
+                metadata = json.loads(p.stdout, object_pairs_hook=unique_fields)
+                if not isinstance(metadata,dict):
+                    raise ValueError("invalid capture metadata")
                 if metadata.get("kind") != target[0]:
                     raise ValueError("capture scope mismatch")
                 if target[0] == "window" and (metadata.get("pid"), metadata.get("window_id")) != (int(target[1]), int(target[2])):
@@ -231,7 +243,7 @@ def display_for_window(frame, displays):
 
 
 def valid_rect(r):
-    return isinstance(r,(list,tuple)) and len(r)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in r) and r[2]>0 and r[3]>0
+    return isinstance(r,(list,tuple)) and len(r)==4 and all(type(v) in (int,float) and math.isfinite(v) for v in r) and r[2]>0 and r[3]>0
 
 
 def annotate_capture(path, item):

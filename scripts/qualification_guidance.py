@@ -39,6 +39,21 @@ def requirement(id, instruction, expected, observed, *, mandatory=True, source="
                        mandatory, source)
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate observation field")
+    return result
+
+
+def permission(id, instruction, probe, key):
+    value = probe.get(key) if isinstance(probe, dict) else None
+    # Older Objective-C drivers box CF Boolean as 0 or 1.
+    if type(value) not in (bool, int) or value not in (0, 1):
+        return Requirement(id, instruction, True, None, State.UNOBSERVABLE)
+    return requirement(id, instruction, True, bool(value))
+
+
 class NotReady(RuntimeError):
     pass
 
@@ -144,17 +159,21 @@ class Guide:
                     print(f"    {row['instruction']}", file=self.stream, flush=True)
 
     def finish(self,result,error=None,cleanup=None,packaging_error=None):
-        passed=result.startswith("passed") and not packaging_error and (not cleanup or cleanup.get("result")=="passed")
-        message="Qualification passed." if passed else "Qualification failed."
+        clean = isinstance(cleanup,dict) and cleanup.get("result")=="passed"
+        status = "failed"
+        if clean and not packaging_error and not error:
+            status = {"passed":"passed","passed_partial_coverage":"partial"}.get(result,"failed")
+        message = {"passed":"Qualification passed.", "failed":"Qualification failed.",
+                   "partial":"Partial coverage. Review outstanding checks."}[status]
         if error:
             message+=" "+str(error)[:130]+"."
-        if cleanup and cleanup.get("result")!="passed":
-            message+=" Cleanup incomplete. Review the report before continuing."
+        if not clean:
+            message+=" Cleanup incomplete or unverified. Review the report before continuing."
         else:
             message+=" Test and cleanup finished. You may return to the terminal."
         if packaging_error:
             message+=" Evidence archive failed."
-        self.emit("complete",message,status="passed" if passed else "failed",persist=False)
+        self.emit("complete",message,status=status,persist=False)
 
     def prepare(self, evaluate, *, countdown=15, stability=1, timeout=120, interval=.25):
         """Repeatedly read the SAME predicates used by the final execution guard.

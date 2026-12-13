@@ -17,7 +17,7 @@ import uuid
 
 from qualification_build_stamp import ROOT, BINARY, STAMP, fingerprint
 from qualification_evidence import Evidence, json_write
-from qualification_guidance import Guide, requirement, add_options
+from qualification_guidance import permission, Guide, requirement, add_options
 from qualify_runtime import qualification_environment, yabai_pids, find_scroot, process_executable, borders_pids
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, run, json_run,
     dock_pid, space_for, scope, converge, inspect_before_action,
@@ -337,7 +337,7 @@ class Session:
             requirement("focus","Click the empty desktop on the target display; terminal can remain on another display",True,s.get("has-focus") is True),
             requirement("label","Choose an unlabeled disposable Space","",s.get("label","")),
             requirement("layout","Use BSP or permit temporary BSP provisioning",True,s["type"]=="bsp" or self.a.provision_empty),
-            requirement("accessibility","Authorize the signed qualification UI driver",True,bool(json_run(DRIVER,"probe").get("ax_trusted"))),
+            permission("accessibility","Authorize the signed qualification UI driver",json_run(DRIVER,"probe"),"ax_trusted"),
         ]
 
     def guard(self, *, empty=False, allow_float_layout=False, cleanup=False):

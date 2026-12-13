@@ -23,7 +23,7 @@ import uuid
 from qualify_runtime import qualification_environment, find_scroot, process_executable, yabai_pids, borders_pids
 from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
 from measure_c2_attribution import wait_ready, stop_child
-from qualification_guidance import Guide, Requirement, State, requirement, add_options
+from qualification_guidance import unique_fields, permission, Guide, Requirement, State, requirement, add_options
 from qualification_evidence import Evidence
 from geometry_evidence import layout_geometry_evidence
 
@@ -61,7 +61,7 @@ def dock_pid():
 
 
 def json_run(*argv, timeout=8):
-    return json.loads(run(*argv, timeout=timeout))
+    return json.loads(run(*argv, timeout=timeout), object_pairs_hook=unique_fields)
 
 
 def inspect_before_action(pid, *, execute=subprocess.run):
@@ -548,8 +548,8 @@ class Session:
         checks=[
             requirement("build_provenance","Rebuild the clean checked-out candidate",True,True),
             requirement("daemon_identity","Use the exact verified candidate",True,True),
-            requirement("accessibility","Authorize the signed UI driver",True,bool(probe.get("ax_trusted"))),
-            requirement("event_post","Authorize native event posting",True,bool(probe.get("event_post_allowed"))),
+            permission("accessibility","Authorize the signed UI driver",probe,"ax_trusted"),
+            permission("event_post","Authorize native event posting",probe,"event_post_allowed"),
             requirement("reconciliation","Enable periodic reconciliation","on",reconciliation),
             requirement("screen_capture","Optionally authorize the capture helper",True,bool(self.report["capture_probe"].get("available")),mandatory=False)]
         self.guide.emit("preflight","Verified candidate and capabilities",requirements=checks,
