@@ -236,3 +236,19 @@ The preflight failed isolation. Candidate Accessibility trusted, no Scroot or bo
 - C3 and R need native Space, focus, movement and gesture witnesses. In particular verify rule focus while switching displays, pending gesture refusal, grid placement on a hidden target, sticky and scratchpad interactions, and normal animation after an optional border receiver falls behind. The ordinary desktop is excluded.
 - G1 requires a supervised disposable fixture on the exact build. N needs independent control-to-window bindings, including actual closure and detach. Synthetic membership and layout models cannot justify enabling N or G2. GQ4/GQ5 still require separate pixel consent and matched overhead, privacy and failure trials. O7/O8 remain offline tools.
 - Phase I and Q6 require qualified predecessors. D0–D5, SVC and F01 have not passed their entry gates. No merge to main.
+
+## Signed checkout 9c463c0f4744bce5babab8f759161ea4698a3c1b
+
+[C2 handoff](c2-owner-lifetime.md) progressed through abc5af27 (policy lists), d01ddbc5 (window properties), f9fc323 (dispatch fixture) and 9c463c0f (displays, Spaces and shared selectors). These close source gaps in the existing IPC implementation. 75 window rows and 12,544 topology rows matched independent wire expectations. Missing or partial inventories now fail the reply. Preserve the first d01ddbc5 gate as failed with 30 dispatcher setup errors. The isolated fixture correction and the final combined run passed.
+
+Clean macOS 27.0.1 arm64 26A434 passed `just test-local` with 1,082 Python cases, three optional skips, all 56 native cases and portable suites. The overlapping Textual run passed 332 cases including those skips. IPC lifetime passed separate ASan/UBSan and TSan builds, including an additional TSan run with synthetic query adapters. Five existing CVDisplayLink deprecation warnings remain. Checkout-only signed yabai-v7.1.25 and helper suite verified.
+
+```text
+10d4d3474b08c635f7157f736959b806e7dcf740d462b75c1eec69682ef4ab4f  bin/yabai
+8b76774a6a6296e51aa76d113496c8a0fdbf423291acba5c1cd8435937e8d83a  bin/diagnostic-observer
+306e324e8907015a0ab969ccc5bd5f005c40f22cd78608fd8ee5bd868aa7108b  bin/qualification-ui-driver
+fe422949128cee10e07410b536e332e1515db7691d3b567435081a6719537b3f  bin/qualification-capture
+e3cc4cb1196a6ad614e1002f74448ca987d383dda88665678984ae9c123811d8  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Preflight confirmed the build and Accessibility trust, no Scroot or borders and zero preceding invalid-window messages over 30 seconds. It refused isolation because PID 25784 still used the separate yabai-r1-qual checkout. Logs in /private/tmp/yabai-gate.vJKFgG. No candidate daemon, input, screenshot or deployment. The [operator prerequisites](operator-session-2026-12-13.md) above still apply. Measure full-query latency, owner OS calls, partial-read frequency, compatibility and memory under concurrent traffic. Earlier Q1 failures remain unresolved. Rebuild on the selected revision before any qualification.

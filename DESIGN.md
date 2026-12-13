@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed 54455c6f, checked F1 and query observations, GQ4 manual review, Q1 workload checks, Q06 border backpressure and C3 rule placement guards. Preflight refused an existing daemon. G1 remains symbols-only and N/G2 remain offline. No live, comparative or promotion gate advanced.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed 9c463c0f. C2 now formats queued window, display and Space queries and exact rule and signal lists on connection workers. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  

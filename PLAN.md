@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed 54455c6f, checked F1 and query observations, GQ4 manual review, Q1 workload checks, Q06 border backpressure and C3 rule placement guards. Preflight refused an existing daemon. G1 remains symbols-only and N/G2 remain offline. No live, comparative or promotion gate advanced.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed 9c463c0f. C2 now formats queued window, display and Space queries and exact rule and signal lists on connection workers. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
 
 **Updated:** 2026-12-12. **Status:** implementation plan, not a claim of completion. Baseline: [ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d). Design authority: [DESIGN.md](DESIGN.md), [runtime diagnostics](docs/runtime-diagnostics-design.md). Source traceability and all considered/deferred/rejected changes: [December 1 ledger](docs/upstream-integration-decisions-2026-12-01.md), [December 12 update](docs/upstream-integration-decisions-2026-12-12.md). Previous plan and historical progress ledger are preserved [at the baseline](https://github.com/josephcourtney/yabai/blob/ad5f1901225940c2766310d273187c018281430d/PLAN.md).
 
@@ -32,7 +32,7 @@ Reviewed main [b76188e9e](https://github.com/josephcourtney/yabai/commit/b76188e
 
 - C0/O0 functional reference accepted; quiet performance thresholds unchanged.
 - C1 native source/build passed at ead3304; remaining overload, native lifecycle and failure-path evidence.
-- C2 native 12/12 functional IPC at 68b5d90; comparative Q1 failed with seven violations; attribution completed but not acceptance. SA exact-build behavior and off-owner serialization remain open.
+- C2 native 12/12 functional IPC at 68b5d90; comparative Q1 failed with seven violations; attribution completed but not acceptance. SA exact-build behavior and native qualification of off-owner serialization remain open.
 - O1–O4 source partial, native smoke passed, Q2 open. P0.4 functional baseline partial; P0.5 full managed recovery/geometry open.
 - GQ1–GQ3: ab757ef passed 210 Python/53 native, independent Zen 15 phases/10 actions, 11 scoped PNGs; managed navigation refused before detach; full acceptance open.
 - F1 implemented; FQ witness correction pending native proof. Registration R1 implemented; RQ1 ordinary registration does not prove suppression/recovery; last fixture-only correction 9f9e958 unqualified.
