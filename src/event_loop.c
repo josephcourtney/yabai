@@ -4,6 +4,7 @@ extern struct display_manager g_display_manager;
 extern struct space_manager g_space_manager;
 extern struct window_manager g_window_manager;
 extern struct mouse_state g_mouse_state;
+static void mouse_cancel_gesture(struct mouse_state *state);
 
 // A preview is a provisional gesture. Aborting it must also disable the
 // mouse resize action so subsequent drag events cannot fall through to AX
@@ -1959,6 +1960,14 @@ static uint64_t mc_exit_deadline;
 static uint64_t mc_exit_unconfirmed, mc_recovered_exits;
 static void float_recovery_pump(void);
 
+static void mouse_cancel_for_mission_control(void)
+{
+    // The release may be intercepted by Mission Control or arrive after exit.
+    // Abandon the gesture without committing a resize or drop.
+    if (g_mouse_state.window || g_mouse_state.feedback_node || g_mouse_state.preview_resize_active ||
+        g_mouse_state.current_action != MOUSE_MODE_NONE) mouse_cancel_gesture(&g_mouse_state);
+}
+
 static bool mission_control_begin(enum mission_control_mode mode)
 {
     // Renewed enter evidence invalidates an earlier AX exit witness.
@@ -1972,7 +1981,7 @@ static bool mission_control_begin(enum mission_control_mode mode)
     }
     ++g_mission_control_reconcile_generation;
     g_mission_control_mode = mode;
-    mouse_abort_bsp_preview_gesture(&g_mouse_state);
+    mouse_cancel_for_mission_control();
     event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void *)(uintptr_t)mode);
     return true;
 }
@@ -2209,6 +2218,7 @@ static EVENT_HANDLER(MOUSE_DOWN)
     }
 
     if (g_mouse_state.current_action == MOUSE_MODE_RESIZE) {
+        g_mouse_state.last_moved_time = 0;
         g_mouse_state.live_resized = false;
         struct view *resize_view = window_manager_find_managed_window(&g_window_manager, window);
         if (resize_view && resize_view->layout == VIEW_BSP) {
@@ -2356,9 +2366,7 @@ res:
     g_mouse_state.resize_applied = false;
     g_mouse_state.current_action = MOUSE_MODE_NONE;
 out:
-    if (mission_control_is_active()) {
-        mouse_abort_bsp_preview_gesture(&g_mouse_state);
-    }
+    if (mission_control_is_active()) mouse_cancel_for_mission_control();
     CFRelease(context);
 }
 
@@ -2403,9 +2411,11 @@ static EVENT_HANDLER(MOUSE_DRAGGED)
                            view && view->layout == VIEW_BSP;
 
         uint64_t event_time = read_os_timer();
-        float dt = ((float) event_time - g_mouse_state.last_moved_time) * (1000.0f / (float) read_os_freq());
-        float min_dt = is_bsp_live ? 33.0f : 16.0f;
-        if (dt < min_dt) goto out;
+        // Subtract nanoseconds before any conversion. Absolute uptime loses
+        // an entire resize interval when rounded to a float on long sessions.
+        uint64_t last = g_mouse_state.last_moved_time;
+        uint64_t interval = (is_bsp_live ? 33 : 16) * NSEC_PER_MSEC;
+        if (last && (event_time < last || event_time - last < interval)) goto out;
 
         int dx = point.x - g_mouse_state.down_location.x;
         int dy = point.y - g_mouse_state.down_location.y;

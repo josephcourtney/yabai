@@ -1,0 +1,274 @@
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+static uint64_t clock_ns, locations[4], source_sid = 23;
+static uint32_t display = 1;
+static int reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
+unsigned char __src_osax_payload[1], __src_osax_loader[1];
+unsigned int __src_osax_payload_len, __src_osax_loader_len;
+#include "manifest.m"
+
+static struct window windows[4];
+static struct application app = {.name = "resize"};
+static struct window_node root, left, upper, lower, right;
+static struct view view;
+
+static void leaf(struct window_node *node, struct window_node *parent, int id)
+{
+    *node = (struct window_node){.parent = parent, .window_count = 1,
+        .window_list = {id}, .window_order = {id}};
+    windows[id] = (struct window){.id = id, .id_ptr = &windows[id].id, .application = &app,
+                                  .flags = WINDOW_RESIZABLE | WINDOW_MOVABLE};
+    table_add(&g_window_manager.window, &windows[id].id, &windows[id]);
+    table_add(&g_window_manager.managed_window, &windows[id].id, &view);
+}
+
+static void setup(void)
+{
+    ts_reset();
+    g_mouse_state = (struct mouse_state){0};
+    mouse_state_init(&g_mouse_state);
+    g_mission_control_mode = MISSION_CONTROL_MODE_INACTIVE;
+    visible = overlay_available = grabbed = 1;
+    reads = writes = animations = renders = waits = reject_position = 0;
+    root = (struct window_node){.left=&left, .right=&right, .ratio=0.5f, .split=SPLIT_Y};
+    left = (struct window_node){.parent=&root, .left=&upper, .right=&lower, .ratio=0.5f, .split=SPLIT_X};
+    leaf(&upper, &left, 1);
+    leaf(&lower, &left, 2);
+    leaf(&right, &root, 3);
+    view = (struct view){.sid=23, .layout=VIEW_BSP, .root=&root, .flags=VIEW_ENABLE_PADDING | VIEW_ENABLE_GAP,
+                        .left_padding=10, .right_padding=10, .top_padding=10, .bottom_padding=10, .window_gap=10};
+    view_update(&view);
+    view_clear_flag(&view, VIEW_IS_DIRTY);
+    struct window_node *nodes[] = {NULL, &upper, &lower, &right};
+    for (int i=1; i<=3; ++i) {
+        locations[i] = source_sid;
+        struct area a = nodes[i]->area;
+        actual[i] = windows[i].frame = CGRectMake(a.x, a.y, a.w, a.h);
+    }
+    clock_ns = UINT64_C(1) << 50;
+}
+
+static void send_sample(void (*handler)(void *, int), int x, int y)
+{
+    sample = CGPointMake(x,y);
+    handler((void *)CFDataCreate(NULL, NULL, 0), MOUSE_MOD_FN);
+}
+#define down(x,y) send_sample(EVENT_HANDLER_MOUSE_DOWN,x,y)
+#define drag(x,y) send_sample(EVENT_HANDLER_MOUSE_DRAGGED,x,y)
+#define up(x,y) send_sample(EVENT_HANDLER_MOUSE_UP,x,y)
+
+static void cadence(void)
+{
+    setup();
+    down(500,400);
+    drag(510,410);
+    assert(writes && root.ratio > 0.5f && left.ratio > 0.5f);
+    int first = writes;
+    uint64_t start = clock_ns;
+    clock_ns = start - 1;
+    drag(520,420);
+    assert(writes == first);
+    clock_ns = start + 32999999;
+    drag(520,420);
+    assert(writes == first);
+    ++clock_ns;
+    drag(520,420);
+    assert(writes > first);
+    assert(!animations && !reads && windows[1].live_resize_has_request);
+    assert(CGRectGetMaxX(actual[3]) == 1010 && CGRectGetMaxY(actual[2]) == 810);
+    up(520,420);
+    assert(!windows[1].live_resize_has_request && !g_mouse_state.window);
+    setup();
+    g_mouse_state.bsp_live_resize = false;
+    down(500,400);
+    drag(515,410);
+    first = writes;
+    assert(first && root.ratio == 0.5f && left.ratio == 0.5f);
+    clock_ns += 15999999;
+    drag(530,420);
+    assert(writes == first);
+    ++clock_ns;
+    drag(530,420);
+    assert(writes > first);
+    windows[1].frame = actual[1]; // emulate notification before the release
+    up(500,400);
+    assert(animations && root.ratio > 0.5f);
+}
+
+static void restart(void)
+{
+    setup();
+    down(500,400);
+    drag(520,400);
+    up(520,400);
+    int first = writes;
+    assert(first);
+    ++clock_ns;
+    down(500,400);
+    drag(520,400);
+    assert(writes > first && g_mouse_state.resize_applied);
+    up(520,400);
+}
+
+static void mission(void)
+{
+    setup();
+    down(500,400);
+    drag(515,425);
+    assert(windows[1].live_resize_has_request);
+    int before = writes;
+    assert(mission_control_begin(MISSION_CONTROL_MODE_SHOW_ALL_WINDOWS));
+    assert(!g_mouse_state.window && !windows[1].live_resize_has_request);
+    up(515,425);
+    assert(!g_mouse_state.window && g_mouse_state.current_action == MOUSE_MODE_NONE);
+    assert(!windows[1].live_resize_has_request && !g_mouse_state.resize_applied);
+    assert(writes == before && !animations);
+    g_mission_control_mode = MISSION_CONTROL_MODE_INACTIVE;
+    down(500,400);
+    assert(g_mouse_state.current_action == MOUSE_MODE_RESIZE);
+    up(500,400);
+    setup();
+    g_mouse_state.action2 = MOUSE_MODE_MOVE;
+    down(500,400);
+    assert(mouse_is_active_move(&g_mouse_state, &windows[1]));
+    g_mission_control_mode = MISSION_CONTROL_MODE_SHOW;
+    up(600,450);
+    assert(!g_mouse_state.window && g_mouse_state.current_action == MOUSE_MODE_NONE);
+    assert(!writes && !animations && !reads);
+}
+
+static void resize(void)
+{
+    setup();
+    down(500,400);
+    up(500,400);
+    assert(!reads && !writes && !animations);
+    down(15,15);
+    drag(5,5); // no split above or left
+    assert(!writes && !g_mouse_state.resize_applied);
+    up(5,5);
+    assert(!animations && root.ratio == 0.5f && left.ratio == 0.5f);
+    setup();
+    windows[3].live_resize_minimum.width = 455;
+    down(500,400);
+    drag(850,400);
+    assert(right.area.w >= 455 && right.area.x + right.area.w == 1010);
+    assert(left.ratio == 0.5f && !animations);
+    up(850,400);
+    setup();
+    window_clear_flag(&windows[3], WINDOW_RESIZABLE);
+    down(500,400);
+    drag(850,400);
+    assert(right.area.w == 495 && !writes);
+    up(850,400);
+    setup();
+    visible = false;
+    down(500,400);
+    drag(510,410);
+    assert(view_is_dirty(&view) && !writes);
+    up(510,410);
+}
+
+static void preview(void)
+{
+    for (int which = 0; which < 7; ++which) {
+        setup();
+        g_mouse_state.bsp_resize_preview = true;
+        if (which == 0) overlay_available = false;
+        if (which == 1) upper.zoom = &root;
+        if (which == 2) visible = false;
+        down(500,400);
+        drag(530,420);
+        assert(!writes && !reads && !animations && root.ratio == 0.5f && left.ratio == 0.5f);
+        if (which <= 2) {
+            assert(!g_mouse_state.window && !renders);
+        } else {
+            assert(g_mouse_state.preview_resize_active && renders == 1);
+            assert(g_bsp_resize_preview.shadow.root->ratio > 0.5f);
+        }
+        if (which == 3) view.window_gap++;
+        if (which == 4) assert(mission_control_begin(MISSION_CONTROL_MODE_SHOW));
+        if (which == 5) reject_position = 1;
+        up(530,420);
+        assert(!g_mouse_state.window && !g_bsp_resize_preview.active && !animations);
+        if (which < 5) assert(!writes && !reads && root.ratio == 0.5f);
+        if (which == 5) {
+            assert(writes && reads && waits && root.ratio == 0.5f && left.ratio == 0.5f);
+            assert(CGRectGetWidth(actual[3]) == 495 && CGRectGetHeight(actual[2]) == 395);
+        }
+        if (which == 6) {
+            assert(writes && reads && waits && root.ratio > 0.5f && left.ratio > 0.5f);
+            assert(CGRectGetMaxX(actual[3]) == 1010 && CGRectGetMaxY(actual[2]) == 810);
+        }
+    }
+}
+
+static void transfer(void)
+{
+    setup();
+    struct window_manager *wm = &g_window_manager;
+    struct space_manager *sm = &g_space_manager;
+    table_init(&sm->view, 8, hash_view, compare_view);
+    table_add(&sm->view, &view.sid, &view);
+    wm->window_animation_duration = 0.5f;
+    actual[1].size.width -= 8;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations && reads == 3);
+    actual[1].size.width -= 100;
+    g_mouse_state.window = &windows[1];
+    g_mouse_state.current_action = MOUSE_MODE_MOVE;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations);
+    g_mouse_state.current_action = MOUSE_MODE_NONE;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(animations == 1 && wm->window_animation_duration == 0.5f);
+    actual[1].size.width += 300;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(animations == 1);
+
+    for (int shown = 0; shown < 2; ++shown) {
+        setup();
+        visible = shown;
+        struct window_node src = {.window_count=2, .window_list={1,2}, .window_order={1,2}};
+        struct window_node dst = {0};
+        view.root = &src;
+        view.layout = VIEW_STACK;
+        struct view target = {.layout=VIEW_STACK, .root=&dst, .sid=UINT64_C(0x100000017)};
+        table_remove(&wm->managed_window, &windows[3].id);
+        table_remove(&wm->managed_window, &windows[1].id);
+        table_add(&wm->managed_window, &windows[1].id, &view);
+        g_mouse_state.current_action = MOUSE_MODE_MOVE;
+        g_mouse_state.window = &windows[1];
+        locations[1] = target.sid;
+        window_manager_validate_windows_on_space(wm, &view, &windows[2].id, 1);
+        window_manager_check_for_windows_on_space(wm, &target, &windows[1].id, 1);
+        assert(window_manager_find_managed_window(wm, &windows[1]) == &view);
+        assert(!animations && src.window_count == 2 && !dst.window_count);
+        g_mouse_state.current_action = MOUSE_MODE_NONE;
+        locations[1] = source_sid;
+        window_manager_check_for_windows_on_space(wm, &target, &windows[1].id, 1);
+        assert(!animations && src.window_count == 2 && !dst.window_count);
+        locations[1] = target.sid;
+        window_manager_check_for_windows_on_space(wm, &target, &windows[1].id, 1);
+        assert(animations == shown && view_is_dirty(&view) == !shown);
+        assert(src.window_count == 1 && dst.window_count == 1 && view_is_dirty(&target));
+        assert(window_manager_find_managed_window(wm, &windows[1]) == &target);
+        table_remove(&wm->managed_window, &windows[1].id);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2 && ts_init(1024 * 1024));
+    table_init(&g_window_manager.window, 8, hash_wm, compare_wm);
+    table_init(&g_window_manager.managed_window, 8, hash_wm, compare_wm);
+    if (!strcmp(argv[1], "cadence")) cadence();
+    else if (!strcmp(argv[1], "restart")) restart();
+    else if (!strcmp(argv[1], "mission")) mission();
+    else if (!strcmp(argv[1], "resize")) resize();
+    else if (!strcmp(argv[1], "preview")) preview();
+    else if (!strcmp(argv[1], "transfer")) transfer();
+    else assert(false);
+    return 0;
+}
