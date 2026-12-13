@@ -63,6 +63,68 @@ def verify_r1_history(data, pid, generation, sid, wid):
     return events
 
 
+def verify_recording(start, end, expected):
+    """Require both the chosen profile and its observable recorder behavior."""
+    for status in (start, end):
+        if (type(status.get("profile")) is not int or status["profile"] != expected or
+            type(status.get("sequence")) is not int or status["sequence"] < 0):
+            raise Refused("invalid recording profile or recorder sequence")
+    if start["session"] != end["session"]:
+        raise Refused("recording session changed")
+    delta = end["sequence"] - start["sequence"]
+    if (expected == 0 and delta != 0) or (expected == 2 and delta <= 0):
+        raise Refused("recorder sequence contradicts requested profile")
+    return {"profile":expected,"start":start["sequence"],"end":end["sequence"]}
+
+
+def verify_registration_trial(history, lease, pid, generation, sid, wid, path, cause):
+    witness = verify_recovery_witness(lease,pid,generation,sid,wid,path)
+    if cause != "missed" or lease.get("retired_ns") != 0:
+        raise Refused("wrong admission cause or retired observer")
+    events = verify_r1_history(history,pid,generation,sid,wid)
+    ledger = history["registration"]
+    if ledger.get("history_sequence") != len(ledger["events"]) or any(
+        type(row.get("seq")) is not int or row["seq"] != i
+        for i,row in enumerate(ledger["events"],1)):
+        raise Refused("registration ledger sequence gap")
+    if any(type(e.get("ns")) is not int or e["ns"] < lease["armed_ns"] for e in events):
+        raise Refused("invalid registration event time")
+    suppressed = [e for e in events if e["reason"] == "qualification_suppressed"]
+    registered = [e for e in events if e["reason"] == "registered"]
+    if (not suppressed or len(suppressed) != lease["suppressed_count"] or
+        any(not lease["suppressed_ns"] <= e["ns"] <= lease["recovered_ns"] for e in suppressed) or
+        len(registered) != 1 or registered[0]["ns"] < lease["recovered_ns"]):
+        raise Refused("registration ledger contradicts suppression lease")
+    # A scan can detect the target before an AX callback. Require the successful
+    # AX lookup after suppression and before the unique registration.
+    missing = next(e for e in events if e["reason"] == "missing")
+    if not any(e["reason"] == "ax_found" and
+               max(suppressed[0]["seq"],missing["seq"]) < e["seq"] < registered[0]["seq"] and
+               max(suppressed[0]["ns"],missing["ns"]) <= e["ns"] <= lease["recovered_ns"]
+               for e in events):
+        raise Refused("missing post-suppression AX lookup")
+    return witness, events
+
+
+def verify_registration_sample(s, tracked, snap, native, pid, titles):
+    if native.get("pid") != pid:
+        raise Refused("independent fixture PID changed")
+    key, result = verify_observations(s,tracked,snap,native,2,set(titles),titles)
+    rows = [r for r in snap["windows"] if r["id"] in titles]
+    if len(rows) != 2 or any(r["generation"] <= 0 for r in rows):
+        raise Refused("duplicate or invalid internal fixture identities")
+    if any(w["pid"] != pid or not w.get("root-window") or w["title"] != titles[w["id"]]
+           for w in result["windows"]):
+        raise Refused("daemon fixture identity mismatch")
+    for row in result["ax"]:
+        if row["title"] != titles[row["id"]] or (row["role"],row["subrole"]) != ("AXWindow","AXStandardWindow"):
+            raise Refused("fixture AX title or standard role mismatch")
+        require_ax_capability(row,"move",True)
+        require_ax_capability(row,"resize",True)
+    result["admission_causes"] = {str(r["id"]):r["admission_cause"] for r in rows}
+    return key, result
+
+
 def require_ax_capability(row, name, expected):
     status, value = row.get(name+"_status"), row.get(name+"_settable")
     # CF Boolean is an unsigned char; older helpers can serialize it as 0/1.
@@ -231,12 +293,12 @@ class Session:
         self.checkpoint()
         return run(BINARY,"-m",*args)
 
-    def identity(self):
+    def identity(self, *, check_fixture=True):
         if (not self.daemon or self.daemon.poll() is not None or
             yabai_pids()!=[self.daemon.pid] or process_executable(self.daemon.pid)!=BINARY.resolve()
             or find_scroot() or borders_pids() or dock_pid()!=self.dock):
             raise Refused("daemon/Dock/external window manager identity changed")
-        if self.fixture and (self.fixture.p.poll() is not None or
+        if check_fixture and self.fixture and (self.fixture.p.poll() is not None or
             process_executable(self.fixture.p.pid)!=FIXTURE.resolve()):
             raise Refused("fixture process identity changed")
         status=self.query("diagnostics","--status")
@@ -252,7 +314,13 @@ class Session:
         return target,bounds,topology,windows
 
     def space(self):
-        return space_for(self.query("query","--spaces"),self.a.space_index,self.a.space_id)
+        s=space_for(self.query("query","--spaces"),self.a.space_index,self.a.space_id)
+        if self.topology is not None:
+            displays=self.query("query","--displays")
+            matches=[d for d in displays if d["id"]==self.a.display_id]
+            if len(matches)!=1 or matches[0]["index"]!=s["display"]:
+                raise Refused("disposable Space moved to another display")
+        return s
 
     def prepare(self):
         self.identity()
@@ -347,8 +415,12 @@ class Session:
         if command=="close" and previous and previous.get("id",0)>0:
             self.retired.add((self.fixture.p.pid,previous["id"]))
         if command in ("fixed","normal","second"):
-            if row["id"]<=0 or not row["title"].startswith("yabai-fq-"+self.nonce+"-"):
+            serial=len(self.report.get("created",[]))+1
+            if type(row["id"]) is not int or row["id"]<=0 or row["title"]!=f"yabai-fq-{self.nonce}-{serial}":
                 raise Refused("fixture creation acknowledgement invalid")
+            self.report.setdefault("created",[]).append({"id":row["id"],"title":row["title"],
+                "pid":self.fixture.p.pid,"command":command,"ack_ns":time.monotonic_ns()})
+            self.checkpoint()
         return row
 
     def sample(self, fixture, origin, resizable, *, generation=None, initial_reason=0,scratchpad=None):
@@ -435,28 +507,30 @@ class Session:
         off=self.a.recording_off
         key="RQ2" if off else "RQ1"
         self.phase(key,"Create a native standard window, then suppress exactly one later creation notification")
+        if off:
+            self.command("diagnostics","--profile","off")
+        expected_profile=0 if off else 2
+        recording_start=self.identity()
+        if recording_start["profile"]!=expected_profile:
+            raise Refused("wrong recording profile")
         first=self.fixture_action("normal",empty=True)
         before=self.await_state(first,"none",True)
+        if before["internal"]["admission_cause"] not in ("launch","ax_created"):
+            raise Refused("anchor did not exercise ordinary admission")
         self.retired.add((self.fixture.p.pid,first["id"]))
         pid=self.fixture.p.pid
         generation=before["internal"]["application_generation"]
         if not generation:
             raise Refused("missing fixture application generation")
-        if off:
-            self.command("diagnostics","--profile","off")
-        expected_profile=0 if off else 2
-        if self.identity()["profile"]!=expected_profile:
-            raise Refused("wrong recording profile")
         self.guard()
         arm=self.query("diagnostics","--qualification-arm-recovery",pid)
         if not arm.get("armed") or arm.get("pid")!=pid or arm.get("sid")!=self.a.space_id:
             raise Refused("fixture suppression lease was not established")
-        self.report["armed"]=arm
+        self.report["armed"]={**arm,"application_generation":generation,"anchor_id":first["id"]}
         self.checkpoint()
         second=self.fixture_action("second")
         if second["id"]==first["id"]:
             raise Refused("duplicate fixture identity")
-        ids={first["id"],second["id"]}
         titles={first["id"]:first["title"],second["id"]:second["title"]}
         def observe():
             s,tracked=self.guard()
@@ -467,38 +541,33 @@ class Session:
             self.report["last_observation"]={"native":native,"space":s,"tracked":tracked}
             self.evidence.event({"kind":"registration-observation","native":native,
                                  "tracked":list(tracked),"space":s["id"]})
-            return verify_observations(s,tracked,snap["snapshot"],native,2,ids,titles)
+            return verify_registration_sample(s,tracked,snap["snapshot"],native,pid,titles)
         result,timing=converge(observe,timeout=25)
         if result["generations"][str(first["id"])]!=before["internal"]["generation"]:
             raise Refused("anchor window generation changed")
         if any(g!=generation for g in result["application_generations"].values()):
             raise Refused("fixture application incarnation changed")
-        for row in result["ax"]:
-            if (row["role"],row["subrole"])!=("AXWindow","AXStandardWindow"):
-                raise Refused("fixture is not an AX standard window")
-            require_ax_capability(row,"move",True)
-            require_ax_capability(row,"resize",True)
         status=self.identity()
-        if status["profile"]!=expected_profile:
-            raise Refused("recording profile changed during recovery")
         # Save the exact final witness before any validation can refuse it.
         self.report["registration_witness"]={
             "pid":pid,"application_generation":generation,"sid":self.a.space_id,
             "window_id":second["id"],"creation_path":result["creation_paths"][str(second["id"])],
-            "lease":status["qualification_recovery"],"status":status}
+            "admission_cause":result["admission_causes"][str(second["id"])],
+            "lease":status["qualification_recovery"],"status":status,"recording_start":recording_start}
         self.checkpoint()
         history=self.query("diagnostics","--registration-history")
         if history["session"]!=self.session:
             raise Refused("registration history session changed")
         json_write(self.out/"registration-history.json",history)
-        witness=verify_recovery_witness(status["qualification_recovery"],pid,generation,
-            self.a.space_id,second["id"],result["creation_paths"][str(second["id"])])
-        events=verify_r1_history(history,pid,generation,self.a.space_id,second["id"])
+        recording=verify_recording(recording_start,status,expected_profile)
+        witness,events=verify_registration_trial(history,status["qualification_recovery"],pid,generation,
+            self.a.space_id,second["id"],result["creation_paths"][str(second["id"])],
+            result["admission_causes"][str(second["id"])])
         self.guard()
         self.evidence.capture(key+"-recovered",pid=pid,windows=result["windows"],
             context={"phase":key,"space":self.a.space_id})
         self.finish_phase(key,before=before,after=result,convergence=timing,witness=witness,
-                          history=events,recording_profile=expected_profile)
+                          history=events,recording_profile=expected_profile,recording=recording)
         self.report["result"]="passed_partial_coverage"
         self.checkpoint()
 
@@ -588,9 +657,8 @@ class Session:
         if unlocked["id"]!=f["id"] or unlocked["title"]!=f["title"]:
             raise Refused("AppKit changed fixture identity")
         after=self.await_state(f,"none",True,generation=gen,initial_reason=FIXED_REASON)
-        if self.identity()["profile"]!=0:
-            raise Refused("diagnostic profile changed during recovery")
-        self.finish_phase("FQ12",before=before,after=after)
+        recording=verify_recording(status,self.identity(),0)
+        self.finish_phase("FQ12",before=before,after=after,recording=recording)
         self.close()
         self.command("diagnostics","--profile","standard")
         self.report["final_status"]=self.identity()
@@ -599,12 +667,61 @@ class Session:
         self.report["result"]="passed_partial_coverage"
         self.checkpoint()
 
+    def save_failure_evidence(self):
+        # A refused screenshot or failed read must not erase the independent
+        # ledger. Never probe a replaced daemon or save a different session.
+        errors = {}
+        if self.daemon and self.daemon.poll() is None:
+            for name in ("status","registration-history","management-history","snapshot"):
+                try:
+                    status=self.identity(check_fixture=False)
+                    data=status if name=="status" else self.query("diagnostics","--"+name)
+                    if data.get("session")!=self.session:
+                        raise Refused("failure evidence session changed")
+                    json_write(self.out/("failure-"+name+".json"),data)
+                except Exception as exc:
+                    errors[name]=str(exc)[:400]
+        if self.fixture and self.fixture.current and self.fixture.current.get("id"):
+            try:
+                _,tracked=self.guard()
+                pid=self.fixture.p.pid
+                titles={w["id"]:w["title"] for w in self.report.get("created",[])}
+                current=self.fixture.current["id"]
+                if current not in tracked or not set(tracked).issubset(titles):
+                    raise Refused("fixture inventory unverified for failure capture")
+                native=inspect_before_action(pid)
+                if (native.get("pid")!=pid or not native.get("complete") or
+                    len(native["ax"])!=len(tracked) or len(native["cg"])!=len(tracked) or
+                    {w["id"] for w in native["cg"]}!=set(tracked) or
+                    {w["id"]:w["title"] for w in native["ax"]}!={wid:titles[wid] for wid in tracked} or
+                    any(w["title"]!=titles[wid] for wid,w in tracked.items())):
+                    raise Refused("independent identity unverified for failure capture")
+                self.guard()
+                self.evidence.capture("failure",pid=pid,windows=list(tracked.values()),
+                    context={"phase":self.active_phase,"space":self.a.space_id})
+            except Exception as exc:
+                errors["capture"]=str(exc)[:400]
+        if errors:
+            self.report["failure_evidence_errors"]=errors
+
+    def retirement(self):
+        armed=self.report["armed"]
+        witness=self.identity()["qualification_recovery"]
+        if (witness["pid"],witness["generation"],witness["sid"])!=(
+            armed["pid"],armed["application_generation"],armed["sid"]):
+            raise Refused("observer retirement identity changed")
+        if not witness["retired_ns"]:
+            raise Pending("exact observer retirement not yet witnessed")
+        if witness["retired_ns"] < max(witness["armed_ns"],witness["recovered_ns"]):
+            raise Refused("observer retirement ordering invalid")
+        return witness["retired_ns"],witness
+
     def cleanup_guard(self):
         self.identity()
         s=self.space()
         _,bounds,_,visible=self.desktop()
         # No titles or screenshots of foreign windows needed for this witness.
-        rows=[{k:w.get(k) for k in ("id","pid","owner","frame","alpha")} for w in visible[:64]]
+        rows=[{k:w.get(k) for k in ("id","pid","frame","alpha")} for w in visible[:64]]
         witness={"space":{"id":s["id"],"index":s["index"],"type":s["type"],
                           "label":s.get("label"),"visible":s.get("is-visible"),
                           "members":s["windows"][:128]},
@@ -645,9 +762,11 @@ class Session:
             self.fixture=None
         restored=not self.provisioned
         label_restored=not self.expected_label
-        if self.daemon and self.daemon.poll() is None:
+        if self.daemon and self.daemon.poll() is not None:
+            errors.append("owned daemon exited before cleanup")
+        elif self.daemon:
             try:
-                if self.provisioned or self.expected_label:
+                if self.provisioned or self.expected_label or self.retired:
                     converge(self.cleanup_guard,timeout=12)
                     self.cleanup_guard()
                 if self.provisioned:
@@ -664,6 +783,12 @@ class Session:
                     label_restored=True
             except Exception as exc:
                 errors.append("Space restoration incomplete: "+str(exc))
+            if self.report.get("armed"):
+                try:
+                    witness,timing=converge(self.retirement,timeout=10)
+                    self.report["observer_retirement"]={"witness":witness,"polling":timing}
+                except Exception as exc:
+                    errors.append("observer retirement: "+str(exc))
             try:
                 stop_child(self.daemon)
             except Exception as exc:
@@ -717,25 +842,16 @@ def main():
         s.report["error"]=str(exc) or type(exc).__name__
         if s.active_phase:
             s.report["phases"][s.active_phase].update(result="failed",error=s.report["error"])
-        s.guide.emit("failure",s.report["error"],status="failed")
         try:
-            if s.fixture and s.fixture.current and s.fixture.current.get("id"):
-                _,tracked=s.guard()
-                wid=s.fixture.current["id"]
-                if wid in tracked:
-                    native=inspect_before_action(s.fixture.p.pid)
-                    if native.get("complete") and {w["id"] for w in native["ax"]}=={wid} and {w["id"] for w in native["cg"]}=={wid}:
-                        s.capture("failure",{"window":tracked[wid]})
-            if s.daemon and s.daemon.poll() is None:
-                failure_status=s.identity()
-                json_write(out/"failure-status.json",failure_status)
-                json_write(out/"failure-snapshot.json",s.query("diagnostics","--snapshot"))
-                json_write(out/"failure-management-history.json",s.history())
-                json_write(out/"failure-registration-history.json",s.query("diagnostics","--registration-history"))
-        except Exception as evidence_error:
-            s.report["failure_evidence_error"]=str(evidence_error)
+            s.guide.emit("failure",s.report["error"],status="failed")
+        except OSError as progress_error:
+            s.report["progress_error"]=str(progress_error)
+        s.save_failure_evidence()
     finally:
-        s.guide.emit("cleanup","Stopping owned fixture and daemon only",status="running")
+        try:
+            s.guide.emit("cleanup","Stopping owned fixture and daemon only",status="running")
+        except OSError as exc:
+            s.report["progress_error"]=str(exc)
         s.report["cleanup"]=s.cleanup()
         if s.report["cleanup"]["result"]!="passed":
             s.report["result"]="failed"
