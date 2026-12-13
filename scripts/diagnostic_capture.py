@@ -10,8 +10,9 @@ import math
 import os
 from pathlib import Path
 import stat
+import sys
 import subprocess
-import tempfile
+import selectors
 import time
 import uuid
 
@@ -22,15 +23,29 @@ MAX_CAPTURE = 4 * 1024 * 1024
 
 
 def invoke(argv, timeout=10):
-    # Trusted local binaries; stdout to a temporary file, capped on read.
-    # Daemon itself bounds responses; observer has explicit record caps.
-    with tempfile.TemporaryFile() as out:
-        subprocess.run(argv, stdout=out, stderr=subprocess.DEVNULL,
-                       timeout=timeout, check=True)
-        out.seek(0)
-        raw = out.read(MAX_REPLY + 1)
-    if len(raw) > MAX_REPLY:
-        raise ValueError("reply exceeds limit")
+    # Enforce the byte cap while reading. A stalled helper or a descendant
+    # holding stdout open must not pin a probe or accumulate a temporary file.
+    deadline = time.monotonic() + timeout
+    raw = bytearray()
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        try:
+            with selectors.DefaultSelector() as poller:
+                poller.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not poller.select(remaining):
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                    chunk = os.read(child.stdout.fileno(), min(65536, MAX_REPLY + 1 - len(raw)))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                    if len(raw) > MAX_REPLY:
+                        raise ValueError("reply exceeds limit")
+            if child.wait(timeout=max(0, deadline - time.monotonic())):
+                raise subprocess.CalledProcessError(child.returncode, argv)
+        finally:
+            if child.poll() is None:
+                child.kill()
     data = json.loads(raw, parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
     if not isinstance(data, dict) or data.get("schema") != 1:
         raise ValueError("unexpected schema")
@@ -47,12 +62,81 @@ def capture_management(query):
             "management_history": history}
 
 
+def frame_valid(frame):
+    return (isinstance(frame, list) and len(frame) == 4
+            and all(type(x) in (float, int) and math.isfinite(x) for x in frame)
+            and frame[2] > 0 and frame[3] > 0)
+
+
+def compare_ax(snapshot, observed, internal, visible, result):
+    """Use positive reads only. Partial AX coverage never establishes absence."""
+    if (observed.get("ax_outcome") not in ("complete", "partial", "deadline")
+            or not observed.get("ax_trusted") or not observed.get("ax_id_available")):
+        return
+    rows = observed.get("ax_windows", [])
+    ax = {}
+    ids = set()
+    for row in rows:
+        pid, wid = row["pid"], row["id"]
+        if (type(pid) is not int or type(wid) is not int or min(pid, wid) <= 0
+                or wid in ids or not frame_valid(row["frame"])
+                or not observed["start_ns"] <= row["start_ns"] <= row["end_ns"] <= observed["end_ns"]):
+            result["coverage"]["ax_outcome"] = "invalid"
+            return
+        ids.add(wid)
+        ax[pid, wid] = row
+    result["coverage"]["ax_positive"] = len(ax)
+    agreed = {}
+    for key, row in ax.items():
+        pid, wid = key
+        if key not in internal:
+            result["candidates"].append({"kind": "ax_not_registered", "pid": pid,
+                                         "id": wid, "visible_cg": key in visible})
+        if key not in visible:
+            continue
+        delta = max(abs(x-y) for x, y in zip(row["frame"], visible[key]["frame"]))
+        if delta > 1.5:
+            result["candidates"].append({"kind": "ax_cg_disagreement", "pid": pid,
+                                         "id": wid, "max_point_delta": delta})
+        elif key in internal:
+            agreed[key] = row
+    result["coverage"]["registered_ax_cg_agreement"] = len(agreed)
+    if snapshot.get("structural_violations") != 0:
+        return
+    # Correlate by immutable window token and application generation in both
+    # bracketing snapshots. Do not infer visible Space from focus or frames.
+    groups = {}
+    for key, model in internal.items():
+        sid = model.get("managed_space")
+        if sid:
+            groups.setdefault(sid, []).append(key)
+    evidence = []
+    for view in snapshot["views"]:
+        sid = view["sid"]
+        keys = groups.get(sid, [])
+        if not keys or view["layout"] != 1:
+            continue
+        item = {"sid": sid, "result": "unobservable", "feasibility": "unobservable"}
+        evidence.append(item)
+        # Bound pairwise overlap analysis and the size of retained evidence.
+        if (len(keys) > 32 or view["flags"] & 0x600 != 0x200
+                or any(k not in agreed or not internal[k].get("generation")
+                       or not internal[k].get("application_generation") for k in keys)):
+            item["reason"] = "incomplete, invalid, dirty or over-budget view"
+            continue
+        from geometry_evidence import layout_geometry_evidence
+        item.update(layout_geometry_evidence(sid, snapshot, {k[1]: agreed[k] for k in keys}))
+        if item["result"] in ("target_mismatch", "overlap", "known_minimum_conflict"):
+            result["candidates"].append({"kind": item["result"], "sid": sid})
+    result["raw_geometry"] = evidence
+
+
 def compare(before, observed, after):
     a, b = before["snapshot"], after["snapshot"]
     # Dispatch revisions include the snapshot requests themselves. Require
     # adjacent revisions: intervening notifications make the witness stale,
     # even if the counts and cached geometry happen to be identical.
-    comparable = (before["session"] == after["session"]
+    comparable = (bool(before["session"]) and before["session"] == after["session"]
                   and a["epoch"] == b["epoch"]
                   and b["revision"] == a["revision"] + 1
                   and not a["truncated"] and not b["truncated"]
@@ -67,20 +151,31 @@ def compare(before, observed, after):
     if not comparable or not observed["cg_available"] or observed["cg_incomplete"]:
         return result
     internal = {(w["pid"], w["id"]): w for w in a["windows"]}
+    if (len(internal) != len(a["windows"]) or len(observed["cg_windows"]) > 1024 or
+            len(observed.get("ax_windows", [])) > 1024):
+        return result
+    visible = {}
     for cg in observed["cg_windows"]:
         if cg["layer"] != 0:
             continue
         key = cg["pid"], cg["id"]
+        if key in visible or not frame_valid(cg["frame"]):
+            result["candidates"].clear()
+            return result
+        visible[key] = cg
         model = internal.get(key)
         if model is None:
             result["candidates"].append({"kind": "visible_cg_not_registered",
                                          "pid": key[0], "id": key[1]})
-        elif model["cached_frame"] is not None:
+        elif frame_valid(model.get("cached_frame")):
             delta = max(abs(x-y) for x, y in zip(model["cached_frame"], cg["frame"]))
             if math.isfinite(delta) and delta > 1.5:
                 result["candidates"].append({"kind": "cg_cached_frame_difference",
                                              "pid": key[0], "id": key[1],
                                              "max_point_delta": delta})
+    result["coverage"] = {"visible_normal": len(visible), "registered": len(internal),
+                          "ax_outcome": observed.get("ax_outcome", "unobservable")}
+    compare_ax(a, observed, internal, visible, result)
     # These are witnesses, not violations: CG does not establish AX
     # eligibility or independent Space membership, nor feasible target.
     result["outcome"] = "candidates" if result["candidates"] else "no_candidates_in_scope"
@@ -112,10 +207,14 @@ def private_write(directory, record):
 
 def _write_locked(directory, fd, record):
     entries = []
-    for name in os.listdir(fd):
-        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if (name.endswith('.json') or name.endswith('.tmp')) and stat.S_ISREG(info.st_mode):
-            entries.append(info.st_size)
+    with os.scandir(fd) as directory_entries:
+        for i, entry in enumerate(directory_entries):
+            if i >= MAX_FILES * 2:
+                raise ValueError("capture directory scan limit reached")
+            if entry.name.endswith(('.json', '.tmp')):
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    entries.append(info.st_size)
     raw = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode()
     if len(entries) >= MAX_FILES or sum(entries) + len(raw) > MAX_TOTAL or len(raw) > MAX_CAPTURE:
         raise ValueError("capture retention cap reached; archive files explicitly")
@@ -133,6 +232,65 @@ def _write_locked(directory, fd, record):
     finally:
         os.unlink(tmp, dir_fd=fd)
     return directory / name
+
+
+def daemon_identity(binary):
+    """Read-only census. A failed inventory is distinct from an empty one."""
+    from qualify_runtime import process_executable
+    result = subprocess.run(["/usr/bin/pgrep", "-x", "yabai"], timeout=2,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if result.returncode == 1:
+        return "absent", None
+    if result.returncode:
+        return "unobservable", None
+    pids = [int(row) for row in result.stdout.split()]
+    if len(pids) != 1:
+        return "ambiguous", None
+    if process_executable(pids[0]) != Path(binary).resolve():
+        return "different_executable", None
+    return "present", pids[0]
+
+
+def watchdog_probe(identity, status, clock=time.monotonic_ns):
+    """Bracket one bounded status request without launching or repairing a daemon."""
+    start = clock()
+    state, reply = "unobservable", None
+    try:
+        state, pid = identity()
+        if state == "present":
+            response = status()
+            if (identity() != (state, pid) or response.get("daemon_pid") != pid
+                    or not isinstance(response.get("session"), str) or not response["session"]):
+                state = "identity_changed"
+            elif (type(response.get("incident")) is not int
+                  or type(response.get("incident_complete")) is not bool):
+                state = "invalid_status"
+            else:
+                state, reply = "responsive", response
+    except subprocess.TimeoutExpired:
+        state = "timeout"
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        state = "unobservable"
+    return {"schema": 1, "kind": "watchdog", "state": state,
+            "elapsed_ns": clock()-start}, reply
+
+
+def watch_cycle(status, observe, query, persist, state, full, allow_candidate):
+    """Never combine evidence across restarts or clear the retained slot."""
+    identity = (status["session"], status["incident"])
+    if status["incident"] and status["incident_complete"] and identity != state.get("last_incident"):
+        data = query("--incident")
+        if (data["session"], data["id"]) != identity or not data["complete"]:
+            raise ValueError("incident changed while exporting")
+        persist({"schema": 1, "kind": "incident", "incident": data})
+        state["last_incident"] = identity
+    record = observe(not full)
+    if any(record[name]["session"] != status["session"] for name in ("before", "after")):
+        raise ValueError("session changed during observation")
+    candidate = record["comparison"]["outcome"] == "candidates"
+    if full or (candidate and allow_candidate):
+        persist(record)
+    return candidate and allow_candidate
 
 
 def main():
@@ -179,28 +337,32 @@ def main():
     if args.watch:
         last_full = float("-inf")
         last_candidate = float("-inf")
-        last_incident = None
-        # One in-flight observation; no catch-up bursts; never clear or repair.
+        state = {}
+        last_state = None
+        # One in-flight observation. Bound retries even when probe time exceeds
+        # the sampling interval. A failed watcher never changes daemon state.
         try:
             while True:
                 started = time.monotonic()
-                status = query("--status")
-                identity = (status["session"], status["incident"])
-                if status["incident"] and status["incident_complete"] and identity != last_incident:
-                    data = query("--incident")
-                    if (data["session"], data["id"]) == identity and data["complete"]:
-                        persist({"schema":1,"kind":"incident","incident":data})
-                        last_incident = identity
-                full = started - last_full >= 60
-                record = observe(not full)
-                if full:
-                    persist(record)
-                    last_full = started
-                elif (record["comparison"]["outcome"] == "candidates"
-                      and started - last_candidate >= 60):
-                    persist(record)
-                    last_candidate = started
-                time.sleep(max(0, args.interval - (time.monotonic() - started)))
+                health, status = watchdog_probe(
+                    lambda: daemon_identity(binary),
+                    lambda: invoke([binary, "-m", "diagnostics", "--status"], timeout=2))
+                if status is not None:
+                    full = started - last_full >= 60
+                    if full:
+                        last_full = started
+                    try:
+                        saved = watch_cycle(
+                            status, observe, query, persist, state,
+                            full, started - last_candidate >= 60)
+                        if saved:
+                            last_candidate = started
+                    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+                        health.update(state="capture_failed", error=type(exc).__name__)
+                if health["state"] != last_state:
+                    print(json.dumps(health), file=sys.stderr, flush=True)
+                    last_state = health["state"]
+                time.sleep(max(1, args.interval - (time.monotonic() - started)))
         except KeyboardInterrupt:
             return
         return

@@ -81,3 +81,127 @@ def test_management_capture_requires_one_session():
         pass
     else:
         raise AssertionError("mixed daemon sessions accepted")
+
+
+def witnessed_geometry():
+    from copy import deepcopy
+    start = snapshot(1)
+    model = start["snapshot"]
+    model.update(structural_violations=0, views=[{"sid": 9, "layout": 1, "flags": 0x200}])
+    obs = observation()
+    obs.update(ax_trusted=True, ax_id_available=True, ax_outcome="partial",
+               ax_windows=[], cg_windows=[])
+    for wid, x in [(5, 0), (6, 420)]:
+        frame = [x, 0, 500, 800]
+        model["windows"].append({"id": wid, "pid": 10, "managed_space": 9,
+                                 "generation": wid, "application_generation": 13,
+                                 "cached_frame": frame})
+        model["nodes"].append({"sid": 9, "windows": [wid], "zoom": -1,
+                               "raw_area": [x, 0, 420, 800]})
+        obs["cg_windows"].append({"id": wid, "pid": 10, "layer": 0, "frame": frame})
+        obs["ax_windows"].append({"pid": 10, "id": wid, "frame": frame,
+                                  "start_ns": 2, "end_ns": 3})
+    end = deepcopy(start)
+    end["snapshot"].update(revision=2, ns=4)
+    return start, obs, end
+
+
+def test_independent_geometry_preserves_uncertainty(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))
+    a, obs, b = witnessed_geometry()
+    result = m.compare(a, obs, b)
+    assert result["coverage"]["registered_ax_cg_agreement"] == 2
+    geometry = result["raw_geometry"][0]
+    assert geometry["result"] == "overlap"
+    assert geometry["overlaps"][0]["width"] == 80
+    assert geometry["feasibility"] == result["geometry_convergence"] == "unobservable"
+    for s in (a, b):
+        s["snapshot"]["windows"][0]["learned_minimum"] = [500, 0]
+    assert m.compare(a, obs, b)["raw_geometry"][0]["result"] == "known_minimum_conflict"
+    obs["ax_windows"][1]["frame"] = [420, 0, 420, 800]
+    result = m.compare(a, obs, b)
+    assert result["raw_geometry"][0]["result"] == "unobservable"
+    assert result["candidates"][-1]["kind"] == "ax_cg_disagreement"
+
+
+def test_ax_gap_and_stale_incarnation(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))
+    a, obs, b = witnessed_geometry()
+    obs["ax_windows"].append({"pid": 17, "id": 19, "frame": [0, 0, 12, 12],
+                              "start_ns": 2, "end_ns": 3})
+    assert m.compare(a, obs, b)["candidates"][0] == {
+        "kind": "ax_not_registered", "pid": 17, "id": 19, "visible_cg": False}
+    b["snapshot"]["windows"][0]["generation"] += 1
+    assert m.compare(a, obs, b)["outcome"] == "unobservable"
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "time", "nan", "zero", "untrusted"])
+def test_invalid_ax_never_proves_geometry(bad):
+    a, obs, b = witnessed_geometry()
+    row = obs["ax_windows"][0]
+    if bad == "duplicate":
+        obs["ax_windows"].append(row)
+    elif bad == "time":
+        row["start_ns"] = 1
+    elif bad == "nan":
+        row["frame"] = [0, 0, float("nan"), 1]
+    elif bad == "zero":
+        row["id"] = 0
+    else:
+        obs["ax_trusted"] = False
+    result = m.compare(a, obs, b)
+    assert "raw_geometry" not in result and not result["candidates"]
+
+
+def test_subprocess_budget(monkeypatch):
+    import subprocess
+    import sys
+    monkeypatch.setattr(m, "MAX_REPLY", 64)
+    def run(source, timeout=3):
+        return m.invoke([sys.executable, "-c", source], timeout=timeout)
+    assert run('print(\'{"schema":1}\')') == {"schema": 1}
+    with pytest.raises(ValueError, match="exceeds"):
+        run("print('a' * 1000000)")
+    with pytest.raises(subprocess.TimeoutExpired):
+        run("import time; time.sleep(10)", timeout=0.1)
+    with pytest.raises(subprocess.CalledProcessError):
+        run("raise SystemExit(3)")
+
+
+@pytest.mark.parametrize("state", ["absent", "unobservable", "ambiguous", "different_executable"])
+def test_watchdog_never_queries_unidentified_daemon(state):
+    report, reply = m.watchdog_probe(lambda: (state, None), lambda: pytest.fail("queried"))
+    assert report["state"] == state and reply is None
+
+
+def test_watchdog_timeout_restart_and_recovery():
+    import subprocess
+    def identity():
+        return "present", 14
+    def timeout():
+        raise subprocess.TimeoutExpired("probe", 2)
+    report, reply = m.watchdog_probe(identity, timeout)
+    assert report["state"] == "timeout" and reply is None
+    status = {"daemon_pid": 14, "session": "A", "incident": 0, "incident_complete": False}
+    changing = iter([identity(), ("present", 15)])
+    report, reply = m.watchdog_probe(lambda: next(changing), lambda: status)
+    assert report["state"] == "identity_changed" and reply is None
+    times = iter([17, 114])
+    report, reply = m.watchdog_probe(identity, lambda: status, lambda: next(times))
+    assert report["state"] == "responsive" and reply == status and report["elapsed_ns"] == 97
+
+
+def test_incident_dedup_even_when_observer_fails():
+    saved, state = [], {}
+    current = {"session": "A", "incident": 19, "incident_complete": True}
+    def query(token):
+        assert token == "--incident"
+        return {"session": "A", "id": 19, "complete": True}
+    def observe(cg_only):
+        assert cg_only
+        return {"before": {"session": "A"}, "after": {"session": "B"}}
+    for _ in range(2):
+        with pytest.raises(ValueError, match="session changed"):
+            m.watch_cycle(current, observe, query, saved.append, state, False, True)
+    assert len(saved) == 1 and saved[0]["kind"] == "incident"
+    assert state["last_incident"] == ("A", 19)
