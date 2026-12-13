@@ -508,64 +508,73 @@ void space_manager_toggle_window_split(struct space_manager *sm, struct window *
     }
 }
 
-int space_manager_mission_control_index(uint64_t sid)
+// Selectors follow global Mission Control order across displays. Gestures
+// require two positions on the same display in one observation.
+struct space_positions
 {
-    uint64_t result = 0;
-    int desktop_cnt = 1;
+    uint64_t previous, next, selected, last;
+    int index, destination;
+    CFIndex display, destination_display;
+};
 
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
+static uint64_t space_manager_space_ref_id(CFDictionaryRef space)
+{
+    if (!space || CFGetTypeID(space) != CFDictionaryGetTypeID()) return 0;
+    CFNumberRef number = CFDictionaryGetValue(space, CFSTR("ManagedSpaceID"));
+    if (!number) number = CFDictionaryGetValue(space, CFSTR("id64"));
+    int64_t sid;
+    if (!number || CFGetTypeID(number) != CFNumberGetTypeID() || CFNumberIsFloatType(number) ||
+        !CFNumberGetValue(number, kCFNumberSInt64Type, &sid) || sid <= 0) return 0;
+    return (uint64_t)sid;
+}
 
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    for (int i = 0; i < display_spaces_count; ++i) {
-        CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, i);
-        CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-        int spaces_count = CFArrayGetCount(spaces_ref);
-
-        for (int j = 0; j < spaces_count; ++j) {
-            CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, j);
-            CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-            CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &result);
-            if (sid == result) goto out;
-
-            ++desktop_cnt;
+static struct space_positions space_manager_positions(uint64_t source, uint64_t destination, int ordinal)
+{
+    struct space_positions result = {0};
+    CFArrayRef displays = SLSCopyManagedDisplaySpaces(g_connection);
+    if (!displays) return result;
+    if (CFGetTypeID(displays) != CFArrayGetTypeID()) goto invalid;
+    int position = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(displays); ++i) {
+        CFDictionaryRef display = CFArrayGetValueAtIndex(displays, i);
+        if (!display || CFGetTypeID(display) != CFDictionaryGetTypeID()) goto invalid;
+        CFArrayRef spaces = CFDictionaryGetValue(display, CFSTR("Spaces"));
+        if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID()) goto invalid;
+        for (CFIndex j = 0; j < CFArrayGetCount(spaces); ++j) {
+            uint64_t sid = space_manager_space_ref_id(CFArrayGetValueAtIndex(spaces, j));
+            if (!sid || position == INT_MAX) goto invalid;
+            if (result.index && position == result.index) result.next = sid;
+            ++position;
+            if (position == ordinal) result.selected = sid;
+            if (sid == source) {
+                if (result.index) goto invalid;
+                result.index = position;
+                result.display = i;
+                result.previous = result.last;
+            }
+            if (sid == destination) {
+                if (result.destination) goto invalid;
+                result.destination = position;
+                result.destination_display = i;
+            }
+            result.last = sid;
         }
     }
+    CFRelease(displays);
+    return result;
+invalid:
+    CFRelease(displays);
+    return (struct space_positions){0};
+}
 
-    desktop_cnt = 0;
-out:
-    CFRelease(display_spaces_ref);
-    return desktop_cnt;
+int space_manager_mission_control_index(uint64_t sid)
+{
+    return space_manager_positions(sid, 0, 0).index;
 }
 
 uint64_t space_manager_mission_control_space(int desktop_id)
 {
-    uint64_t result = 0;
-    int desktop_cnt = 1;
-
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
-
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    for (int i = 0; i < display_spaces_count; ++i) {
-        CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, i);
-        CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-        int spaces_count = CFArrayGetCount(spaces_ref);
-
-        for (int j = 0; j < spaces_count; ++j) {
-            CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, j);
-            CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-            CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &result);
-            if (desktop_cnt == desktop_id) goto out;
-
-            ++desktop_cnt;
-        }
-    }
-
-    result = 0;
-out:
-    CFRelease(display_spaces_ref);
-    return result;
+    return space_manager_positions(0, 0, desktop_id).selected;
 }
 
 uint64_t space_manager_cursor_space(void)
@@ -576,98 +585,22 @@ uint64_t space_manager_cursor_space(void)
 
 uint64_t space_manager_prev_space(uint64_t sid)
 {
-    uint64_t p_sid = 0;
-    uint64_t n_sid = 0;
-
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
-
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    for (int i = 0; i < display_spaces_count; ++i) {
-        CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, i);
-        CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-        int spaces_count = CFArrayGetCount(spaces_ref);
-
-        for (int j = 0; j < spaces_count; ++j) {
-            CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, j);
-            CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-            CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &n_sid);
-            if (n_sid == sid) goto out;
-
-            p_sid = n_sid;
-        }
-    }
-
-out:
-    CFRelease(display_spaces_ref);
-    return p_sid != sid ? p_sid : 0;
+    return space_manager_positions(sid, 0, 0).previous;
 }
 
 uint64_t space_manager_next_space(uint64_t sid)
 {
-    uint64_t n_sid = 0;
-    bool found_sid = false;
-
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
-
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    for (int i = 0; i < display_spaces_count; ++i) {
-        CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, i);
-        CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-        int spaces_count = CFArrayGetCount(spaces_ref);
-
-        for (int j = 0; j < spaces_count; ++j) {
-            CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, j);
-            CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-            CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &n_sid);
-            if (found_sid) goto out;
-
-            found_sid = n_sid == sid;
-        }
-    }
-
-out:
-    CFRelease(display_spaces_ref);
-    return n_sid != sid ? n_sid : 0;
+    return space_manager_positions(sid, 0, 0).next;
 }
 
 uint64_t space_manager_first_space(void)
 {
-    uint64_t sid = 0;
-
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
-
-    CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, 0);
-    CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-
-    CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, 0);
-    CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-    CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &sid);
-
-    CFRelease(display_spaces_ref);
-    return sid;
+    return space_manager_mission_control_space(1);
 }
 
 uint64_t space_manager_last_space(void)
 {
-    uint64_t sid = 0;
-
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    if (!display_spaces_ref) return 0;
-
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, display_spaces_count-1);
-    CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-    int spaces_count = CFArrayGetCount(spaces_ref);
-
-    CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, spaces_count-1);
-    CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-    CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &sid);
-
-    CFRelease(display_spaces_ref);
-    return sid;
+    return space_manager_positions(0, 0, 0).last;
 }
 
 uint64_t space_manager_active_space(void)
@@ -790,8 +723,8 @@ static enum space_op_error space_manager_swap_space_with_space_on_display(uint32
     int b_window_list_count = 0;
     uint32_t *b_window_list = space_window_list(b_sid, &b_window_list_count, true);
 
-    struct view *a_view = table_find(&g_space_manager.view, &a_sid);
-    struct view *b_view = table_find(&g_space_manager.view, &b_sid);
+    struct view *a_view = space_manager_find_view(&g_space_manager, a_sid);
+    struct view *b_view = space_manager_find_view(&g_space_manager, b_sid);
 
     table_remove(&g_space_manager.view, &a_sid);
     table_remove(&g_space_manager.view, &b_sid);
