@@ -110,3 +110,19 @@ A private guest adapter required sole Space, owned foreground fixture and indepe
 O7/O8 replay of the two independent Obsidian captures preserved the recorded revision gap 254 → 340. Original and extracted observations reported sampled comparable visibility with no candidates in scope. Timeout and partial CG produced unobservable results (missing observation and incomplete CG respectively). Late reads and window reuse failed bracket compatibility. Denied AX retained sampled visibility but marked AX untrusted and eligibility, membership and geometry convergence unobservable. These are injected offline controls.
 
 Private evidence-04.tgz includes the three guest adapters, logs, manifests and records. SHA-256 `a1fbdb903d3faa0a8182b89efbba8a75f1623cea84bb58247a72d540fec0f2e7`.
+
+## Deferred publication and guarded drag on 9152123
+
+The clean Tart checkout at `915212340f9a50532c9b7527e17e90f302ad0d0a` passed 1,283 tests with four skips, 56 native checks and 483 dashboard tests. Signed suite verification, preflight, UI trust, running verification, smoke, C2 IPC and empty desktop capture passed on 26B123. The ad hoc daemon SHA-256 remained `c087b3a64001fbfff5689b5835176621cba24bce85c88a29e212e6300572d3b0`, driver `f46bb24d84a8bf874c43ae153a6fac11d8d3bd82c5829892ecad3823a9f434ac`.
+
+The G1 supervisor resolved symbols and rebuilt the identical helper `9f14b70a25d0a9d3323458842bd4bdb34d6d457c903e7bdd599f35a2d0124713`. After 400,829,000 ns of run-loop service, unshown WID 231 still returned four unpublished zeros. It stopped after this mismatch. The elapsed interval alone was insufficient. Neither ABI correctness nor behavior on visible windows is established.
+
+The first Zen attempt reached selection and refused input because WindowServer PID 167 WID 2 covered the destination. Its layer 2147483630 matched the guest's queried cursor level. The pointer independently read (1028, 527.70), exactly the previous endpoint. The 48-event archive verified, with zero losses, no profile references, passed cleanup and empty desktop. For an independent control the guest cursor was centered on the empty display before launching a fresh profile. No overlay exemption was added.
+
+With the pointer independently verified at (720, 450) before launch, both AX and CG checks passed on WID 260. The pointer matched the origin and destination before release. The smoother drag did not produce a third window within 31 observations. The 60-event archive verified with no losses, no profile references, cleanup passed and empty desktop. No managed Zen attempt. Zen 1.24.3b's packaged browser/omni.ja contains tabbrowser/drag-and-drop.js, which calls moveTabToSplitView before the detach path, and zen-components/ZenViewSplitter.mjs, which installs dragover handling when zen.splitView.enable-tab-drop is true. Both it and browser.tabs.allowTabDetach default to true. This suggests a separate profile control, without establishing the cause.
+
+### K1 tap mask control
+
+A private adapter compared CGGetEventTapList rows for the single supervised child against independently computed masks, diagnostic status and config readback. The initial adapter wrongly expected off as output. The existing ffm_mode_str prints disabled. After correcting only that expectation, PID 30664 had exactly one enabled default HID tap per sample. Off (1073742046, ID 861021530) → autofocus (1073742078, ID 278722862) → autoraise (same mask and ID) → off (1073742046, ID 233665123). All reported zero failures and matched CG. No ordinary windows, no other daemon, one Space throughout. Preflight passed after shutdown. This samples steady states and does not prove transition continuity, click delivery, failure recovery or permission revocation.
+
+Private evidence-05.tgz, SHA-256 `211e3febabb72295b35f3d0a22d4d594be88e952153aa4b4774175f49fd31ff9`, covers 9152123 through the tap control. All five private copies verified against the local checksum list.
