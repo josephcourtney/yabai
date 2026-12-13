@@ -163,3 +163,61 @@ def test_all_original_latency_limits_are_enforced_in_final_repeat():
     assert {v["metric"] for v in result["violations"]}=={
         f"{q}.{p}" for q in m.QUERIES for p in ("p50","p95","p99")}
     assert all(v["repeat"]==2 for v in result["violations"])
+
+
+def test_collector_round_trip_retains_real_idle_shape(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules,"qualify_runtime",SimpleNamespace(CANDIDATE=Path("unused")))
+    now = 0
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+    def request(*argv):
+        assert argv[1:3] == ("-m","query")
+        advance(.002)
+        return '[{"id":1}]'
+    monkeypatch.setattr(m,"time",SimpleNamespace(monotonic=lambda:now,sleep=advance))
+    monkeypatch.setattr(m,"process_sample",lambda pid:{"t":now,"cpu_s":now/100,"rss_kib":20480})
+    monkeypatch.setattr(m,"run",request)
+    ref = fixture_record()
+    ref["repeats"] = [{"idle":m.measure(1,15,0,.15),"query":m.measure(1,0,120,.15)}
+                      for _ in range(3)]
+    ref["proposed_standard_budgets"] = m.budget(ref["repeats"])
+    candidate = json.loads(json.dumps(ref))
+    assert candidate["repeats"][0]["idle"]["samples_ms"] == {k:[] for k in m.QUERIES}
+    assert m.compare_records(ref,candidate)["status"]=="pass"
+    bad = candidate["repeats"][-1]["idle"]
+    for samples in ({"spaces":[]},dict.fromkeys(m.QUERIES,[0]),
+                    {**dict.fromkeys(m.QUERIES,[]),"other":[]},dict.fromkeys(m.QUERIES,False)):
+        bad["samples_ms"]=samples
+        assert m.compare_records(ref,candidate)["status"]=="unmatched"
+
+
+@pytest.mark.parametrize("field,value", [("schema",True),("session",""),("session","x"*32),
+    ("daemon_pid",45),("daemon_pid",True),("profile",False),("profile",1),("profile","off")])
+def test_observe_profile_without_changing_it(monkeypatch,field,value):
+    raw = dict(schema=1,session="a"*32,daemon_pid=12,profile=0,ignored="private")
+    def read(*args):
+        assert args == ("candidate","-m","diagnostics","--status")
+        return json.dumps(raw)
+    monkeypatch.setattr(m,"run",read)
+    before = m.profile_witness("candidate",12,"off")
+    assert before == dict(session="a"*32,daemon_pid=12,profile=0)
+    raw[field]=value
+    with pytest.raises(ValueError):
+        m.profile_witness("candidate",12,"off")
+
+
+def test_recheck_profile_boundary_on_comparison():
+    ref, candidate = fixture_record(), fixture_record()
+    ref["proposed_standard_budgets"] = m.budget(ref["repeats"])
+    candidate["profile_before"] = dict(session="f"*32,daemon_pid=12,profile=0)
+    assert m.compare_records(ref,candidate)["status"]=="unmatched"
+    candidate["profile_after"] = dict(candidate["profile_before"])
+    assert m.compare_records(ref,candidate)["status"]=="pass"
+    candidate["profile_after"]["session"]="0"*32
+    assert m.compare_records(ref,candidate)["status"]=="unmatched"
+    candidate["profile_before"]["session"]="0"*32
+    candidate["profile"]="standard"
+    assert m.compare_records(ref,candidate)["status"]=="unmatched"

@@ -29,3 +29,11 @@ UV_CACHE_DIR=.cache/uv uv run --no-project --isolated --with-requirements requir
 ```
 
 No real daemon, IPC or desktop behavior was exercised. A live run requires operator-controlled isolation, quiet matched reference and candidate workloads, exact clean signed builds, matching host and config, recorded background conditions and explicit evidence of diagnostic profiles. Follow the [operator safety boundaries](operator-session-2026-12-13.md). The historical binaries predate the candidate's nonprompting startup guard. Do not rely on the child environment to prevent their permission prompts or assume an inert config prevents window management. If existing authorization for those executables cannot be established in isolation, keep historical native attribution blocked. No Dock, SIP, service or personal configuration change is authorized by this report.
+
+## End-to-end collector shape after 702a9d8d
+
+The initial validation fixture represented idle raw latency as an empty object. Inspection of the original 98ce3860 and 68b5d901 collectors showed three empty lists instead. A fake-clock trial using the actual measure function and a JSON round trip reproduced an unmatched verdict even against an identical record. Validation now recognizes that exact zero-sample form. Nonempty lists, partial domain sets and extra domains still fail during idle. No sample, percentile, timing boundary or budget was changed.
+
+New candidate comparisons read diagnostics status outside the measured intervals and check schema, PID, effective profile and matching session at both boundaries. The collector never sets a profile. A mismatch or unavailable status stops the candidate measurement. The original uninstrumented C0 path does not require diagnostic commands. Historical labels still lack these witnesses. Two endpoint samples cannot exclude an intervening change.
+
+The C0/C2, guided and profile suites passed 318 checks together. Inputs were synthetic. No historical private timing artifact was regraded, no live IPC was issued and all seven Q1 failures stand.

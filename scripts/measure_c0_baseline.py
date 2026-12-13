@@ -99,6 +99,25 @@ def identity() -> tuple[int, str]:
     return pids[0], started
 
 
+def check_profile(data, profile):
+    if (not isinstance(data,dict)
+            or type(data.get("daemon_pid")) is not int or not 0 < data["daemon_pid"] < 2**31
+            or type(data.get("profile")) is not int
+            or data["profile"] != ("off","minimal","standard","trace").index(profile)
+            or not isinstance(data.get("session"),str) or len(data["session"]) != 32
+            or any(c not in "0123456789abcdef" for c in data["session"])):
+        raise ValueError("invalid diagnostic profile evidence")
+
+
+def profile_witness(binary, pid, profile):
+    """Read the existing profile without changing it or timing this query."""
+    data = json.loads(run(str(binary), "-m", "diagnostics", "--status"), object_pairs_hook=unique_fields)
+    check_profile(data, profile)
+    if type(data.get("schema")) is not int or data["schema"] != 1 or data["daemon_pid"] != pid:
+        raise ValueError("candidate profile or process mismatch")
+    return {k:data[k] for k in ("profile","daemon_pid","session")}
+
+
 def measure(pid: int, seconds: float, requests: int, period: float) -> dict:
     from qualify_runtime import CANDIDATE
     resources = [process_sample(pid)]
@@ -176,6 +195,11 @@ def validate_record(record):
             or not measurement(protocol["idle_s"]) or not 10 <= protocol["idle_s"] <= 60
             or protocol["queries"] != list(QUERIES)):
         raise ValueError("invalid protocol")
+    if "profile_before" in record or "profile_after" in record:
+        for key in ("profile_before","profile_after"):
+            check_profile(record[key],record["profile"])
+        if record["profile_before"] != record["profile_after"]:
+            raise ValueError("inconsistent profile evidence")
     counts = {}
     for repeat in repeats:
         for mode in ("idle","query"):
@@ -190,8 +214,13 @@ def validate_record(record):
                     or levels != sorted(levels)):
                 raise ValueError("invalid resource sample")
             domains = set(QUERIES) if mode=="query" else set()
-            if any(not isinstance(sample[k],dict) or set(sample[k])!=domains
-                   for k in ("counts","samples_ms","latency_ms")):
+            # The original collector retains one empty raw list per domain
+            # during idle, although the two summary mappings are empty.
+            raw_samples = sample["samples_ms"]
+            if mode == "idle" and raw_samples == {q:[] for q in QUERIES}:
+                raw_samples = {}
+            if any(not isinstance(section,dict) or set(section)!=domains
+                   for section in (sample["counts"],raw_samples,sample["latency_ms"])):
                 raise ValueError("incomplete measurement domains")
             for domain in domains:
                 bounds = sample["counts"][domain]
@@ -346,6 +375,9 @@ def main() -> int:
         else:
             data["independent_probe"] = {"status": "unobservable", "reason": "probe not supplied"}
         write_private(a.output, data)
+        if reference is not None:
+            data["profile_before"] = profile_witness(CANDIDATE, daemon[0], a.profile)
+            write_private(a.output, data)
         for i in range(a.repetitions):
             if identity() != daemon:
                 raise RuntimeError("daemon changed during baseline")
@@ -356,6 +388,11 @@ def main() -> int:
             data["repeats"].append({"idle": idle, "query": query})
             write_private(a.output, data)
             print(f"Completed repeat {i+1}/{a.repetitions}", flush=True)
+        if reference is not None:
+            data["profile_after"] = profile_witness(CANDIDATE, daemon[0], a.profile)
+            write_private(a.output, data)
+            if data["profile_before"] != data["profile_after"]:
+                raise RuntimeError("diagnostic session changed during measurement")
         if (tracked_changes() or git("rev-parse", "HEAD") != head or fingerprint() != stamp
                 or identity() != daemon or config_snapshot(CANDIDATE) != data["config"]):
             raise RuntimeError("checkout or executable changed during baseline")
