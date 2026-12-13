@@ -210,3 +210,29 @@ After signing, c8f5b869 [offline tree capture](g2-geometry.md) passed the native
 On the local registration branch after af1b04fc, ef996123 added [manual terminal capture](gq4-images.md#single-manual-request-from-a-terminal) and 10591f4e added the private comparison diagram. 3a90f0f3 adds [workload churn checks](c2-attribution-audit.md) with no latency threshold change. Clean 3a90f0f31279b96e593e54edca985d8bdc6f12ae passed 1,078 Python cases with three optional skips, 56 C tests, the portable gates, 332 Textual-enabled diagnostic cases and both IPC sanitizer runs. Temporary logs in /private/tmp/yabai-gate.UjxvkY. No signing or new native desktop evidence at that revision.
 
 2b5aeb9e and 22aea5bb share [checked parent and level observations](c1-query-observation.md) across R1, F1 and window queries and reject unavailable alpha in query output. These are local corrections under existing C1, F1 and R1 decisions. F1 fault controls, legacy level and iterator fixtures and negative query tests are recorded there. The next controlled session must cover query compatibility under window churn, float recovery and matched timing. The GQ4 controls used only synthetic images. No new upstream disposition, qualification or deployment.
+
+## Signed checkout 54455c6f897d586ab2cce3b394584bd0d33ca544
+
+After 22aea5bb, clean 232ba5eb passed 1,078 Python cases, 56 native tests, portable checks, IPC sanitizers and 332 dashboard-enabled cases. 50dedde7 added [Q06 bounded border sends](c1-border-notifications.md) and passed the same gates with 1,079 Python cases. Neither intermediate revision was promoted. 54455c6f added [C3 dependent rule guards](c3-transfer-audit.md#rule-dependencies-after-50dedde7). The 120 focused cases cover mocked transfer responses and IPC lifetime.
+
+Clean arm64 macOS 27.0.1 build 26A434 passed `just test-local` with 1,080 Python cases, three optional skips, all 56 native tests and the portable optimized and sanitizer checks. Five existing CVDisplayLink deprecation warnings. The Textual-enabled diagnostic run passed 332 cases including the optional pilots. These suites overlap. The IPC lifetime fixture passed ASan/UBSan and TSan, then ten additional runs under each. Repeating the one-slot section of the private Mach fixture 10,000 times in one optimized process passed rights, two timeout disposals and resumed delivery on every cycle. The external time utility could not read the system clock rate in the sandbox. A direct checked subprocess rerun passed. This synthetic stress trial cannot establish real animation behavior, long-run RSS or Q1 timing.
+
+The G1 supervisor verified symbols and dependencies only. Its temporary helper SHA-256 was e00a58e7a31b70c506b8227cb5ff13779fd5e76dc319dab309031850bfc115dc. Zero observations, ABI unverified. The checkout-only signed yabai-v7.1.25 suite passed provenance and signature verification.
+
+```text
+ba57d52147f261900054eaccb5c44e51634dec614b28e0d5c5d5f4e8e95e7e8c  bin/yabai
+6d8d6a01a34e485f80416c979643aa4b3955ef74407f300c336364ba16a268d7  bin/diagnostic-observer
+c707b5a2cb3d225abb4974183bf81848be27f3e1b8e0383ce532766471843ec7  bin/qualification-ui-driver
+e725ababd78d70ef793bb7fa29a372df0c44214cf149a0a409aedd5a75cf6cf3  bin/qualification-capture
+8e67c37e10d67e2f8fa2152e9dd1815038d0c808314fae193a1d1f9ef150065e  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+The preflight failed isolation. Candidate Accessibility trusted, no Scroot or borders found, zero invalid-window messages in the preceding 30 seconds. Existing PID 25784 was using the separate yabai-r1-qual checkout. No candidate daemon launch, UI stimulus, service change, capture, Dock operation or permission change. Temporary logs at /private/tmp/yabai-gate.w6xrPo. Later records-only commits change HEAD, so rebuild and reverify before the [operator session](operator-session-2026-12-13.md).
+
+### Acceptance dependencies
+
+- K1, K2, P0.5, F1 and R1 require a quiet disposable login or test Mac. Run preflight, the daemon-free control, managed recovery and paired RQ trials in the documented order. Retain failed or partial receipts. The seven earlier Q1 failures require a fresh matched reference and candidate with unchanged budgets.
+- C1/C2 and O1–O6 need native saturation, actual observer and subscriber timing, controlled faults and compatible service and payload identities. Full query serialization, graceful shutdown, delayed transfer settlement and SA peer policy remain incomplete. No permission to inject or deploy is implied.
+- C3 and R need native Space, focus, movement and gesture witnesses. In particular verify rule focus while switching displays, pending gesture refusal, grid placement on a hidden target, sticky and scratchpad interactions, and normal animation after an optional border receiver falls behind. The ordinary desktop is excluded.
+- G1 requires a supervised disposable fixture on the exact build. N needs independent control-to-window bindings, including actual closure and detach. Synthetic membership and layout models cannot justify enabling N or G2. GQ4/GQ5 still require separate pixel consent and matched overhead, privacy and failure trials. O7/O8 remain offline tools.
+- Phase I and Q6 require qualified predecessors. D0–D5, SVC and F01 have not passed their entry gates. No merge to main.

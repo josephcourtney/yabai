@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[December 13 development evidence](integration-2026-12-13.md) records signed af1b04fc, verified inventory and admission guards, passive notification reporting and supervised G1 tooling. Later work through 22aea5bb adds checked F1 and query observations, GQ4 terminal review and Q1 workload controls. The c8f5b869 G2 tree adapter remains offline. Preflight refused isolation. No live, comparative or promotion gate advanced.
+[December 13 development evidence](integration-2026-12-13.md) records signed 54455c6f, checked F1 and query observations, GQ4 manual review, Q1 workload checks, Q06 border backpressure and C3 rule placement guards. Preflight refused an existing daemon. G1 remains symbols-only and N/G2 remain offline. No live, comparative or promotion gate advanced.
 
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
 
