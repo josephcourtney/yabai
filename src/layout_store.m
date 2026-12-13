@@ -596,6 +596,105 @@ bool layout_store_dump_session(FILE *rsp, char *err_msg, size_t err_size)
     }
 }
 
+// Keep the session format's registered, eligible, non-floating scope. The
+// second read must contain exactly the planned set, including empty Spaces.
+static bool layout_session_inventory(NSMutableDictionary *displays, NSMutableDictionary *membership,
+                                     NSMutableArray *ordered_ids)
+{
+    int display_count = 0;
+    uint32_t *display_list = display_manager_active_display_list(&display_count);
+    if (!display_list || display_count <= 0 || mission_control_is_active()) return false;
+    for (int i = 0; i < display_count; ++i) {
+        int space_count = 0;
+        uint32_t did = display_list[i];
+        if (!did) return false;
+        uint64_t *space_list = display_space_list(did, &space_count);
+        if (!space_list || space_count <= 0) return false;
+        for (int j = 0; j < space_count; ++j) {
+            uint64_t sid = space_list[j];
+            if (!sid) return false;
+            if (!space_is_user(sid)) continue;
+            if (displays[@(sid)]) return false;
+            displays[@(sid)] = @(did);
+
+            int count = 0;
+            uint32_t *ids = NULL;
+            if (!space_window_inventory(sid, &ids, &count) || count < 0 || (count && !ids)) return false;
+            for (int k = 0; k < count; ++k) {
+                if (!ids[k]) return false;
+                struct window *w = window_manager_find_window(&g_window_manager, ids[k]);
+                if (!w || !window_manager_is_window_eligible(w) || window_check_flag(w, WINDOW_FLOAT)) continue;
+                if (w->id != ids[k] || membership[@(w->id)] || membership.count >= 512) return false;
+                membership[@(w->id)] = @(sid);
+                [ordered_ids addObject:@(w->id)];
+            }
+        }
+    }
+    return displays.count > 0;
+}
+
+struct layout_session_identity {
+    uint32_t wid;
+    uintptr_t token;
+    pid_t pid;
+    uint64_t generation;
+};
+
+static bool layout_session_current(struct window *window, struct layout_session_identity identity, uint64_t sid)
+{
+    struct window *w = window_manager_find_window(&g_window_manager, identity.wid);
+    struct application *app = window_manager_find_application(&g_window_manager, identity.pid);
+    return w && w == window && w->id == identity.wid && identity.token && w->event_token == identity.token &&
+           app && w->application == app && identity.pid > 0 && app->pid == identity.pid &&
+           identity.generation && app->reconcile_generation == identity.generation &&
+           __atomic_load_n(&w->id_ptr, __ATOMIC_ACQUIRE) == &w->id &&
+           !window_check_flag(w, WINDOW_STICKY) && !mission_control_is_active() &&
+           creation_server_owner(w->id, identity.pid) && space_manager_confirm_window_on_space(sid, w->id);
+}
+
+// Destroying an old root also removes its managed links. Do not let an
+// incomplete inventory silently drop an unplanned occupant or a foreign link.
+static bool layout_session_placements_current(NSDictionary *displays, NSDictionary *sources)
+{
+    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableSet *active_views = [NSMutableSet set];
+    for (NSNumber *key in displays) {
+        uint64_t sid = key.unsignedLongLongValue;
+        struct view *view = table_find(&g_space_manager.view, &sid);
+        if (!view) continue;
+        if (!view->root || view->sid != sid) return false;
+        [active_views addObject:[NSValue valueWithPointer:view]];
+        for (struct window_node *node = window_node_find_first_leaf(view->root); node;
+             node = window_node_find_next_leaf(node)) {
+            if (node->window_count < 0 || node->window_count > NODE_MAX_WINDOW_COUNT) return false;
+            for (int i = 0; i < node->window_count; ++i) {
+                uint32_t wid = node->window_list[i];
+                if ([sources[@(wid)] unsignedLongLongValue] != sid || [seen containsObject:@(wid)] ||
+                    table_find(&g_window_manager.managed_window, &wid) != view) return false;
+                [seen addObject:@(wid)];
+            }
+        }
+    }
+    table_for (struct view *view, g_window_manager.managed_window, {
+        uint32_t wid = *(uint32_t *)bucket->key;
+        if ((sources[@(wid)] || [active_views containsObject:[NSValue valueWithPointer:view]]) &&
+            ![seen containsObject:@(wid)]) return false;
+    })
+    return true;
+}
+
+static bool layout_session_targets_current(NSDictionary *planned_spaces)
+{
+    if (mission_control_is_active()) return false;
+    for (NSNumber *index in planned_spaces) {
+        uint64_t sid = [planned_spaces[index] unsignedLongLongValue];
+        struct view *view = table_find(&g_space_manager.view, &sid);
+        if (!view || view->sid != sid || !space_is_user(sid) ||
+            space_manager_mission_control_space(index.intValue) != sid) return false;
+    }
+    return true;
+}
+
 bool layout_store_restore_session(const char *name_or_path, char *out_path, size_t out_path_size, char *err_msg, size_t err_size)
 {
     @autoreleasepool {
@@ -619,46 +718,34 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             return false;
         }
 
-        int display_count = 0;
-        uint32_t *display_list = display_manager_active_display_list(&display_count);
+        NSMutableDictionary *displays = [NSMutableDictionary dictionary];
+        NSMutableDictionary *membership = [NSMutableDictionary dictionary];
+        NSMutableArray *ordered_ids = [NSMutableArray array];
+        if (!layout_session_inventory(displays, membership, ordered_ids)) {
+            snprintf(err_msg, err_size, "session inventory unavailable, ambiguous or over capacity");
+            return false;
+        }
         struct window *all_windows[512];
+        struct layout_session_identity identities[512];
         uint64_t sources[512], targets[512];
         struct layout_match_key all_keys[512];
         bool globally_used[512] = {false};
-        int all_count = 0;
-
-        for (int i = 0; i < display_count; ++i) {
-            int space_count = 0;
-            uint64_t *space_list = display_space_list(display_list[i], &space_count);
-            if (!space_list) continue;
-
-            for (int j = 0; j < space_count; ++j) {
-                uint64_t sid = space_list[j];
-                if (!space_is_user(sid)) continue;
-
-                int w_count = 0;
-                uint32_t *w_list;
-                if (!space_window_inventory(sid, &w_list, &w_count)) {
-                    snprintf(err_msg, err_size, "session inventory unavailable on Space %llu", sid);
-                    return false;
-                }
-                for (int k = 0; k < w_count; ++k) {
-                    struct window *w = window_manager_find_window(&g_window_manager, w_list[k]);
-                    if (w && window_manager_is_window_eligible(w) && !window_check_flag(w, WINDOW_FLOAT)) {
-                        if (all_count == 512) {
-                            snprintf(err_msg, err_size, "session restore exceeds window capacity");
-                            return false;
-                        }
-                        if (!space_manager_confirm_window_on_space(sid, w->id)) {
-                            snprintf(err_msg, err_size, "unknown session source for window %u", w->id);
-                            return false;
-                        }
-                        sources[all_count] = sid;
-                        all_windows[all_count] = w;
-                        all_count++;
-                    }
-                }
+        int all_count = (int)ordered_ids.count;
+        for (int i = 0; i < all_count; ++i) {
+            uint32_t wid = [ordered_ids[i] unsignedIntValue];
+            struct window *w = window_manager_find_window(&g_window_manager, wid);
+            if (!w || !w->application) {
+                snprintf(err_msg, err_size, "missing session owner for window %u", wid);
+                return false;
             }
+            sources[i] = [membership[@(wid)] unsignedLongLongValue];
+            identities[i] = (struct layout_session_identity){ wid, w->event_token, w->application->pid,
+                                                              w->application->reconcile_generation };
+            if (!layout_session_current(w, identities[i], sources[i])) {
+                snprintf(err_msg, err_size, "unknown session source for window %u", wid);
+                return false;
+            }
+            all_windows[i] = w;
         }
 
         /* Plan and validate EVERY space before moving a single window.
@@ -678,8 +765,8 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             }
             int mci = [s_dict[@"index"] intValue];
             uint64_t sid = mci > 0 ? space_manager_mission_control_space(mci) : 0;
-            if (!sid || !space_manager_find_view(&g_space_manager, sid) ||
-                planned_windows[@(mci)]) {
+            if (!sid || !displays[@(sid)] || !table_find(&g_space_manager.view, &sid) ||
+                planned_windows[@(mci)] || [[planned_spaces allValues] containsObject:@(sid)]) {
                 snprintf(err_msg, err_size, "missing or duplicate target Space index %d", mci);
                 return false;
             }
@@ -765,20 +852,47 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             }
         }
 
-        // A submitted Space move can still be pending. Never rebuild a tree
-        // from requested membership or retry through a second backend.
+        if (!layout_session_targets_current(planned_spaces) || !layout_session_placements_current(displays, membership)) {
+            snprintf(err_msg, err_size, "session target or placement changed during planning");
+            return false;
+        }
+
+        // A submitted Space move can still be pending. Never retry through a
+        // second backend or commit from the requested membership alone.
         for (int i = 0; i < all_count; ++i) {
             struct window *w = all_windows[i];
-            if (sources[i] != targets[i] && !space_manager_confirm_window_on_space(sources[i], w->id)) {
-                snprintf(err_msg, err_size, "session source changed at window %u, earlier moves may be partial", w->id);
+            if (!layout_session_current(w, identities[i], sources[i])) {
+                snprintf(err_msg, err_size, "session source changed at window %u, earlier moves may be partial", identities[i].wid);
                 return false;
             }
-            bool confirmed = sources[i] != targets[i] ? managed_move_confirmed(w, targets[i]) :
-                             space_manager_confirm_window_on_space(targets[i], w->id);
-            if (!confirmed) {
-                snprintf(err_msg, err_size, "session membership unconfirmed at window %u, moves may be partial", w->id);
+            if (sources[i] != targets[i] && !managed_move_confirmed(w, targets[i])) {
+                snprintf(err_msg, err_size, "session membership unconfirmed at window %u, moves may be partial", identities[i].wid);
                 return false;
             }
+        }
+
+        // Later moves can invalidate earlier observations. Finish every
+        // inventory, index and identity check before touching even one tree.
+        NSMutableDictionary *final_displays = [NSMutableDictionary dictionary];
+        NSMutableDictionary *final_membership = [NSMutableDictionary dictionary];
+        if (!layout_session_inventory(final_displays, final_membership, nil) ||
+            ![final_displays isEqualToDictionary:displays] || final_membership.count != membership.count ||
+            !layout_session_placements_current(displays, membership)) {
+            snprintf(err_msg, err_size, "session inventory, placement or topology changed, moves may be partial");
+            return false;
+        }
+        for (int i = 0; i < all_count; ++i) {
+            uint32_t wid = identities[i].wid;
+            if ([final_membership[@(wid)] unsignedLongLongValue] != targets[i] ||
+                !layout_session_current(all_windows[i], identities[i], targets[i])) {
+                snprintf(err_msg, err_size, "session final membership unconfirmed at window %u, moves may be partial", wid);
+                return false;
+            }
+        }
+
+        if (!layout_session_targets_current(planned_spaces)) {
+            snprintf(err_msg, err_size, "session target changed during transfer, moves may be partial");
+            return false;
         }
 
         for (NSDictionary *s_dict in spaces_arr) {
@@ -788,7 +902,11 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                 snprintf(err_msg, err_size, "session Space index %d changed during restore, result may be partial", mci);
                 return false;
             }
-            struct view *view = space_manager_find_view(&g_space_manager, sid);
+            struct view *view = table_find(&g_space_manager.view, &sid);
+            if (!view || view->sid != sid) {
+                snprintf(err_msg, err_size, "session view changed during restore, result may be partial");
+                return false;
+            }
             NSArray *indexes = planned_windows[@(mci)];
 
             struct window *space_windows[256];
