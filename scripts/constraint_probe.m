@@ -1,5 +1,5 @@
 // G1 ABI experiment, built separately from yabai. No arbitrary window target.
-// Only --verify-fixture BUILD invokes SkyLight, on unshown windows we own.
+// Only exact-build fixture modes invoke SkyLight, on unshown windows we own.
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
 #include <float.h>
@@ -149,7 +149,7 @@ static int emit(NSDictionary *object, int status)
 }
 
 #ifndef G1_SYNTHETIC
-static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows)
+static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferred)
 {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -170,12 +170,28 @@ static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows)
             window.maxSize = hi;
         }
         NSInteger wid = window.windowNumber;
-        BOOL valid = wid > 0 && wid <= UINT32_MAX && !window.visible &&
+        uint64_t elapsed = 0;
+        if (deferred) {
+            // Single read after an AppKit run-loop interval, never a retry
+            // of a mismatched observation. Keep the helper alarm in force.
+            uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+            __block BOOL serviced = NO;
+            CFRunLoopPerformBlock(CFRunLoopGetCurrent(), kCFRunLoopDefaultMode, ^{ serviced = YES; });
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+            uint64_t end = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+            if (!serviced || !start || end <= start || end-start < 200000000ULL) {
+                [window close];
+                return NO;
+            }
+            elapsed = end-start;
+        }
+        BOOL valid = wid > 0 && wid <= UINT32_MAX && !window.visible && wid == window.windowNumber &&
             ((window.styleMask & NSWindowStyleMaskResizable) != 0) == canResize &&
             (!canResize || (CGSizeEqualToSize(window.minSize, lo) && CGSizeEqualToSize(window.maxSize, hi)));
         if (valid) {
             CGSize frame = window.frame.size;
-            NSDictionary *sample = observe(api, (uint32_t)wid, i+1, frame, canResize, lo, hi);
+            NSMutableDictionary *sample = [observe(api, (uint32_t)wid, i+1, frame, canResize, lo, hi) mutableCopy];
+            sample[@"run_loop_ns"] = @(elapsed);
             [rows addObject:sample];
             valid = [sample[@"matches_control"] boolValue] && wid == window.windowNumber &&
                     CGSizeEqualToSize(frame, window.frame.size) && !window.visible;
@@ -189,7 +205,8 @@ static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows)
 int main(int argc, char **argv)
 {
     @autoreleasepool {
-        BOOL fixture = argc == 3 && !strcmp(argv[1], "--verify-fixture");
+        BOOL deferred = argc == 3 && !strcmp(argv[1], "--verify-deferred-fixture");
+        BOOL fixture = deferred || (argc == 3 && !strcmp(argv[1], "--verify-fixture"));
         if (!fixture && !(argc == 2 && !strcmp(argv[1], "--capabilities"))) return 2;
         char build[64] = {0};
         size_t length = sizeof build;
@@ -200,7 +217,7 @@ int main(int argc, char **argv)
         struct g1_api api = resolve_api();
         NSMutableArray *rows = [NSMutableArray array];
         BOOL supported = available(api);
-        BOOL matched = fixture && supported && verify_fixture(api, rows);
+        BOOL matched = fixture && supported && verify_fixture(api, rows, deferred);
         NSString *state = !supported ? @"unsupported" : !fixture ? @"unverified" :
                           matched ? @"fixture_matched" : @"inconclusive";
         return emit(@{@"schema":@1, @"source":@"SLSWindowIteratorGetConstraints",

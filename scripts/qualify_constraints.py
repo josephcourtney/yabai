@@ -58,7 +58,8 @@ def validate(reply, build, arch, fixture):
             require(fixed or lo[i] <= size[i] <= hi[i])
 
 
-def supervise(pin, report, requested, check):
+def supervise(pin, report, requested, check, *, deferred=False):
+    require(not deferred or requested is not None)
     build,arch = report["os_build"],report["architecture"]
     report["capabilities"] = pin.run("--capabilities", timeout=7, limit=65536)
     validate(report["capabilities"],build,arch,False)
@@ -67,11 +68,16 @@ def supervise(pin, report, requested, check):
     require(requested == build)
     check()
     print("G1 ready. Checking three unshown fixture windows once.", flush=True)
-    code, reply = pin.run("--verify-fixture",build,timeout=7,limit=65536,failure_report=True)
+    mode = "--verify-deferred-fixture" if deferred else "--verify-fixture"
+    report["fixture_mode"] = mode
+    code, reply = pin.run(mode,build,timeout=7,limit=65536,failure_report=True)
     report.update(fixture_exit=code,fixture=reply)
     check()
     require(code == 0)
     validate(reply,build,arch,True)
+    for row in reply["observations"]:
+        elapsed = row.get("run_loop_ns")
+        require(type(elapsed) is int and (200_000_000 <= elapsed < 5_000_000_000 if deferred else elapsed == 0))
     return "fixture_matched"
 
 
@@ -79,7 +85,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory",required=True,type=Path)
     parser.add_argument("--disposable-fixture",metavar="EXACT_BUILD")
+    parser.add_argument("--after-run-loop",action="store_true",
+                        help="sample unshown controls once after servicing the AppKit run loop")
     args = parser.parse_args(argv)
+    if args.after_run_loop and not args.disposable_fixture:
+        parser.error("--after-run-loop requires --disposable-fixture EXACT_BUILD")
     if sys.platform != "darwin":
         parser.error("requires macOS")
     report = {"schema":1,"outcome":"incomplete","started_ns":time.monotonic_ns()}
@@ -97,7 +107,7 @@ def main(argv=None):
             def check():
                 require(clean_revision()==head and fingerprint(SOURCE)==report["source_sha256"])
                 inspect_idle()
-            outcome = supervise(pin,report,args.disposable_fixture,check)
+            outcome = supervise(pin,report,args.disposable_fixture,check,deferred=args.after_run_loop)
             require(clean_revision()==head and fingerprint(SOURCE)==report["source_sha256"])
             report["outcome"] = outcome
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError,KeyboardInterrupt) as exc:
