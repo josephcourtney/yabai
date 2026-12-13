@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[December 13 development evidence](integration-2026-12-13.md) records the signed 7506a7e5 checkpoint, including swap revalidation, failed AX reads, private evidence verification and the opt-in image worker under synthetic tests. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
+[December 13 development evidence](integration-2026-12-13.md) records the signed 702a9d8d candidate, owner overload accounting, AX admission checks, transfer guards and explicit image review. The native-tab transition remains fixture-only. Preflight verified Accessibility and refused isolation. The later 1923f74 timing reader correction leaves all original thresholds and failures in force. No live or promotion gate advanced.
 
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
 

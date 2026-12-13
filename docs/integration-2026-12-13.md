@@ -1,4 +1,4 @@
-# R1 integration evidence through 4ebadef2
+# R1 integration and qualification evidence
 
 Continues the [K1/K2 candidate](k1-k2-qualification.md) on the local registration branch. These are development commits. Component tests below do not qualify the combined tree.
 
@@ -108,3 +108,28 @@ The candidate passed provenance and nonprompting Accessibility checks. No Scroot
 Clean macOS 27.0.1 arm64 (26A434) local gate passed 753 Python tests with two optional skips, 56 native tests and all portable checks. Separate Textual-enabled suite passed 242 diagnostic tests including the pilots. IPC lifetime passed ASan/UBSan and TSan. Apple Development yabai-v7.1.25 SHA-256 `ed23b67265335b965c7be1a8725bc304dcd1cef55d6522bcbf4b9453eb0bad0d`, observer `cc960b16e3f6d3b84b452db2b5bc017479f476eb35bca61808b05aee488d86aa`. Embedded source hashes unchanged. Temporary logs in /private/tmp/yabai-gate.1XjjrX.
 
 Preflight verified provenance and candidate Accessibility trust. No Scroot or borders process. Separate R1 checkout PID 25784 prevented isolation. Ten invalid-window log messages in the preceding 30 seconds without a candidate launch give no causal attribution. Existing service left alone. No live, comparative, architecture or promotion gate advanced. Keep the [operator procedure](operator-session-2026-12-13.md) and recheck the exact revision before a controlled session.
+
+## Signed candidate 702a9d8d316a3d829b0695243f531944fd4e5638
+
+| Revision | Development evidence |
+| --- | --- |
+| a0b1c8e5 | [N2 managed switch](n2-lifecycle.md) uses the local tree and map in a synthetic owner. The production daemon still does not group tabs. |
+| 9544b0e6, 87e19edb | [GQ4 console controls and private review](gq4-images.md) require independent pins and explicit per-window consent. Optional, off by default. No native capture result. |
+| 8d2f825d | [K2 / R1](k2-disabled.md) validates ID and PID at launch and refresh. Bad rows preserve valid peers. Native overhead unresolved. |
+| d2d80c9c | [C1 terminal marker](c1-dispatch.md) and immutable status copy tested across local helper processes with both sanitizer configurations. Exit 75 remains a fail-stop. |
+| 45e33f92 | [C3 ordinary transfers](c3-transfer-audit.md) verify application, window and Space identity, membership and deadlines. Real SA and no-SA outcomes remain open. |
+| 702a9d8d | [GQ1–3](operator-session-2026-12-13.md) refuse malformed permission reports and distinguish partial coverage in progress output. |
+
+Clean macOS 27.0.1 arm64 (26A434) build. The local gate passed 873 Python tests with three optional skips, 56 native tests and all portable checks. Five existing CVDisplayLink deprecation warnings in the native tests. The separate Textual-enabled diagnostic run passed 260 tests including all pilots. IPC lifetime passed ASan/UBSan and TSan. Apple Development verification passed for the daemon, observer, UI driver, capture helper and fixture bundle. SHA-256 for the signed executables follows.
+
+```text
+ca3358cf0b5121457bd42c4c2587395a4813385a38a408bf05566b2aa6a65fd3  bin/yabai
+dd0aeee4337017650d92d80f49d33b475ff67bdae8c8630bcd7e6a50df5f9ac0  bin/diagnostic-observer
+b33f4b813a1ccda15bf1472d608fa45fac5f5d9b0f4d6935ebd97103293f7128  bin/qualification-ui-driver
+bbaee9e09678d7ffa21b55ef141b1fae06f035fa2496766fed17299c1bfbebb6  bin/qualification-capture
+44395e2474eb2de23dec015497b0a86452369af1fda44a9f46f4ce114ad33826  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Embedded payload and loader source hashes unchanged. Temporary logs in /private/tmp/yabai-gate.jVVrPP. No UI, fixture or capture helper was launched. Preflight verified the stamp and nonprompting Accessibility trust. No Scroot or borders process. Separate daemon PID 25784 prevented isolation. Ten invalid-window messages preceded any candidate launch, with no attribution. No live or comparative pass, promotion, install or service change.
+
+After signing, 1923f74 corrects [C0 comparison evidence](c2-attribution-audit.md). A separate 318-case targeted run passed. Rebuild the exact checkout and repeat the gates before any controlled session. The seven original Q1 failures stay open.
