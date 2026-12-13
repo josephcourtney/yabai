@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records the signed 6b3130a7 checkpoint and subsequent development through 879e0bad. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
+[December 13 development evidence](docs/integration-2026-12-13.md) records the signed f085db2 checkpoint and subsequent owner resource findings. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  

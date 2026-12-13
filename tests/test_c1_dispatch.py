@@ -33,7 +33,7 @@ def dispatch(tmp_path_factory):
     return binary
 
 
-@pytest.mark.parametrize("mode", ["reserve", "hole", "motion", "wake", "overflow", "owner-overflow"])
+@pytest.mark.parametrize("mode", ["reserve", "hole", "motion", "wake", "continuous", "overflow", "owner-overflow"])
 def test_owner_dispatch(dispatch, mode):
     result = subprocess.run([dispatch, mode], capture_output=True, timeout=15)
     overload = mode in {"overflow", "owner-overflow"}

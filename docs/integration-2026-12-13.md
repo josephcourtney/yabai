@@ -79,3 +79,11 @@ The signed candidate reported trusted Accessibility without prompting. No Scroot
 - 611c9b7a checks [integer spacing](r0-resize.md), 94563547 covers [compound numbers and escaped JSON](c1-json.md). f61adb65 distinguishes [unavailable membership](c1-membership.md) from confirmed empty and refuses unresolved display selectors.
 - 7bb85f7d carries [R1 page evidence](r1-page-evidence.md), f01fa786 with 71f8b864 covers [delayed startup](k2-disabled.md). Test the pair together because the fixture locates the extracted helper. ecae4ff1 checks [F1 exclusion evidence](f1-evidence.md). 0be3d48a adds bounded [P0.5 observation wakeups](p05-settlement.md). Live timing and application-specific AX omissions remain open.
 - 879e0bad exercises [production transfer dispatch](c3-move-tests.md) through owner settlement. Destination withdrawal after acknowledgement previously permitted a stale placement. All 23 synthetic cases passed after the correction. Late convergence and active topology changes still require controlled observation.
+
+## Combined candidate f085db2b685b73fcc00efefc113eaffc941998d7
+
+Clean checkout on macOS 27.0.1 arm64 (26A434). The full local gate passed 637 Python cases, 56 native tests and all portable checks. Two optional dashboard cases skipped. With requirements-dashboard.txt installed the separate diagnostic suite passed 201 cases including the pilots. IPC lifetime passed ASan/UBSan and TSan. Apple Development yabai-v7.1.25 SHA-256 `5c2fd12d0643b967341011061e8cf5033ffcac0c556de810cbdea645461e6382`, observer `e353fe11f5c9d7a22b873ce3e2053b0ed332d08f9c82a63b78d01faadc74c3e6`, payload_bin.c `016675c9a64f82cc074519cafa17d7afc6ec83b32dde0bcc2a6dee6e43b268bf`, loader_bin.c `f25ce666a36049d1915257787bc755e19dc82880fd46d99f87937626df924890`. Temporary logs in /private/tmp/yabai-gate.3nE2Ne.
+
+Preflight verified the stamp and nonprompting Accessibility trust, found no Scroot or borders and refused existing PID 25784. The WindowServer log query timed out. Its error count is unknown. No daemon launch or live qualification. Original performance failures remain. The [operator prerequisites](operator-session-2026-12-13.md) still apply.
+
+A subsequent sustained owner test reproduced [unbounded temporary retention](c1-dispatch.md) at this build's source. The correction requires new combined gates.

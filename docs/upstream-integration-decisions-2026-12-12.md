@@ -1,6 +1,6 @@
 # Upstream integration decision update — 2026-12-12
 
-[December 13 development evidence](integration-2026-12-13.md) records the signed 6b3130a7 checkpoint and subsequent development through 879e0bad. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
+[December 13 development evidence](integration-2026-12-13.md) records the signed f085db2 checkpoint and subsequent owner resource findings. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
 
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 

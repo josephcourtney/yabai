@@ -38,7 +38,18 @@ enum { DIAG_STANDARD = 2, DIAG_TRACE = 3 };
 #define profile_begin() ((void)0)
 #define profile_end_and_print() ((void)0)
 
-static unsigned handled, freed;
+static unsigned handled, freed, outstanding, peak;
+static bool continuous;
+@interface DispatchWitness : NSObject
+@end
+@implementation DispatchWitness
+- (void)dealloc
+{
+    assert(outstanding);
+    --outstanding;
+    [super dealloc];
+}
+@end
 static void *refresh;
 static bool stopping, inject_before_clear, inject_after_clear, overflow_on_owner;
 static dispatch_semaphore_t idle, step, reserved, publish;
@@ -103,6 +114,13 @@ static void handle(enum event_type type, void *context, int param)
 {
     assert(diag_owner && diag_current_event == (unsigned)type + 1);
     ++handled;
+    if (continuous) {
+        assert(type==WINDOW_RECONCILE_RESULT && param==(int)handled);
+        [[[DispatchWitness alloc] init] autorelease];
+        if (++outstanding>peak) peak=outstanding;
+        if (handled<100000) event_loop_post(&loop,WINDOW_RECONCILE_RESULT,NULL,param+1);
+        return;
+    }
     if (type >= MOUSE_DOWN && type <= MOUSE_MOVED) {
         assert(context && CFDataGetTypeID() == CFGetTypeID(context));
         int number;
@@ -272,6 +290,16 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "hole")) publication_hole();
         else if (!strcmp(argv[1], "motion")) motion();
         else if (!strcmp(argv[1], "wake")) wake();
+        else if (!strcmp(argv[1], "continuous")) {
+            continuous=true;
+            event_loop_post(&loop,WINDOW_RECONCILE_RESULT,NULL,1);
+            drain();
+            assert(!outstanding && handled==100000 && loop.wake_pending);
+            if (peak>256) fprintf(stderr,"peak=%u\n",peak);
+            assert(peak>0 && peak<=256);
+            drain();
+            assert(!loop.wake_pending);
+        }
         else abort();
     }
     assert(loop.queue.reserved == loop.queue.consumed && !loop.critical_overflow);

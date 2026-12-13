@@ -3446,7 +3446,16 @@ static void *event_loop_run(void *context)
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         struct event_queue_item current, next;
         bool available = event_queue_pop(&event_loop->queue, &current);
+        // A continuously replenished queue need never go idle. Reclaim
+        // temporary Cocoa objects between complete handlers even then.
+        unsigned batch = 0;
         while (available) {
+            if (batch == 256) {
+                [pool drain];
+                pool = [[NSAutoreleasePool alloc] init];
+                batch = 0;
+            }
+            ++batch;
             profile_begin();
             available = event_queue_pop(&event_loop->queue, &next);
             while (available && event_loop_can_coalesce(current.type, next.type)) {
