@@ -62,6 +62,7 @@ extern CGError SLSOrderWindow(int cid, uint32_t wid, int order, uint32_t rel_wid
 extern void SLSManagedDisplaySetCurrentSpace(int cid, CFStringRef display_ref, uint64_t sid);
 extern uint64_t SLSManagedDisplayGetCurrentSpace(int cid, CFStringRef display_ref);
 extern CFStringRef SLSCopyManagedDisplayForSpace(int cid, uint64_t sid);
+extern CFArrayRef SLSCopyManagedDisplaySpaces(int cid);
 extern void SLSMoveWindowsToManagedSpace(int cid, CFArrayRef window_list, uint64_t sid);
 extern void SLSShowSpaces(int cid, CFArrayRef space_list);
 extern void SLSHideSpaces(int cid, CFArrayRef space_list);
@@ -375,6 +376,28 @@ static bool dock_spaces_object_valid(id object)
 }
 #endif
 
+// The listener reads the startup snapshot. Only the main queue may inspect
+// live controller contents, and it rechecks these dependencies before use.
+static bool space_move_available;
+
+static bool space_move_object_ivar(Class cls, const char *name)
+{
+    Ivar ivar = class_getInstanceVariable(cls, name);
+    const char *encoding = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+    return encoding && encoding[0] == '@';
+}
+
+static bool space_move_capable(void)
+{
+    if (!platform_admitted || !move_space_fp || !dock_spaces || !dp_desktop_picture_manager) return false;
+    Class spaces = object_getClass(dock_spaces);
+    Class pictures = object_getClass(dp_desktop_picture_manager);
+    return spaces && pictures && space_move_object_ivar(spaces, "_displaySpaces") &&
+           class_getInstanceMethod(spaces, @selector(spacesForDisplay:)) &&
+           class_getInstanceMethod(spaces, @selector(displayIDForSpace:)) &&
+           class_getInstanceMethod(pictures, @selector(moveSpace:toDisplay:displayUUID:));
+}
+
 static void init_instances()
 {
     NSOperatingSystemVersion os_version = [[NSProcessInfo processInfo] operatingSystemVersion];
@@ -486,6 +509,8 @@ static void init_instances()
 #endif
     }
 
+    space_move_available = space_move_capable();
+
     uint64_t set_front_window_addr = hex_find_seq(baseaddr + get_set_front_window_offset(os_version), get_set_front_window_pattern(os_version));
     if (set_front_window_addr == 0x0) {
         NSLog(@"[yabai-sa] failed to get pointer to setFrontWindow function..");
@@ -573,65 +598,204 @@ static inline id display_space_for_space_with_id(uint64_t space_id)
     return nil;
 }
 
-static bool do_space_move(char *message)
+struct space_move_request {
+    uint64_t source, after, replacement;
+    uint8_t focus;
+};
+
+static bool space_move_number(id number, int64_t *value)
 {
-    if (dock_spaces == nil || dp_desktop_picture_manager == nil || move_space_fp == 0) return false;
+    return [number isKindOfClass:[NSNumber class]] &&
+           CFGetTypeID((CFTypeRef)number) == CFNumberGetTypeID() &&
+           !CFNumberIsFloatType((CFNumberRef)number) &&
+           CFNumberGetValue((CFNumberRef)number, kCFNumberSInt64Type, value);
+}
 
-    uint64_t source_space_id, dest_space_id, source_prev_space_id;
-    unpack(source_space_id);
-    unpack(dest_space_id);
-    unpack(source_prev_space_id);
-
-    bool focus_dest_space;
-    unpack(focus_dest_space);
-
-    CFStringRef source_display_uuid = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), source_space_id);
-    if (!source_display_uuid) return false;
-    id source_space = space_for_display_with_id(source_display_uuid, source_space_id);
-    id source_display_space = display_space_for_display_uuid(source_display_uuid);
-
-    CFStringRef dest_display_uuid = SLSCopyManagedDisplayForSpace(SLSMainConnectionID(), dest_space_id);
-    if (!dest_display_uuid) { CFRelease(source_display_uuid); return false; }
-    id dest_space = space_for_display_with_id(dest_display_uuid, dest_space_id);
-    unsigned dest_display_id = ((unsigned (*)(id, SEL, id)) objc_msgSend)(dock_spaces, @selector(displayIDForSpace:), dest_space);
-    id dest_display_space = display_space_for_display_uuid(dest_display_uuid);
-
-    if (!source_space || !source_display_space || !dest_space || !dest_display_space || !dest_display_id ||
-        (source_prev_space_id && !space_for_display_with_id(source_display_uuid, source_prev_space_id))) {
-        CFRelease(source_display_uuid); CFRelease(dest_display_uuid); return false;
+// Observe the source and anchor exactly once, and require a remaining user
+// Space for cross-display moves. Read back adjacency after the native call.
+static bool space_move_inventory(struct space_move_request move, CFStringRef from, CFStringRef to, bool applied)
+{
+    NSArray *displays = [(NSArray *)SLSCopyManagedDisplaySpaces(SLSMainConnectionID()) autorelease];
+    if (![displays isKindOfClass:[NSArray class]] || displays.count > 128) return false;
+    bool same = CFEqual(from, to), saw_from = false, saw_to = false;
+    bool found = false, anchor = false, replacement = false, remaining = false;
+    NSUInteger budget = 4096;
+    for (NSDictionary *display in displays) {
+        if (![display isKindOfClass:[NSDictionary class]]) return false;
+        NSString *uuid = display[@"Display Identifier"];
+        if (![uuid isKindOfClass:[NSString class]]) return false;
+        bool src = [uuid isEqualToString:(NSString *)from], dst = [uuid isEqualToString:(NSString *)to];
+        if (!src && !dst) continue;
+        if ((src && saw_from) || (dst && saw_to)) return false;
+        saw_from |= src;
+        saw_to |= dst;
+        NSArray *spaces = display[@"Spaces"];
+        if (![spaces isKindOfClass:[NSArray class]] || spaces.count > budget) return false;
+        budget -= spaces.count;
+        uint64_t previous = 0;
+        for (NSDictionary *space in spaces) {
+            int64_t value, type;
+            if (![space isKindOfClass:[NSDictionary class]] ||
+                !space_move_number(space[@"ManagedSpaceID"] ?: space[@"id64"], &value) || value <= 0 ||
+                !space_move_number(space[@"type"], &type)) return false;
+            uint64_t sid = (uint64_t)value;
+            if (sid == move.source) {
+                if (found || type != 0 ||
+                    (applied ? (!dst || previous != move.after) : !src)) return false;
+                found = true;
+            } else if (src && type == 0) remaining = true;
+            if (sid == move.after) {
+                if (!dst || anchor || type != 0) return false;
+                anchor = true;
+            }
+            if (sid == move.replacement) {
+                if (!src || replacement || type != 0) return false;
+                replacement = true;
+            }
+            previous = sid;
+        }
     }
-    if (source_prev_space_id) {
-        NSArray *ns_source_space = @[ @(source_space_id) ];
-        NSArray *ns_dest_space = @[ @(source_prev_space_id) ];
-        id new_source_space = space_for_display_with_id(source_display_uuid, source_prev_space_id);
-        SLSShowSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_dest_space);
-        SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_source_space);
-        SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), source_display_uuid, source_prev_space_id);
-        set_ivar_value(source_display_space, "_currentSpace", [new_source_space retain]);
+    return saw_from && saw_to && found && anchor && (same || remaining) && (!move.replacement || replacement);
+}
 
+static id space_move_object(CFStringRef uuid, uint64_t sid)
+{
+    NSArray *spaces = ((NSArray *(*)(id, SEL, CFStringRef))objc_msgSend)(dock_spaces, @selector(spacesForDisplay:), uuid);
+    if (![spaces isKindOfClass:[NSArray class]] || spaces.count > 4096) return nil;
+    id match = nil;
+    for (id space in spaces) {
+        if (!class_getInstanceMethod(object_getClass(space), @selector(spid))) return nil;
+        if (get_space_id(space) != sid) continue;
+        if (match) return nil;
+        match = space;
     }
+    return match;
+}
 
-    asm__call_move_space(source_space, dest_space, dest_display_uuid, dock_spaces, move_space_fp);
+static id space_move_display(uint64_t current)
+{
+    NSArray *displays = get_ivar_value(dock_spaces, "_displaySpaces");
+    if (!current || ![displays isKindOfClass:[NSArray class]] || displays.count > 128) return nil;
+    id match = nil;
+    for (id display in displays) {
+        if (!space_move_object_ivar(object_getClass(display), "_currentSpace")) return nil;
+        id space = get_ivar_value(display, "_currentSpace");
+        if (!space || !class_getInstanceMethod(object_getClass(space), @selector(spid))) return nil;
+        if (get_space_id(space) != current) continue;
+        if (match) return nil;
+        match = display;
+    }
+    return match;
+}
 
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        ((void (*)(id, SEL, id, unsigned, CFStringRef)) objc_msgSend)(dp_desktop_picture_manager, @selector(moveSpace:toDisplay:displayUUID:), source_space, dest_display_id, dest_display_uuid);
+static unsigned char space_move_on_main(struct space_move_request move, uint64_t deadline)
+{
+    if (![NSThread isMainThread] || ipc_now_ms() >= deadline || !space_move_capable() ||
+        !move.source || !move.after || move.source == move.after || move.focus > 1 ||
+        move.replacement == move.source || move.replacement == move.after) return SA_ACK_REFUSED;
+
+    int cid = SLSMainConnectionID();
+    CFStringRef from = (CFStringRef)[(id)SLSCopyManagedDisplayForSpace(cid, move.source) autorelease];
+    CFStringRef to = (CFStringRef)[(id)SLSCopyManagedDisplayForSpace(cid, move.after) autorelease];
+    if (!from || !to || CFGetTypeID(from) != CFStringGetTypeID() || CFGetTypeID(to) != CFStringGetTypeID() ||
+        !space_move_inventory(move, from, to, false)) return SA_ACK_REFUSED;
+
+    bool same = CFEqual(from, to);
+    uint64_t current = SLSManagedDisplayGetCurrentSpace(cid, from);
+    uint64_t target = SLSManagedDisplayGetCurrentSpace(cid, to);
+    if ((move.focus && current != move.source) || (!same && target != move.after) ||
+        (!!move.replacement != (!same && current == move.source))) return SA_ACK_REFUSED;
+
+    id source = space_move_object(from, move.source);
+    id anchor = space_move_object(to, move.after);
+    id src_display = space_move_display(current);
+    id dst_display = space_move_display(target);
+    id replacement = move.replacement ? space_move_object(from, move.replacement) : nil;
+    if (!source || !anchor || !src_display || !dst_display ||
+        (current != move.source && !space_move_object(from, current)) ||
+        ((src_display == dst_display) != same) || (move.replacement && !replacement)) return SA_ACK_REFUSED;
+    unsigned did = ((unsigned (*)(id, SEL, id))objc_msgSend)(dock_spaces, @selector(displayIDForSpace:), anchor);
+    if (!did || SLSManagedDisplayGetCurrentSpace(cid, from) != current ||
+        SLSManagedDisplayGetCurrentSpace(cid, to) != target || ipc_now_ms() >= deadline) return SA_ACK_REFUSED;
+
+    // The move can invalidate borrowed controller objects. Hold these references
+    // through the owner-side autorelease pool and never write a nil current Space.
+    [[source retain] autorelease];
+    [[anchor retain] autorelease];
+    [[dst_display retain] autorelease];
+    if (replacement) {
+        NSArray *ns_source_space = @[ @(move.source) ];
+        NSArray *ns_dest_space = @[ @(move.replacement) ];
+        SLSShowSpaces(cid, (CFArrayRef)ns_dest_space);
+        SLSHideSpaces(cid, (CFArrayRef)ns_source_space);
+        SLSManagedDisplaySetCurrentSpace(cid, from, move.replacement);
+        if (SLSManagedDisplayGetCurrentSpace(cid, from) != move.replacement) return SA_ACK_UNCONFIRMED;
+        set_ivar_value(src_display, "_currentSpace", [replacement retain]);
+    }
+    if (ipc_now_ms() >= deadline) return replacement ? SA_ACK_UNCONFIRMED : SA_ACK_REFUSED;
+
+    asm__call_move_space(source, anchor, to, dock_spaces, move_space_fp);
+    if (ipc_now_ms() >= deadline || !space_move_inventory(move, from, to, true) ||
+        SLSManagedDisplayGetCurrentSpace(cid, from) != (move.replacement ?: current) ||
+        ipc_now_ms() >= deadline)
+        return SA_ACK_UNCONFIRMED;
+    ((void (*)(id, SEL, id, unsigned, CFStringRef))objc_msgSend)(dp_desktop_picture_manager,
+        @selector(moveSpace:toDisplay:displayUUID:), source, did, to);
+
+    if (!same && move.focus) {
+        if (ipc_now_ms() >= deadline || SLSManagedDisplayGetCurrentSpace(cid, to) != target ||
+            space_move_display(target) != dst_display || ipc_now_ms() >= deadline) return SA_ACK_UNCONFIRMED;
+        NSArray *ns_dest_monitor_space = @[ @(target) ];
+        SLSHideSpaces(cid, (CFArrayRef)ns_dest_monitor_space);
+        SLSManagedDisplaySetCurrentSpace(cid, to, move.source);
+        if (SLSManagedDisplayGetCurrentSpace(cid, to) != move.source) return SA_ACK_UNCONFIRMED;
+        set_ivar_value(dst_display, "_currentSpace", [source retain]);
+    }
+    return ipc_now_ms() < deadline ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+}
+
+// A timed-out block can remain queued or in progress. Keep its slot until
+// the owner drains it, and never capture the connection's request buffer.
+static bool space_move_pending;
+
+static unsigned char payload_main_request(bool *pending, uint64_t deadline, unsigned char (^handler)(void))
+{
+    uint64_t now = ipc_now_ms();
+    if (now >= deadline || deadline - now > SA_OPERATION_MS ||
+        __atomic_exchange_n(pending, true, __ATOMIC_ACQ_REL)) return SA_ACK_REFUSED;
+    dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(deadline - now) * NSEC_PER_MSEC);
+    __block unsigned char result = SA_ACK_REFUSED;
+    dispatch_block_t work = dispatch_block_create(0, ^{
+        @autoreleasepool {
+            if (ipc_now_ms() < deadline) result = handler();
+        }
+        __atomic_store_n(pending, false, __ATOMIC_RELEASE);
     });
-
-    if (focus_dest_space) {
-        uint64_t new_source_space_id = SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(), source_display_uuid);
-        id new_source_space = space_for_display_with_id(source_display_uuid, new_source_space_id);
-        set_ivar_value(source_display_space, "_currentSpace", [new_source_space retain]);
-
-        NSArray *ns_dest_monitor_space = @[ @(dest_space_id) ];
-        SLSHideSpaces(SLSMainConnectionID(), (__bridge CFArrayRef) ns_dest_monitor_space);
-        SLSManagedDisplaySetCurrentSpace(SLSMainConnectionID(), dest_display_uuid, source_space_id);
-        set_ivar_value(dest_display_space, "_currentSpace", [source_space retain]);
-
+    if (!work) {
+        __atomic_store_n(pending, false, __ATOMIC_RELEASE);
+        return SA_ACK_REFUSED;
     }
+    bool completed = true;
+    if ([NSThread isMainThread]) work();
+    else {
+        dispatch_async(dispatch_get_main_queue(), work);
+        completed = dispatch_block_wait(work, timeout) == 0;
+    }
+    Block_release(work);
+    return completed ? result : SA_ACK_UNCONFIRMED;
+}
 
-    CFRelease(source_display_uuid);
-    CFRelease(dest_display_uuid);
-    return true;
+static unsigned char do_space_move(char *message, uint64_t deadline)
+{
+    if (!space_move_available) return SA_ACK_REFUSED;
+    struct space_move_request move;
+    unpack(move.source);
+    unpack(move.after);
+    unpack(move.replacement);
+    unpack(move.focus);
+    return payload_main_request(&space_move_pending, deadline, ^{
+        return space_move_on_main(move, deadline);
+    });
 }
 
 typedef void (*remove_space_call)(id space, id display_space, id dock_spaces, uint64_t space_id1, uint64_t space_id2);
@@ -1113,7 +1277,7 @@ static uint32_t payload_attributes(void)
     if (dp_desktop_picture_manager != nil) attrib |= OSAX_ATTRIB_DPPM;
     if (add_space_fp)                      attrib |= OSAX_ATTRIB_ADD_SPACE;
     if (remove_space_fp)                   attrib |= OSAX_ATTRIB_REM_SPACE;
-    if (move_space_fp)                     attrib |= OSAX_ATTRIB_MOV_SPACE;
+    if (space_move_available)              attrib |= OSAX_ATTRIB_MOV_SPACE;
     if (set_front_window_fp)               attrib |= OSAX_ATTRIB_SET_WINDOW;
     if (animation_time_addr)               attrib |= OSAX_ATTRIB_ANIM_TIME;
 
@@ -1158,7 +1322,7 @@ static unsigned char handle_message(char *message,uint64_t deadline)
         return do_space_destroy(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
     }
     case SA_OPCODE_SPACE_MOVE: {
-        return do_space_move(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
+        return do_space_move(message, deadline);
     }
     case SA_OPCODE_WINDOW_MOVE: {
         return do_window_move(message) ? SA_ACK_ACCEPTED : SA_ACK_UNCONFIRMED;
