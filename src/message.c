@@ -2010,6 +2010,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_space_selector(rsp, &message, acting_sid, false);
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_move_space_to_space(acting_sid, selector.sid);
+                if (space_transfer_error(rsp,result)) return;
                 if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot move space to itself.\n");
                 } else if (result == SPACE_OP_ERROR_SAME_DISPLAY) {
@@ -2041,6 +2042,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_display_selector(rsp, &message, display_manager_active_display_id(), false);
             if (selector.did_parse && selector.did) {
                 enum space_op_error result = space_manager_move_space_to_display(&g_space_manager, acting_sid, selector.did);
+                if (space_transfer_error(rsp,result)) return;
                 if (result == SPACE_OP_ERROR_MISSING_SRC) {
                     daemon_fail(rsp, "could not locate the space to act on.\n");
                 } else if (result == SPACE_OP_ERROR_MISSING_DST) {
