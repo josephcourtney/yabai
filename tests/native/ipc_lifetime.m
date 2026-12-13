@@ -94,6 +94,33 @@ int main(void)
     message_request_execute(r);
     response(fd, "unexpected diagnostic argument");
 
+    static const char status[] = IPC_V2_TOKEN "\0diagnostics\0--status\0";
+    static const char stats[] = IPC_V2_TOKEN "\0diagnostics\0--statistics\0";
+    for (int i=0; i<2; ++i) {
+        diag_revision = UINT64_C(4294967302);
+        fd = submit(i ? status : stats,i ? sizeof status : sizeof stats);
+        r = take();
+        assert(r->status && !r->reply && !r->report);
+        __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
+        message_request_execute(r);
+        diag_revision = 5;
+        response(fd, "\"revision\":4294967302,");
+        @autoreleasepool {
+            NSData *data = [NSData dataWithBytes:r->reply length:r->size];
+            NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            assert([parsed[@"schema"] intValue]==1 && [parsed[@"session"] isEqual:@"session-B"]);
+            assert([parsed[@"mouse_tap"][@"state"] isEqual:@"stopped"]);
+            assert([parsed[@"qualification_recovery"][@"retired_ns"] isEqual:@0]);
+        }
+        message_request_release(r);
+    }
+    static const char bad_status[] = IPC_V2_TOKEN "\0diagnostics\0--status\0extra\0";
+    fd = submit(bad_status,sizeof bad_status);
+    r = take();
+    assert(!r->status);
+    message_request_execute(r);
+    response(fd,"unexpected diagnostic argument");
+
     static const char check[] = IPC_V2_TOKEN "\0diagnostics\0--check\0structural\0";
     for (int i = 0; i < 2; ++i) {
         diag_set_level(i ? DIAG_STANDARD : DIAG_OFF);

@@ -471,6 +471,171 @@ static void diag_report_direct(FILE *rsp, enum diag_report_kind kind)
     free(r);
 }
 
+static void diag_status_capture(struct diag_status *s)
+{
+    diag_incident_tick(&diag_incident,diag_now());
+    memcpy(s->session,diag_session,sizeof s->session);
+    s->daemon_pid = getpid();
+    s->space_gestures_submitted = space_gesture.submitted;
+    s->space_gestures_confirmed = space_gesture.confirmed;
+    s->space_gestures_expired = space_gesture.expired;
+    s->space_gestures_refused = space_gesture.refused;
+    s->mc_exit_unconfirmed = mc_exit_unconfirmed;
+    s->mc_recovered_exits = mc_recovered_exits;
+    s->profile = diag_level();
+    s->mouse_tap_state = mouse_handler_status(&g_mouse_state);
+    s->mouse_tap_mask = g_mouse_state.requested_mask;
+    s->mouse_tap_failures = g_mouse_state.failures;
+    s->mouse_tap_retry_at_ns = __atomic_load_n(&g_mouse_state.retry_at,__ATOMIC_ACQUIRE);
+    s->mouse_tap_retry_refusals = __atomic_load_n(&g_mouse_state.retry_refusals,__ATOMIC_RELAXED);
+    s->mouse_tap_stale_samples = g_mouse_state.stale_samples;
+    s->revision = diag_revision;
+    s->epoch = diag_epoch;
+    s->sequence = diag_history.sequence;
+    s->overwritten = diag_history.overwritten;
+    s->incident = diag_incident.id;
+    s->incident_complete = diag_incident.complete;
+    s->suppressed_incidents = diag_suppressed_incidents;
+    s->queue_high_water = __atomic_load_n(&g_event_loop.queue.high_water,__ATOMIC_RELAXED);
+    s->rejected_motion = __atomic_load_n(&g_event_loop.rejected_motion,__ATOMIC_RELAXED);
+    s->rejected_ipc = __atomic_load_n(&g_event_loop.rejected_ipc,__ATOMIC_RELAXED);
+    s->coalesced_motion = __atomic_load_n(&g_event_loop.coalesced_motion,__ATOMIC_RELAXED);
+    s->critical_overflow = __atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED);
+    s->diagnostic_tick_skipped = __atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED);
+    s->reconciliation_submitted = g_reconcile_submitted;
+    s->reconciliation_completed = g_reconcile_completed;
+    s->reconciliation_stale = g_reconcile_stale;
+    s->reconciliation_deadline = g_reconcile_deadline;
+    s->reconciliation_errors = g_reconcile_errors;
+    s->reconciliation_partial = g_reconcile_partial;
+    s->reconciliation_registration_attempts = g_reconcile_attempts;
+    s->reconciliation_registration_prepared = g_reconcile_prepared;
+    s->reconciliation_registration_prepare_failed = g_reconcile_prepare_failed;
+    s->reconciliation_registration_prepare_stale = g_reconcile_prepare_stale;
+    s->reconciliation_registered = g_reconcile_registered;
+    s->reconciliation_registration_failed = g_reconcile_registration_failed;
+    s->reconciliation_ordinary_deferred = g_reconcile_ordinary_deferred;
+    s->title_observations_submitted = title_submitted;
+    s->title_observations_completed = title_completed;
+    s->title_observations_applied = title_applied;
+    s->title_observations_superseded = title_superseded;
+    s->title_observations_expired = title_expired;
+    s->title_observations_failed = title_failed;
+    s->title_observations_gone = title_gone;
+    s->title_observations_allocation_failed = title_alloc_failed;
+    s->application_observers_submitted = application_observer_submitted;
+    s->application_observers_completed = application_observer_completed;
+    s->application_observers_admitted = application_observer_admitted;
+    s->application_observers_failed = application_observer_failed;
+    s->application_observers_stale = application_observer_stale;
+    s->application_observers_deferred = application_observer_deferred;
+    s->application_observers_retire_submitted = application_retire_submitted;
+    s->application_observers_retire_completed = application_retire_completed;
+    s->application_observers_retire_inline = application_retire_inline;
+    s->initial_discovery_submitted = application_initial_submitted;
+    s->initial_discovery_completed = application_initial_completed;
+    s->initial_discovery_applied = application_initial_applied;
+    s->initial_discovery_fallback = application_initial_fallback;
+    s->initial_discovery_windows = application_initial_windows;
+    s->initial_discovery_collection_failed = application_initial_collection_failed;
+    s->initial_discovery_stale = application_initial_stale;
+    s->initial_discovery_inventory_mismatch = application_initial_inventory_mismatch;
+    s->window_creation_submitted = window_creation_submitted;
+    s->window_creation_completed = window_creation_completed;
+    s->window_creation_applied = window_creation_applied;
+    s->window_creation_fallback = window_creation_fallback;
+    s->window_creation_discarded = window_creation_discarded;
+    s->window_creation_inline = window_creation_inline;
+    s->window_creation_registration_failed = window_creation_registration_failed;
+    s->window_creation_collection_failed = window_creation_collection_failed;
+    s->window_creation_revision_stale = window_creation_revision_stale;
+    s->window_creation_context_stale = window_creation_context_stale;
+    s->window_creation_identity_failed = window_creation_identity_failed;
+    s->window_creation_identity_inline = window_creation_identity_inline;
+    s->layout_effects_submitted = layout_effect_submitted;
+    s->layout_effects_completed = layout_effect_completed;
+    s->layout_effects_stale = layout_effect_stale;
+    s->layout_effects_matched = layout_effect_matched;
+    s->layout_effects_diverged = layout_effect_diverged;
+    s->layout_effects_unobservable = layout_effect_unobservable;
+    s->layout_effects_write_errors = layout_effect_write_errors;
+    s->qualification_recovery_pid = qualification_recovery.pid;
+    s->qualification_recovery_generation = qualification_recovery.generation;
+    s->qualification_recovery_sid = qualification_recovery.sid;
+    s->qualification_recovery_armed_ns = qualification_recovery.armed_ns;
+    s->qualification_recovery_suppressed_id = qualification_recovery.suppressed_id;
+    s->qualification_recovery_suppressed_count = qualification_recovery.suppressed_count;
+    s->qualification_recovery_suppressed_ns = qualification_recovery.suppressed_ns;
+    s->qualification_recovery_recovered_id = qualification_recovery.recovered_id;
+    s->qualification_recovery_recovered_ns = qualification_recovery.recovered_ns;
+    s->qualification_recovery_retired_ns = qualification_recovery.retired_ns;
+}
+
+static void diag_status_write(FILE *rsp, const struct diag_status *s)
+{
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"daemon_pid\":%d,\"space_gestures\":{\"submitted\":%llu,\"confirmed\":%llu"
+                ",\"expired\":%llu,\"refused\":%llu}",
+            s->session, s->daemon_pid, s->space_gestures_submitted,
+            s->space_gestures_confirmed, s->space_gestures_expired, s->space_gestures_refused);
+    fprintf(rsp,",\"mc_exit_unconfirmed\":%llu,\"mc_recovered_exits\":%llu,\"profile\":%u,\"mouse_tap\":{\"state\":\"%s\""
+                ",\"mask\":%u,\"failures\":%u,\"retry_at_ns\":%llu,\"retry_refusals\":%llu,\"stale_samples\":%llu}",
+            s->mc_exit_unconfirmed, s->mc_recovered_exits, s->profile,
+            s->mouse_tap_state, s->mouse_tap_mask, s->mouse_tap_failures,
+            s->mouse_tap_retry_at_ns, s->mouse_tap_retry_refusals, s->mouse_tap_stale_samples);
+    fprintf(rsp,",\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu"
+                ",\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu"
+                ",\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu"
+                ",\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu"
+                ",\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu"
+                ",\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu"
+                ",\"registered\":%llu,\"registration_failed\":%llu,\"ordinary_deferred\":%llu}",
+            s->revision, s->epoch, s->sequence,
+            s->overwritten, s->incident, s->incident_complete ? "true" : "false",
+            s->suppressed_incidents, s->queue_high_water, s->rejected_motion,
+            s->rejected_ipc, s->coalesced_motion, s->critical_overflow,
+            s->diagnostic_tick_skipped, s->reconciliation_submitted, s->reconciliation_completed,
+            s->reconciliation_stale, s->reconciliation_deadline, s->reconciliation_errors,
+            s->reconciliation_partial, s->reconciliation_registration_attempts, s->reconciliation_registration_prepared,
+            s->reconciliation_registration_prepare_failed, s->reconciliation_registration_prepare_stale, s->reconciliation_registered,
+            s->reconciliation_registration_failed, s->reconciliation_ordinary_deferred);
+    fprintf(rsp,",\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu"
+                ",\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu}",
+            s->title_observations_submitted, s->title_observations_completed, s->title_observations_applied,
+            s->title_observations_superseded, s->title_observations_expired, s->title_observations_failed,
+            s->title_observations_gone, s->title_observations_allocation_failed);
+    fprintf(rsp,",\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu"
+                ",\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu"
+                ",\"retire_inline\":%llu}",
+            s->application_observers_submitted, s->application_observers_completed, s->application_observers_admitted,
+            s->application_observers_failed, s->application_observers_stale, s->application_observers_deferred,
+            s->application_observers_retire_submitted, s->application_observers_retire_completed, s->application_observers_retire_inline);
+    fprintf(rsp,",\"initial_discovery\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu"
+                ",\"windows\":%llu,\"collection_failed\":%llu,\"stale\":%llu,\"inventory_mismatch\":%llu}",
+            s->initial_discovery_submitted, s->initial_discovery_completed, s->initial_discovery_applied,
+            s->initial_discovery_fallback, s->initial_discovery_windows, s->initial_discovery_collection_failed,
+            s->initial_discovery_stale, s->initial_discovery_inventory_mismatch);
+    fprintf(rsp,",\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu"
+                ",\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu"
+                ",\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu}",
+            s->window_creation_submitted, s->window_creation_completed, s->window_creation_applied,
+            s->window_creation_fallback, s->window_creation_discarded, s->window_creation_inline,
+            s->window_creation_registration_failed, s->window_creation_collection_failed, s->window_creation_revision_stale,
+            s->window_creation_context_stale, s->window_creation_identity_failed, s->window_creation_identity_inline);
+    fprintf(rsp,",\"layout_effects\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"matched\":%llu,\"diverged\":%llu"
+                ",\"unobservable\":%llu,\"write_errors\":%llu}",
+            s->layout_effects_submitted, s->layout_effects_completed, s->layout_effects_stale,
+            s->layout_effects_matched, s->layout_effects_diverged, s->layout_effects_unobservable,
+            s->layout_effects_write_errors);
+    fprintf(rsp,",\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu"
+                ",\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u"
+                ",\"recovered_ns\":%llu,\"retired_ns\":%llu}",
+            s->qualification_recovery_pid, s->qualification_recovery_generation, s->qualification_recovery_sid,
+            s->qualification_recovery_armed_ns, s->qualification_recovery_suppressed_id, s->qualification_recovery_suppressed_count,
+            s->qualification_recovery_suppressed_ns, s->qualification_recovery_recovered_id, s->qualification_recovery_recovered_ns,
+            s->qualification_recovery_retired_ns);
+    fputs("}\n",rsp);
+}
+
 static void diag_command(FILE *rsp,char *message)
 {
     diag_own_request=true;
@@ -574,61 +739,7 @@ static void diag_command(FILE *rsp,char *message)
     } else if(!token_equals(cmd,"--status")&&!token_equals(cmd,"--statistics")) {
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }
-    diag_incident_tick(&diag_incident,diag_now());
-    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"daemon_pid\":%d,\"space_gestures\":{\"submitted\":%llu,\"confirmed\":%llu,\"expired\":%llu,\"refused\":%llu},\"mc_exit_unconfirmed\":%llu,\"mc_recovered_exits\":%llu,\"profile\":%u,\"mouse_tap\":{\"state\":\"%s\",\"mask\":%u,\"failures\":%u,\"retry_at_ns\":%llu,\"retry_refusals\":%llu,\"stale_samples\":%llu},\"revision\":%llu,\"epoch\":%llu,\"sequence\":%llu,\"overwritten\":%llu,\"incident\":%llu,\"incident_complete\":%s,\"suppressed_incidents\":%llu,\"queue_high_water\":%llu,\"rejected_motion\":%llu,\"rejected_ipc\":%llu,\"coalesced_motion\":%llu,\"critical_overflow\":%llu,\"diagnostic_tick_skipped\":%llu,\"reconciliation\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"deadline\":%llu,\"errors\":%llu,\"partial\":%llu,\"registration_attempts\":%llu,\"registration_prepared\":%llu,\"registration_prepare_failed\":%llu,\"registration_prepare_stale\":%llu,\"registered\":%llu,\"registration_failed\":%llu,\"ordinary_deferred\":%llu},\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu,\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu},\"application_observers\":{\"submitted\":%llu,\"completed\":%llu,\"admitted\":%llu,\"failed\":%llu,\"stale\":%llu,\"deferred\":%llu,\"retire_submitted\":%llu,\"retire_completed\":%llu,\"retire_inline\":%llu},\"initial_discovery\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"windows\":%llu,\"collection_failed\":%llu,\"stale\":%llu,\"inventory_mismatch\":%llu},\"window_creation\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"fallback\":%llu,\"discarded\":%llu,\"inline\":%llu,\"registration_failed\":%llu,\"collection_failed\":%llu,\"revision_stale\":%llu,\"context_stale\":%llu,\"identity_failed\":%llu,\"identity_inline\":%llu},\"layout_effects\":{\"submitted\":%llu,\"completed\":%llu,\"stale\":%llu,\"matched\":%llu,\"diverged\":%llu,\"unobservable\":%llu,\"write_errors\":%llu},\"qualification_recovery\":{\"pid\":%d,\"generation\":%llu,\"sid\":%llu,\"armed_ns\":%llu,\"suppressed_id\":%u,\"suppressed_count\":%u,\"suppressed_ns\":%llu,\"recovered_id\":%u,\"recovered_ns\":%llu,\"retired_ns\":%llu}}\n",
-        diag_session,getpid(),
-        (unsigned long long)space_gesture.submitted,(unsigned long long)space_gesture.confirmed,
-        (unsigned long long)space_gesture.expired,(unsigned long long)space_gesture.refused,
-        (unsigned long long)mc_exit_unconfirmed,(unsigned long long)mc_recovered_exits,
-        diag_level(),mouse_handler_status(&g_mouse_state),
-        g_mouse_state.requested_mask,g_mouse_state.failures,
-        (unsigned long long)__atomic_load_n(&g_mouse_state.retry_at,__ATOMIC_ACQUIRE),
-        (unsigned long long)__atomic_load_n(&g_mouse_state.retry_refusals,__ATOMIC_RELAXED),
-        (unsigned long long)g_mouse_state.stale_samples,
-        (unsigned long long)diag_revision,(unsigned long long)diag_epoch,
-        (unsigned long long)diag_history.sequence,(unsigned long long)diag_history.overwritten,
-        (unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",(unsigned long long)diag_suppressed_incidents,
-        (unsigned long long)__atomic_load_n(&g_event_loop.queue.high_water,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&g_event_loop.rejected_motion,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&g_event_loop.rejected_ipc,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&g_event_loop.coalesced_motion,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED),
-        (unsigned long long)__atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED),
-        (unsigned long long)g_reconcile_submitted,(unsigned long long)g_reconcile_completed,
-        (unsigned long long)g_reconcile_stale,(unsigned long long)g_reconcile_deadline,
-        (unsigned long long)g_reconcile_errors,(unsigned long long)g_reconcile_partial,
-        (unsigned long long)g_reconcile_attempts,
-        (unsigned long long)g_reconcile_prepared,(unsigned long long)g_reconcile_prepare_failed,
-        (unsigned long long)g_reconcile_prepare_stale,
-        (unsigned long long)g_reconcile_registered,(unsigned long long)g_reconcile_registration_failed,
-        (unsigned long long)g_reconcile_ordinary_deferred,
-        (unsigned long long)title_submitted,(unsigned long long)title_completed,
-        (unsigned long long)title_applied,(unsigned long long)title_superseded,
-        (unsigned long long)title_expired,(unsigned long long)title_failed,
-        (unsigned long long)title_gone,(unsigned long long)title_alloc_failed,
-        (unsigned long long)application_observer_submitted,(unsigned long long)application_observer_completed,
-        (unsigned long long)application_observer_admitted,(unsigned long long)application_observer_failed,
-        (unsigned long long)application_observer_stale,(unsigned long long)application_observer_deferred,
-        (unsigned long long)application_retire_submitted,(unsigned long long)application_retire_completed,
-        (unsigned long long)application_retire_inline,
-        (unsigned long long)application_initial_submitted,(unsigned long long)application_initial_completed,
-        (unsigned long long)application_initial_applied,(unsigned long long)application_initial_fallback,
-        (unsigned long long)application_initial_windows,(unsigned long long)application_initial_collection_failed,
-        (unsigned long long)application_initial_stale,(unsigned long long)application_initial_inventory_mismatch,
-        (unsigned long long)window_creation_submitted,(unsigned long long)window_creation_completed,
-        (unsigned long long)window_creation_applied,(unsigned long long)window_creation_fallback,
-        (unsigned long long)window_creation_discarded,(unsigned long long)window_creation_inline,
-        (unsigned long long)window_creation_registration_failed,
-        (unsigned long long)window_creation_collection_failed,(unsigned long long)window_creation_revision_stale,
-        (unsigned long long)window_creation_context_stale,(unsigned long long)window_creation_identity_failed,
-        (unsigned long long)window_creation_identity_inline,
-        (unsigned long long)layout_effect_submitted,(unsigned long long)layout_effect_completed,
-        (unsigned long long)layout_effect_stale,(unsigned long long)layout_effect_matched,
-        (unsigned long long)layout_effect_diverged,(unsigned long long)layout_effect_unobservable,
-        (unsigned long long)layout_effect_write_errors,
-        qualification_recovery.pid,(unsigned long long)qualification_recovery.generation,
-        (unsigned long long)qualification_recovery.sid,(unsigned long long)qualification_recovery.armed_ns,
-        qualification_recovery.suppressed_id,qualification_recovery.suppressed_count,
-        (unsigned long long)qualification_recovery.suppressed_ns,qualification_recovery.recovered_id,
-        (unsigned long long)qualification_recovery.recovered_ns,(unsigned long long)qualification_recovery.retired_ns);
+    struct diag_status status;
+    diag_status_capture(&status);
+    diag_status_write(rsp,&status);
 }

@@ -3743,6 +3743,7 @@ static bool message_timing_allowed(const char *body, size_t size)
 static unsigned message_outstanding;
 struct message_request {
     unsigned references;
+    struct diag_status *status;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
     struct diag_report *report;
@@ -3796,6 +3797,7 @@ static void message_request_release(struct message_request *r)
     if (__atomic_sub_fetch(&r->references, 1, __ATOMIC_ACQ_REL)) return;
     if (r->completed) dispatch_release(r->completed);
     free(r->snapshot);
+    free(r->status);
     free(r->history);
     free(r->report);
     free(r->reply);
@@ -3814,7 +3816,8 @@ static void message_format_reply(struct message_request *r)
 {
     FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
     if (!rsp) { r->failure = FAILURE_MESSAGE "reply allocation failed\n"; return; }
-    if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
+    if (r->status) diag_status_write(rsp,r->status);
+    else if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
     else if (r->report) diag_report_write(rsp,r->report);
     else handle_message(rsp, r->body + r->prefix);
@@ -3837,6 +3840,9 @@ void message_request_execute(void *context)
     if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else if (r->status) {
+        diag_own_request = true;
+        diag_status_capture(r->status);
     } else if (r->report) {
         diag_own_request = true;
         diag_report_capture(r->report);
@@ -3906,7 +3912,13 @@ static void message_serve(int fd)
         struct token command = get_token(&parser);
         struct token arg = get_token(&parser);
         bool management = token_equals(command, "--management-history");
-        if (token_equals(command, "--snapshot") && !token_is_valid(arg)) {
+        if ((token_equals(command,"--status") || token_equals(command,"--statistics")) && !token_is_valid(arg)) {
+            r->status = malloc(sizeof *r->status);
+            if (!r->status) {
+                message_send_failure(fd, FAILURE_MESSAGE "status allocation failed\n", framed);
+                goto done;
+            }
+        } else if (token_equals(command, "--snapshot") && !token_is_valid(arg)) {
             r->snapshot = diag_snapshot_allocate();
             if (!r->snapshot) {
                 message_send_failure(fd, FAILURE_MESSAGE "snapshot allocation failed\n", framed);
@@ -3956,7 +3968,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
+    if ((r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

@@ -15,3 +15,9 @@ The fixture also reproduced an off-profile --check incrementing the diagnostic s
 The worker now preallocates bounded request-owned storage for exact --check (including all and structural), --registration-history and --incident commands. The owner captures immutable session, candidate and incident data, resolves all live registration identities and freshness, and performs the same requested check and incident side effects once. The serializer reads the copy after completion. Registration events are copied only for a history export. The worker cannot look up live manager objects. Invalid and extra arguments retain the ordinary diagnostic validator. Ordinary layout queries and small status replies still use owner formatting.
 
 The updated native IPC socket-pair run passed separate ASan/UBSan and TSan builds. Controls check off/standard sequence deltas, wrong extra arguments, an empty incident slot, the captured incident after clearing the live buffer, a registration event after resetting live history, and simultaneous late check, incident, registration and snapshot jobs. This establishes isolated lifetime and routing behavior. No matched performance or ordinary desktop claim.
+
+## Read-only status handoff
+
+Exact --status and --statistics requests use a separate small value snapshot. The owner advances incident completion and samples counters, session and tap state. Only the immutable tap-state string literal is shared. Connection workers allocate and format status, including after an intervening revision change. Commands that mutate a profile or mark or clear an incident still return status using the same serializer on the owner. Existing argument validation remains in effect.
+
+The socketpair harness exercised both spellings, a post-capture revision change above 32 bits, parsed nested JSON fields and extra-argument rejection. Separate ASan/UBSan and TSan runs passed. This does not establish native throughput or latency.
