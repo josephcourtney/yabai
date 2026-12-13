@@ -1,0 +1,9 @@
+# B08 · Embedded build dependencies
+
+[Christian 82a3bd199](https://github.com/Christian-SC26/yabai/commit/82a3bd199b54861765dc37f8e7e7b74ae02728c8) added the architecture files and common header as prerequisites. Its community tests do not exercise a concurrent make. [jpatrolla 6699e52e4](https://github.com/jpatrolla/yabai/commit/6699e52e4a8f70e544334b752146d1c878344f87) also tracks nested includes and wire dependencies from a different tree. Its extra libraries, logging flags and repository metadata are outside B08. Neither change separates the two generated targets.
+
+The local makefile at a1e2efbe already tracked the platform, protocol, pattern, architecture, hashtable and socket inputs through 3391f292 and 2844cce8. Both generated sources shared a recipe that wrote both outputs. GNU Make 3.81 could launch two copies of it under parallel execution. The encoder wrote directly to the final path, so a failed command could leave a fresh incomplete source. A parallel clean could also race the build directory.
+
+The [fixture](../tests/test_embedded_build.py) runs the real make graph with synthetic source files and compiler and encoder stand-ins. On the disposable arm64 macOS 27.2 Tart guest, all 11 controls failed on the old recipe. Both compiles appeared twice in the invocation log. Injecting a failure after a partial write left incomplete bytes at the final path. All 11 passed with a single producer per file, temporary encoding and atomic rename. Tests cover clean, no-op, missing single output, eight dependency changes, interrupted encoding and retry.
+
+The graph serializes a single make invocation, including clean and final link. Multiple independent make processes in the same checkout remain unsupported. A successful recipe does not establish runtime compatibility. No scripting addition is installed, loaded or invoked by the tests.

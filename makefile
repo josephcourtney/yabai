@@ -15,6 +15,9 @@ OSAX_PATH      = ./src/osax
 INFO_PLIST     = $(ASSET_PATH)/Info.plist
 BINS           = $(BUILD_PATH)/yabai
 
+# clean-build must precede the binary, including when invoked with -j.
+# The macOS system make predates .WAIT and grouped target support.
+.NOTPARALLEL:
 .PHONY: all asan tsan install man icon archive publish sign clean-build clean
 
 all: clean-build $(BINS)
@@ -28,13 +31,18 @@ tsan: clean-build $(BINS)
 install: BUILD_FLAGS=-std=c11 -Wall -Wextra -DNDEBUG -O3 -fvisibility=hidden -mmacosx-version-min=11.0 -fno-objc-arc -arch arm64 -sectcreate __TEXT __info_plist $(INFO_PLIST)
 install: clean-build $(BINS)
 
-$(OSAX_SRC): $(wildcard $(OSAX_PATH)/*.m $(OSAX_PATH)/*.h) ./src/misc/socket_io.h ./src/misc/hashtable.h
-	xcrun clang $(OSAX_PATH)/payload.m -shared -fPIC -O3 -mmacosx-version-min=11.0 -arch arm64e -o $(OSAX_PATH)/payload $(FRAMEWORK_PATH) -framework SkyLight -framework Foundation -framework Carbon
-	xcrun clang $(OSAX_PATH)/loader.m -O3 -mmacosx-version-min=11.0 -arch arm64e -o $(OSAX_PATH)/loader -framework Cocoa
-	xxd -i -a $(OSAX_PATH)/payload $(OSAX_PATH)/payload_bin.c
-	xxd -i -a $(OSAX_PATH)/loader $(OSAX_PATH)/loader_bin.c
-	rm -f $(OSAX_PATH)/payload
-	rm -f $(OSAX_PATH)/loader
+$(OSAX_PATH)/payload_bin.c: OSAX_FLAGS = -shared -fPIC
+$(OSAX_PATH)/payload_bin.c: OSAX_LIBS = $(FRAMEWORK_PATH) -framework SkyLight -framework Foundation -framework Carbon
+$(OSAX_PATH)/loader_bin.c: OSAX_LIBS = -framework Cocoa
+
+# One producer per embedded source. Keep the xxd input name stable because
+# it determines the names of the C symbols consumed by the daemon.
+$(OSAX_SRC): $(OSAX_PATH)/%_bin.c: $(OSAX_PATH)/%.m $(wildcard $(OSAX_PATH)/*.m $(OSAX_PATH)/*.h) ./src/misc/socket_io.h ./src/misc/hashtable.h makefile
+	@set -e; tmp=$$(mktemp "$@.XXXXXX"); \
+	trap 'rm -f "$$tmp" "$(OSAX_PATH)/$*"' EXIT; \
+	xcrun clang $(OSAX_PATH)/$*.m $(OSAX_FLAGS) -O3 -mmacosx-version-min=11.0 -arch arm64e -o $(OSAX_PATH)/$* $(OSAX_LIBS); \
+	xxd -i -a $(OSAX_PATH)/$* "$$tmp"; \
+	mv -f "$$tmp" "$@"
 
 man:
 	asciidoctor -b manpage $(DOC_PATH)/yabai.asciidoc -o $(DOC_PATH)/yabai.1
