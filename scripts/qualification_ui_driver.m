@@ -342,17 +342,27 @@ static bool navigate(pid_t pid,AXUIElementRef app,uint32_t wid,NSString *url,id 
     }
     // New-tab overlay already owns focus; Cmd-L could dismiss it or navigate the old tab.
     if(!existing_field&&!key(pid,37,kCGEventFlagMaskCommand)) { fprintf(stderr,"navigate: Cmd-L submission failed\n"); return false; }
-    id field=existing_field;
+    // Cmd-L can replace the new window's initially focused field. Wait for
+    // stable ownership before typing. Never resubmit after a failed input.
+    id field=nil,candidate=nil;
+    uint64_t since=0;
     uint64_t deadline=ui_now()+1500000000ULL;
     while(ui_before(deadline)&&front(pid)&&focused(app)==wid) {
         id current=focused_chrome_field(app,pid,wid);
         if(existing_field&&!same_ax(existing_field,current)) return false;
-        field=current;
-        if(field) break;
+        uint64_t now=ui_now();
+        if(!now||now>=deadline) return false;
+        if(!same_ax(candidate,current)) {
+            candidate=current;
+            since=now;
+        } else if(current&&now>=since&&now-since>=250000000ULL) {
+            field=current;
+            break;
+        }
         usleep(50000);
     }
     if(!field) {
-        fprintf(stderr,"navigate: no focused fixture chrome text field after Cmd-L\n"); return false;
+        fprintf(stderr,"navigate: no stable focused fixture chrome text field\n"); return false;
     }
     fprintf(stderr,"navigate: focused chrome field verified\n");
     UniChar *chars=calloc(url.length,sizeof(*chars)); if(!chars) { fprintf(stderr,"navigate: Unicode buffer allocation failed\n"); return false; }

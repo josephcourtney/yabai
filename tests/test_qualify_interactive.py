@@ -314,6 +314,10 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert tab.index("submitted=navigate(pid,app,wid,url,field)")<tab.index("distinct newly selected tab verified after URL")
     assert c.count("key(pid,17,kCGEventFlagMaskCommand)")==1
     assert "if(!existing_field&&!key(pid,37,kCGEventFlagMaskCommand))" in nav
+    assert "if(existing_field&&!same_ax(existing_field,current)) return false;" in nav
+    assert nav.index("!same_ax(candidate,current)") < nav.index("since=now;")
+    assert nav.index("now-since>=250000000ULL") < nav.index("CGEventKeyboardSetUnicodeString")
+    assert nav.count("key(pid,37,kCGEventFlagMaskCommand)")==1
     assert "overlay value not empty; input withheld" in tab
     assert "post-submit tab preservation/selection not witnessed" in tab
     assert "focused(app)!=wid" in nav and "focus changed during URL input" in nav
