@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 focus, gesture and reconnect changes, G1 observation, N1/G2 offline policies and O5–O8 diagnostic tools through cd64de04. Live and comparative gates remain open.
+[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 focus, gesture and reconnect changes, G1 observation, N1/G2 offline policies and O5–O8 diagnostic tools through cd64de04. The subsequent S01/S02 owner and Dock changes, immutable C2 worker responses, GQ4 offline retention and historical dashboard passed local gates at 54e89df9. R0 cadence and cancellation controls passed separately at 3b17411f. Live and comparative gates remain open.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  

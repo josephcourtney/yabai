@@ -47,3 +47,16 @@ Prior gate results refer only to their stated revisions. D0–D5 and promotion r
 ## Combined candidate 49a5824d000e12af66e7024f7728d6a7b086ce0b
 
 On macOS 27.0.1 (26A434), just test-local passed 389 Python and 56 native cases plus all portable gates, including geometry, learning, group membership and topology. One optional Textual pilot skipped. The signed arm64 yabai-v7.1.25 Apple Development build verified at SHA-256 `de88c7c2fbce972ccc203d21b843dfa929158e0dc4cec6c5a2046d5e38c77f08` and the observer at `b5844153220037594c4c65f2a4011b1ccc09e10f5e726a10fb71cc09f81bfcb2`. Both used clean tracked inputs. Untracked GQ4 development files were outside build and test collection. Temporary logs were collected in `/private/tmp/yabai-gate.UXcSQ1`. Read-only preflight verified the build and refused the existing separate PID 25784. No candidate was launched. Earlier failed performance gates and the need for an isolated operator session stand.
+
+## Combined candidate 54e89df9266d39125c8c5c0955348fc03bd308c1
+
+This supersedes the earlier S01/S02 and dashboard gap inventory for source status only.
+
+- afda0d31 and a3637584 cover [shared dispatch](s01-executor.md), [scratchpads](s01-scratchpad.md), [cross-display permutations](s01-swaps.md) and [restore validation](s01-restore.md). Delayed transfer intent, hidden-Space convergence and live evidence remain open.
+- 61ca5033 and 54e89df9 cover [ordered receipts](s02-reorder.md) and [Dock main queue move lifetime](s02-move.md). The simulated permutation test covers 1,144 cases. No injection or compatibility expansion.
+- eee0a192 adds [immutable worker responses](c2-owner-lifetime.md). Socketpair controls passed ASan/UBSan and TSan. General query cost and Q1 remain open.
+- 197dab12 covers [offline retention](gq4-images.md) and 07f532c1 adds [historical navigation](o6-console.md). The separate Textual-enabled suite passed 154 cases. Live capture, capture overhead and replay completeness remain open.
+
+On macOS 27.0.1 arm64 (26A434), just test-local passed 441 Python cases, 56 native cases and portable checks. Two optional Textual pilots skipped. Clean tracked inputs produced Apple Development yabai-v7.1.25 SHA-256 `e7efc3fb5ad40338c6718dc2d928f4f7189aaee20f1f929ba6baab29a3ee650b`, observer `52e45934d829cb69068ef9c8a8791df95ee03140671ea5b96e8b86a7a218723e`, payload_bin.c `4f818032b05c7d5fa64a643a7deebf75b1d0e4b4fa48bc177633712ad351c920` and loader_bin.c `f25ce666a36049d1915257787bc755e19dc82880fd46d99f87937626df924890`. Temporary logs in /private/tmp/yabai-gate.KdxBoW include five CoreVideo deprecation warnings. Preflight refused existing PID 25784. No launch or promotion.
+
+Post-build 3b17411f fixes three reproduced [R0 failures](r0-resize.md). Seven focused tests passed independently. A new combined build and controlled interactive session remain necessary.
