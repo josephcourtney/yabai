@@ -6,6 +6,7 @@ static unsigned moves, probes, delayed, batches, partial;
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
+#include "n_tab_switch.h"
 
 static void check_tree(bool valid)
 {
@@ -43,6 +44,8 @@ int main(void)
     assert(window_manager_add_managed_window(wm, &b, &left));
     assert(view_add_window_node(&right, &c));
     assert(window_manager_add_managed_window(wm, &c, &right));
+    check_tree(true);
+    tab_slot(wm,sm,&left,&a,&b,right.root);
     check_tree(true);
 
     // A stale leaf cannot revoke a later owner. An orphan map entry must
