@@ -133,7 +133,7 @@ def test_source_wiring_default_and_dedup():
     scan = source.split("static void r1_scan(uint64_t now)", 1)[1].split(
         "void window_reconciliation_tick(void)", 1
     )[0]
-    target = source.split("static bool r1_target(", 1)[1].split("static void r1_scan(", 1)[0]
+    target = source.split("static unsigned r1_target_rejections(", 1)[1].split("static void r1_scan(", 1)[0]
     timer = source.split("static void window_reconciliation_update_timer(void)", 1)[1].split(
         "static void handle_domain_config", 1
     )[0]

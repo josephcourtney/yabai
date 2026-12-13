@@ -2468,11 +2468,44 @@ static bool r1_number(CFDictionaryRef row,CFStringRef name,int *value)
     return item && CFGetTypeID(item)==CFNumberGetTypeID() &&
         CFNumberGetValue((CFNumberRef)item,kCFNumberIntType,value);
 }
+// The ordinary window accessors default to zero on failed queries, which
+// would look exactly like a normal root. Require one matching row for both
+// facts. Keep unknown distinct from affirmative parent/level rejections.
+enum { R1_ROW_UNKNOWN = 512u };
+static unsigned r1_window_row(uint32_t wid)
+{
+    unsigned mask=R1_ROW_UNKNOWN;
+    CFArrayRef ids=cfarray_of_cfnumbers(&wid,sizeof(wid),1,kCFNumberSInt32Type);
+    if(!ids) return mask;
+    CFTypeRef query=SLSWindowQueryWindows(g_connection,ids,1);
+    CFTypeRef iterator=query?SLSWindowQueryResultCopyWindows(query):NULL;
+    if(iterator && SLSWindowIteratorGetCount(iterator)==1 &&
+       SLSWindowIteratorAdvance(iterator) && SLSWindowIteratorGetWindowID(iterator)==wid) {
+        uint32_t parent=SLSWindowIteratorGetParentID(iterator);
+        int level=SLSWindowIteratorGetLevel(iterator);
+        if(!SLSWindowIteratorAdvance(iterator)) {
+            mask=parent?128u:0;
+            if(level!=CGWindowLevelForKey(kCGNormalWindowLevelKey)) mask|=256u;
+        }
+    }
+    if(iterator) CFRelease(iterator);
+    if(query) CFRelease(query);
+    CFRelease(ids);
+    return mask;
+}
+static unsigned r1_target_rejections(uint32_t wid,pid_t pid,uint64_t sid,bool trace)
+{
+    unsigned mask=0;
+    if(!sid || !space_is_user(sid) || !space_is_visible(sid)) mask|=16u;
+    // Only the armed fixture requests the full diagnostic mask.
+    if((!mask || trace) && !qualification_window_in_space(wid,sid)) mask|=32u;
+    if((!mask || trace) && !creation_server_owner(wid,pid)) mask|=64u;
+    if(!mask || trace) mask|=r1_window_row(wid);
+    return mask;
+}
 static bool r1_target(uint32_t wid,pid_t pid,uint64_t sid)
 {
-    return sid && space_is_user(sid) && space_is_visible(sid) &&
-        qualification_window_in_space(wid,sid) && creation_server_owner(wid,pid) &&
-        !window_parent(wid) && window_level(wid)==CGWindowLevelForKey(kCGNormalWindowLevelKey);
+    return !r1_target_rejections(wid,pid,sid,false);
 }
 static void r1_scan(uint64_t now)
 {
@@ -2528,17 +2561,12 @@ static void r1_scan(uint64_t now)
             continue;
         }
         uint64_t sid=window_space((uint32_t)id);
-        if(r1_target((uint32_t)id,pid,sid))
+        unsigned mask=r1_target_rejections((uint32_t)id,pid,sid,target);
+        if(mask & R1_ROW_UNKNOWN) s->complete=false;
+        if(!mask)
             r1_touch(s,(struct r1_key){pid,(uint32_t)id,app->reconcile_generation},sid,now);
-        else if(target) {
-            unsigned mask=0;
-            if(!sid || !space_is_user(sid) || !space_is_visible(sid)) mask|=16u;
-            if(!qualification_window_in_space((uint32_t)id,sid)) mask|=32u;
-            if(!creation_server_owner((uint32_t)id,pid)) mask|=64u;
-            if(window_parent((uint32_t)id)) mask|=128u;
-            if(window_level((uint32_t)id)!=CGWindowLevelForKey(kCGNormalWindowLevelKey)) mask|=256u;
+        else if(target)
             r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},sid,now,R1_QUAL_SCAN_REJECTED,0,mask);
-        }
     }
     if(trace_target && !target_seen)
         r1_note(s,(struct r1_key){q->pid,q->suppressed_id,q->generation},q->sid,now,
