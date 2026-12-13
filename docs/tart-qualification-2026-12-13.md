@@ -86,3 +86,27 @@ Both receipts are **passed_partial_coverage**. These two timings do not establis
 ## Polling and focus · 24c373a6bf316e2677bbcd80c258600a73a5dbaf
 
 The fresh 26B123 guest checkout includes 3e9025a hold scheduling and 24c373a focused-field checks. The 95 focused tests and driver syntax check passed in a separate source copy. The exact checkout passed 1,279 Python cases, four optional skips, 56 native cases, portable and sanitizer controls, and 483 Textual cases. No build warnings. The UI driver digest is `05e2a016bf4215a71ec13781c8f7084ca170e79ddc942160ba0ae834600a87d5`. The other four ad hoc signed files retain the 9cb25b22 digests. Preflight and Gate B passed on the same empty display and Space.
+
+* The Zen fixture passed navigation and exact selection and submitted the first native drag. Its system-wide AX witnesses and CG checks matched both endpoints. The pointer subsequently read [1028,527.7], the intended destination. After 33 observations two windows remained instead of three. The 60-event archive verified with cleanup passed and no profile references or drops. Managed Zen withheld.
+* FQ1, FQ2, FQ3, FQ4, FQ5, FQ9 and FQ12 passed with the opt-in inset. Fixed-to-resizable transitions retained ID 196/token 4294967492 and, with recording off, ID 205/token 25769803981. Recorder sequence held at 3840 while off. Each exclusion had 20 observations spanning 12.229–12.355 seconds, with maximum gap 0.713 s or less. FQ7 observed a distinct successor for 6.568 seconds without a deterministic in-flight barrier. Archive integrity verified with 168 events, no losses, successful cleanup and restored zero padding. Partial coverage only.
+
+### Obsidian control on 24c373a
+
+The official [Obsidian 1.15.1 image](https://github.com/obsidianmd/obsidian-releases/releases/tag/v1.15.1) matched release SHA-256 `e05c7e3e2262b14c965bb246dcb74a30fc9098bd669e42957c4d9f788d04fdf4`. The private guest copy passed deep strict verification (md.obsidian, 6JSW4SJWN9), executable SHA-256 `ca6cd77f27bc57ccbc6944f882b4b98fbfba9fbebab10ca001ee6e6dfd26bcc5`. The guest-only controller used an isolated new profile and vault, exact process and foreground session checks, the FQ runner's preparation and inset, independent native inventory, snapshot and cleanup. No tab actions, fault injection or personal data. No nested Tart VM was started for this control.
+
+The first attempt requested AX inspection before any ordinary window was observed. The helper could not establish trust or a live application. Independent preflight still reported trust and the failure snapshot showed no window. Cleanup and the 28-event failure archive verified. A fresh control required an owned, in-bounds CG window before AX inspection.
+
+| Launch | PID / WID | Application / window generations | Observed path | AX, CG and cache |
+| --- | --- | --- | --- | --- |
+| First | 23986 / 211 | 3 / 4294967507 | 1 ax_created | [2,33,1436,784] |
+| Relaunch | 24177 / 217 | 4 / 8589934809 | 5 launch | [2,33,1436,786] |
+
+Both managed windows reached two stable observations on Space 1 with asynchronous observer admission, exact title, role and capability checks. The operational history contained one registered row for each and no candidate gap or overwrite. Both independent visibility probes were comparable and reported no candidates in scope. Both clients exited zero. Cleanup restored original padding, label and layout. The 35-event archive verified with zero losses. This is a negative control for ordinary admission. Different heights across launches do not prove intended geometry or settlement. Neither launch demonstrates recovery of the December 11 incident.
+
+### FQ6 and replay on 24c373a
+
+A private guest adapter required sole Space, owned foreground fixture and independent visibility before changing global management in the supervised daemon. Four off/on cycles preserved the ordinary window's identity (223, none → global → none), explicit user float (223), scratchpad (228) and manage-off rule (229). Eight holds spanned 12.044–12.629 s with maximum gap 1.024 s. All eight archive files verified, 217 events, no losses or residual windows and restored zero padding. This adds FQ6 only. FQ7 lacks a deterministic barrier and FQ8, FQ10 and FQ11 remain open.
+
+O7/O8 replay of the two independent Obsidian captures preserved the recorded revision gap 254 → 340. Original and extracted observations reported sampled comparable visibility with no candidates in scope. Timeout and partial CG produced unobservable results (missing observation and incomplete CG respectively). Late reads and window reuse failed bracket compatibility. Denied AX retained sampled visibility but marked AX untrusted and eligibility, membership and geometry convergence unobservable. These are injected offline controls.
+
+Private evidence-04.tgz includes the three guest adapters, logs, manifests and records. SHA-256 `a1fbdb903d3faa0a8182b89efbba8a75f1623cea84bb58247a72d540fec0f2e7`.

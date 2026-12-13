@@ -1,5 +1,7 @@
 # Automatic floating recovery (Claude incident, 2026-12-10)
 
+[Tart guest evidence](tart-qualification-2026-12-13.md) at e41a979 and 24c373a. FQ1–6, 9 and 12 passed with the inset. FQ7 remains partial.
+
 ## Evidence
 
 Production revision b76188e9, window 23638/PID 49964: the launch log registered an AXWindow/AXStandardWindow root; the later query showed normal level, movable/resizable, nonsticky, visible, floating, no split in BSP Space 5. Explicit float toggle restored BSP membership with the same ID and Space. The specific original predicate is unknown; this is a regression hypothesis, not a proven initial AX fault.

@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[Tart qualification](tart-qualification-2026-12-13.md) records Gate B and diagnostic screening at 9cb25b22, the G1 limit mismatch and failed Zen and RQ1 trials on 26B123. The 5a062f8 broker smoke passed. RQ1 and RQ2 passed in Tart at e41a979 using the 17b966c opt-in inset. RQ3 and RQ4 remain open. New CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
+[Tart qualification](tart-qualification-2026-12-13.md) records paired RQ1/2 success at e41a979 and partial float coverage (FQ1–6, 9, 12) at 24c373a on 26B123. Obsidian launches followed ordinary paths. RQ3/4, Zen tear-off and G1 publication remain open. CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
 
 [December 13 development evidence and decision coverage](integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 

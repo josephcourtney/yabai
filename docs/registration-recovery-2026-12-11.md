@@ -1,5 +1,7 @@
 # R1 registration recovery
 
+[Tart guest evidence](tart-qualification-2026-12-13.md) at e41a979 and 24c373a. RQ1/2 passed with the inset. Obsidian launches followed ordinary paths 1 and 5, leaving RQ3/4 open.
+
 ## Evidence
 
 Tart PID 85176/window 30309 and Obsidian PID 90260/window 30453 were independently confirmed at 14:07 EST on December 11 as AXStandardWindow, movable/resizable with AX success and exact CG/AX geometry. The daemon lacked both registered objects. Verbose output shows application admission but no entry into window registration for either main ID. The existing periodic worker is explicitly restricted to Zen. Historical initial notification/enumeration timing remains unknown.
