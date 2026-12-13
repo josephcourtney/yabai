@@ -76,6 +76,7 @@ extern int g_connection;
 extern void *g_workspace_context;
 extern int g_layer_below_window_level;
 void window_reconciliation_tick(void);
+static bool window_reconciliation_activate(struct application *app);
 volatile bool __pending_window_focus;
 volatile bool __pending_gesture;
 volatile uint64_t __last_gesture_time;
@@ -321,7 +322,7 @@ static bool application_initial_accept(struct application_observer_job *job)
     if(g_reconcile_metadata_revision-job->initial_revision!=1 ||
        job->initial_epoch!=diag_epoch || g_mission_control_mode ||
        app->is_hidden || buf_len(g_window_manager.rules) ||
-       g_window_manager.window_origin_mode!=WINDOW_ORIGIN_DEFAULT ||
+       (!job->process->present_at_startup && g_window_manager.window_origin_mode!=WINDOW_ORIGIN_DEFAULT) ||
        !reconcile_before(diag_now(),job->initial_started,RECONCILE_RESULT_AGE_NS)) {
         ++application_initial_stale; return false;
     }
@@ -459,7 +460,8 @@ static EVENT_HANDLER(APPLICATION_OBSERVER_RESULT)
         if(diag_level()) diag_record(DIAG_API,DIAG_APPLICATION_OBSERVER_WORKER,job->wall,job->cpu,
             diag_elapsed(job->started,diag_now()),0,!current?2:job->ready?0:1);
         if(current && job->ready && !application_is_hidden(application) &&
-           !buf_len(g_window_manager.rules) && g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT &&
+           !buf_len(g_window_manager.rules) &&
+           (process->present_at_startup || g_window_manager.window_origin_mode==WINDOW_ORIGIN_DEFAULT) &&
            !g_mission_control_mode) {
             job->initial_requested=true;
             job->initial_started=diag_now();
@@ -512,12 +514,9 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
         if (!__atomic_load_n(&process->ns_application, __ATOMIC_RELAXED)) {
             debug("%s: %s (%d) unable to fetch ns_application..\n", __FUNCTION__, process->name, process->pid);
 
-            __block ProcessSerialNumber psn = process->psn;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.1f * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                struct process *_process = process_manager_find_process(&g_process_manager, &psn);
-                if (_process) event_loop_post(&g_event_loop, APPLICATION_LAUNCHED, _process, 0);
-            });
-
+            // Hold the original process across the delay. A new incarnation
+            // must never inherit a stale launch or its startup provenance.
+            application_launch_retry(process);
             return;
         }
     }
@@ -569,6 +568,50 @@ static EVENT_HANDLER(APPLICATION_LAUNCHED)
         application_observer_submit(process);
 }
 
+// Sample focus/cursor once per launch batch. Neither is evidence about the
+// location of an existing window, even after an observer retry.
+static uint64_t admission_configured_space(enum admission_cause cause)
+{
+    if (!admission_is_creation(cause)) return 0;
+    if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_FOCUSED) return g_space_manager.current_space_id;
+    if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_CURSOR) return space_manager_cursor_space();
+    return 0;
+}
+
+static struct view *admission_place(struct window *window, uint64_t configured_sid,
+                                    uint32_t insertion_point, bool batch)
+{
+    if (!window_manager_should_manage_window(window) ||
+        window_manager_find_managed_window(&g_window_manager, window)) return NULL;
+
+    bool recovered = !admission_is_creation(window->admission_cause);
+    uint64_t sid = recovered ? window_single_space(window->id) :
+        g_window_manager.window_origin_mode == WINDOW_ORIGIN_DEFAULT ? window_space(window->id) : configured_sid;
+    if (!sid) {
+        debug("admission: no confirmed Space for window %u\n", window->id);
+        return NULL;
+    }
+    struct view *view = space_manager_find_view(&g_space_manager, sid);
+    if (!view || view->layout == VIEW_FLOAT) return NULL;
+
+    // A recovered window may be on another display. Recompute its invalid
+    // view before insertion and flush the whole dirty view once when visible.
+    bool full = recovered && (view_is_invalid(view) || view_is_dirty(view));
+    if (full && view_is_invalid(view) && space_is_visible(sid)) view_update(view);
+
+    struct window_node *node = view_add_window_node_with_insertion_point(view, window, insertion_point);
+    if (!node || !window_manager_add_managed_window(&g_window_manager, window, view)) {
+        if (node) view_remove_window_node(view, window);
+        debug("admission: failed to insert window %u on Space %llu\n", window->id, sid);
+        return NULL;
+    }
+    window_manager_adjust_layer(window, LAYER_BELOW);
+    if (batch || !space_is_visible(sid)) view_set_flag(view, VIEW_IS_DIRTY);
+    else if (full) view_flush(view);
+    else window_node_flush(node);
+    return view;
+}
+
 static void application_admit(struct process *process,struct application *application,
     struct application_observer_job *job)
 {
@@ -581,7 +624,8 @@ static void application_admit(struct process *process,struct application *applic
 
     debug("%s: %s (%d)\n", __FUNCTION__, process->name, process->pid);
     window_manager_add_application(&g_window_manager, application);
-    event_signal_push(SIGNAL_APPLICATION_LAUNCHED, application);
+    enum admission_cause cause = process->present_at_startup ? ADMISSION_DELAYED_STARTUP : ADMISSION_LAUNCH;
+    if (cause == ADMISSION_LAUNCH) event_signal_push(SIGNAL_APPLICATION_LAUNCHED, application);
 
     int window_count=0;
     struct window **window_list=NULL;
@@ -593,7 +637,7 @@ static void application_admit(struct process *process,struct application *applic
             struct window *window=window_create_with_observation(application,
                 (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&candidate->observation);
             window->creation_path=WINDOW_CREATION_INITIAL_PREPARED;
-            struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,true);
+            struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,cause);
             if(registered) {
                 window_list[window_count++]=registered;
                 ++application_initial_windows;
@@ -601,54 +645,24 @@ static void application_admit(struct process *process,struct application *applic
         }
     } else {
         if(job->initial_requested) ++application_initial_fallback;
-        window_list=window_manager_add_application_windows(&g_space_manager,&g_window_manager,application,&window_count);
+        window_list=window_manager_add_application_windows(&g_space_manager,&g_window_manager,application,&window_count,cause);
     }
     uint32_t prev_window_id = g_window_manager.focused_window_id;
 
-    uint64_t sid;
-    bool default_origin = g_window_manager.window_origin_mode == WINDOW_ORIGIN_DEFAULT;
-
-    if (!default_origin) {
-        if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_FOCUSED) {
-            sid = g_space_manager.current_space_id;
-        } else /* if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_CURSOR) */ {
-            sid = space_manager_cursor_space();
-        }
-    }
-
+    uint64_t configured_sid = admission_configured_space(cause);
     int view_count = 0;
     struct view **view_list = ts_alloc_list(struct view *, window_count);
 
     for (int i = 0; i < window_count; ++i) {
         struct window *window = window_list[i];
 
-        if (window_manager_should_manage_window(window) && !window_manager_find_managed_window(&g_window_manager, window)) {
-            if (default_origin) sid = window_space(window->id);
-
-            struct view *view = space_manager_find_view(&g_space_manager, sid);
-            if (view->layout != VIEW_FLOAT) {
-                //
-                // @cleanup
-                //
-                // :AXBatching
-                //
-                // NOTE(asmvik): Batch all operations and mark the view as dirty so that we can perform a single flush,
-                // making sure that each window is only moved and resized a single time, when the final layout has been computed.
-                // This is necessary to make sure that we do not call the AX API for each modification to the tree.
-                //
-
-                window_manager_adjust_layer(window, LAYER_BELOW);
-                view_add_window_node_with_insertion_point(view, window, prev_window_id);
-                window_manager_add_managed_window(&g_window_manager, window, view);
-
-                view_set_flag(view, VIEW_IS_DIRTY);
-                view_list[view_count++] = view;
-
-                prev_window_id = window->id;
-            }
+        struct view *view = admission_place(window, configured_sid, prev_window_id, true);
+        if (view) {
+            view_list[view_count++] = view;
+            prev_window_id = window->id;
         }
 
-        if (window_manager_is_window_eligible(window)) {
+        if (admission_is_creation(cause) && window_manager_is_window_eligible(window)) {
             event_signal_push(SIGNAL_WINDOW_CREATED, window);
         }
     }
@@ -697,11 +711,9 @@ static EVENT_HANDLER(APPLICATION_TERMINATED)
     // per-window subscriptions die with its detached observer.
     application_detach_observer(application);
 
-    for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
-        if (application == g_window_manager.applications_to_refresh[i]) {
-            buf_del(g_window_manager.applications_to_refresh, i);
-            break;
-        }
+    for (int i = buf_len(g_window_manager.applications_to_refresh); i > 0; --i) {
+        if (application == g_window_manager.applications_to_refresh[i-1])
+            buf_del(g_window_manager.applications_to_refresh, i-1);
     }
 
     int window_count;
@@ -826,11 +838,14 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
     g_process_manager.front_pid = process->pid;
     event_signal_push(SIGNAL_APPLICATION_FRONT_SWITCHED, NULL);
 
-    for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
-        if (application == g_window_manager.applications_to_refresh[i]) {
-            debug("%s: %s has windows that are not yet resolved\n", __FUNCTION__, application->name);
-            window_manager_add_existing_application_windows(&g_space_manager, &g_window_manager, application, i);
-            break;
+    // Keep the legacy unresolved-application path when periodic recovery is off.
+    if (!window_reconciliation_activate(application)) {
+        for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
+            if (application == g_window_manager.applications_to_refresh[i]) {
+                debug("%s: %s has windows that are not yet resolved\n", __FUNCTION__, application->name);
+                window_manager_add_existing_application_windows(&g_space_manager, &g_window_manager, application, i);
+                break;
+            }
         }
     }
 
@@ -1213,7 +1228,7 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
         struct window *window=window_create_with_observation(app,(AXUIElementRef)CFRetain(job->ref),
             job->id,&job->observation);
         window->creation_path=WINDOW_CREATION_PREPARED;
-        struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,true);
+        struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,ADMISSION_AX_CREATED);
         if(registered) ++window_creation_applied; else ++window_creation_registration_failed;
         window_created_finish(registered);
     } else if(current && ax_window_id(job->ref)==job->id && ax_window_pid(job->ref)==job->pid) {
@@ -1222,7 +1237,7 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
         ++window_creation_fallback;
         ++g_reconcile_metadata_revision;
         struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
-            app,(AXUIElementRef)CFRetain(job->ref),job->id,true);
+            app,(AXUIElementRef)CFRetain(job->ref),job->id,ADMISSION_AX_CREATED);
         if(registered) registered->creation_path=WINDOW_CREATION_FALLBACK; else ++window_creation_registration_failed;
         window_created_finish(registered);
     } else ++window_creation_discarded;
@@ -1263,27 +1278,37 @@ static EVENT_HANDLER(WINDOW_AX_CREATED)
     if(window_creation_submit(app,ref,id)) return;
     ++window_creation_inline;
     struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
-        app,ref,id,true);
+        app,ref,id,ADMISSION_AX_CREATED);
     if(registered) registered->creation_path=WINDOW_CREATION_INLINE; else ++window_creation_registration_failed;
     window_created_finish(registered);
 }
 
+// Explicit --refresh is the sole producer of this legacy event. Retain the
+// original identity across owner turns, including a possible PID/ID reuse.
+struct window_refresh_event {
+    AXUIElementRef ref;
+    pid_t pid;
+    uint32_t id;
+    uint64_t generation;
+};
+
 static EVENT_HANDLER(WINDOW_CREATED)
 {
-    uint32_t window_id = ax_window_id(context);
-    if (!window_id || (param1 && window_id != (uint32_t)param1)) { CFRelease(context); return; }
+    struct window_refresh_event event = *(struct window_refresh_event *)context;
+    free(context);
+    uint32_t window_id = event.id;
+    struct application *application = window_manager_find_application(&g_window_manager, event.pid);
+    if (!application || application->reconcile_generation != event.generation ||
+        window_manager_find_window(&g_window_manager, window_id) ||
+        ax_window_id(event.ref) != window_id || ax_window_pid(event.ref) != event.pid ||
+        !creation_server_owner(window_id, event.pid) ||
+        qualification_recovery_suppress(application,window_id)) {
+        CFRelease(event.ref);
+        return;
+    }
 
-    struct window *existing_window = window_manager_find_window(&g_window_manager, window_id);
-    if (existing_window) { CFRelease(context); return; }
-
-    pid_t window_pid = ax_window_pid(context);
-    if (!window_pid) { CFRelease(context); return; }
-
-    struct application *application = window_manager_find_application(&g_window_manager, window_pid);
-    if (!application) { CFRelease(context); return; }
-    if (qualification_recovery_suppress(application,window_id)) { CFRelease(context); return; }
-
-    struct window *window = window_manager_create_and_add_window(&g_space_manager, &g_window_manager, application, context, window_id, true);
+    struct window *window = window_manager_create_and_add_window(&g_space_manager, &g_window_manager,
+        application, event.ref, window_id, ADMISSION_REFRESH);
     window_created_finish(window);
 }
 
@@ -1291,34 +1316,12 @@ static void window_created_finish(struct window *window)
 {
     if (!window) return;
 
-    int rule_len = buf_len(g_window_manager.rules);
-    for (int i = 0; i < rule_len; ++i) {
-        if (rule_check_flag(&g_window_manager.rules[i], RULE_ONE_SHOT_REMOVE)) {
-            rule_destroy(&g_window_manager.rules[i]);
-            if (buf_del_ordered(g_window_manager.rules, i)) {
-                --i;
-                --rule_len;
-            }
-        }
-    }
+    if (admission_is_creation(window->admission_cause))
+        window_manager_remove_consumed_rules(&g_window_manager);
 
-    if (window_manager_should_manage_window(window) && !window_manager_find_managed_window(&g_window_manager, window)) {
-        uint64_t sid;
+    admission_place(window, admission_configured_space(window->admission_cause), 0, false);
 
-        if (window->creation_path==WINDOW_CREATION_RECONCILED ||
-            g_window_manager.window_origin_mode == WINDOW_ORIGIN_DEFAULT) {
-            sid = window_space(window->id);
-        } else if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_FOCUSED) {
-            sid = g_space_manager.current_space_id;
-        } else /* if (g_window_manager.window_origin_mode == WINDOW_ORIGIN_CURSOR) */ {
-            sid = space_manager_cursor_space();
-        }
-
-        struct view *view = space_manager_tile_window_on_space(&g_space_manager, window, sid);
-        window_manager_add_managed_window(&g_window_manager, window, view);
-    }
-
-    if (window_manager_is_window_eligible(window)) {
+    if (admission_is_creation(window->admission_cause) && window_manager_is_window_eligible(window)) {
         event_signal_push(SIGNAL_WINDOW_CREATED, window);
     }
 
@@ -3264,12 +3267,18 @@ static bool event_loop_try_post(struct event_loop *event_loop, enum event_type t
     // Only retryable work may be refused at the reserve threshold. A
     // rejected context is disposed here, regardless of the caller.
     bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE ||
-                      type == DIAGNOSTIC_TICK || type == MOUSE_TAP_RETRY;
+                      type == DIAGNOSTIC_TICK || type == MOUSE_TAP_RETRY || type == WINDOW_CREATED;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
     if (event_has_process(type)) process_retain(context);
     struct event_queue_item item = { type, param1, context, diag_level() ? diag_now() : 0 };
     if (!event_queue_push(&event_loop->queue, limit, item)) {
+        if (type == WINDOW_CREATED) {
+            struct window_refresh_event *event = context;
+            CFRelease(event->ref);
+            free(event);
+            return false;
+        }
         if (type == MOUSE_MOVED) {
             if (context) CFRelease(context);
             __atomic_add_fetch(&event_loop->rejected_motion, 1, __ATOMIC_RELAXED);

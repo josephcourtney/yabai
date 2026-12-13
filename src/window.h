@@ -1,6 +1,7 @@
 #ifndef WINDOW_H
 #define WINDOW_H
 #include "misc/float_policy.h"
+#include "misc/admission.h"
 
 const CFStringRef kAXFullscreenAttribute = CFSTR("AXFullScreen");
 
@@ -108,6 +109,8 @@ struct window
     uint32_t *volatile id_ptr;
     uintptr_t event_token;
     enum window_creation_path creation_path;
+    enum admission_cause admission_cause;
+    bool defer_active_space_tiling;
     uint64_t title_request;
     bool title_dirty;
     CFStringRef role;

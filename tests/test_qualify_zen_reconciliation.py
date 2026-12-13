@@ -179,7 +179,11 @@ def test_source_wiring_default_and_dedup():
     assert "reconcile_job_dispose(job)" in result
     assert "__atomic_store_n(&g_window_reconciliation_pending,false" in result
     assert "window_reconciliation_result(context);" in handler
-    assert "if (existing_window) { CFRelease(context); return; }" in handler
+    refresh = handler.split("static EVENT_HANDLER(WINDOW_CREATED)", 1)[1].split(
+        "static void window_created_finish(", 1)[0]
+    assert refresh.index("free(context)") < refresh.index("application->reconcile_generation != event.generation")
+    assert refresh.index("window_manager_find_window(&g_window_manager, window_id)") < refresh.index("CFRelease(event.ref)")
+    assert refresh.index("CFRelease(event.ref)") < refresh.index("return;") < refresh.index("ADMISSION_REFRESH")
     assert "window_manager_should_manage_window(window)" in handler
     assert "space_manager_tile_window_on_space" in handler
 

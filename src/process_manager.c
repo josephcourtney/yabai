@@ -28,7 +28,7 @@ static inline pid_t process_pid_for_psn(ProcessSerialNumber psn)
     return pid;
 }
 
-static struct process *process_create(ProcessSerialNumber psn, pid_t pid)
+static struct process *process_create(ProcessSerialNumber psn, pid_t pid, bool present_at_startup)
 {
     ProcessInfoRec process_info = { .processInfoLength = sizeof(ProcessInfoRec) };
     GetProcessInformation(&psn, &process_info);
@@ -61,6 +61,7 @@ static struct process *process_create(ProcessSerialNumber psn, pid_t pid)
     struct process *process = malloc(sizeof(struct process));
     process->psn = psn;
     process->references = 1;
+    process->present_at_startup = present_at_startup;
     process->observer_retry_pending=false;
     process->observer_retry_attempts=0;
     process->policy = NSApplicationActivationPolicyProhibited;
@@ -180,7 +181,7 @@ static PROCESS_EVENT_HANDLER(process_handler)
             return noErr;
         }
 
-        struct process *process = process_create(psn, pid);
+        struct process *process = process_create(psn, pid, false);
         if (!process) return noErr;
 
         table_add(&pm->process, &process->psn, process);
@@ -219,7 +220,7 @@ static void process_manager_add_running_processes(struct process_manager *pm)
             continue;
         }
 
-        struct process *process = process_create(psn, pid);
+        struct process *process = process_create(psn, pid, true);
         if (!process) continue;
 
         if (string_equals(process->name, "Finder")) {

@@ -2,7 +2,7 @@
 #define DIAG_WINDOW_CAP 1024
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
-struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path,float_origin,float_reasons,float_initial_reasons; uint64_t float_changed_ns,float_revision; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
+struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path,admission_cause,float_origin,float_reasons,float_initial_reasons; uint64_t float_changed_ns,float_revision; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
 struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
@@ -112,7 +112,7 @@ static void diag_capture(struct diag_snapshot *s)
             .sid=sid,.pid=w->application?w->application->pid:0,
             .application_generation=w->application?w->application->reconcile_generation:0,
             .observer_async=w->application && w->application->observer_async,
-            .creation_path=w->creation_path,
+            .creation_path=w->creation_path,.admission_cause=w->admission_cause,
             .flags=w->flags,.float_origin=w->float_origin,.float_reasons=w->float_reasons,
             .float_initial_reasons=w->float_initial_reasons,.float_changed_ns=w->float_changed_ns,
             .float_revision=w->float_revision,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
@@ -202,9 +202,9 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
         (unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space,s->gesture?"true":"false",s->mission_control?"true":"false");
     for(unsigned i=0;i<s->windows;++i) {
         const struct diag_window_row *w=&s->w[i];
-        fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"application_generation\":%llu,\"observer_async\":%s,\"creation_path\":%u,\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
+        fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"application_generation\":%llu,\"observer_async\":%s,\"creation_path\":%u,\"admission_cause\":\"%s\",\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
             i?",":"",w->id,(unsigned long long)w->generation,w->pid,(unsigned long long)w->sid,
-            (unsigned long long)w->application_generation,w->observer_async?"true":"false",w->creation_path,
+            (unsigned long long)w->application_generation,w->observer_async?"true":"false",w->creation_path,admission_name(w->admission_cause),
             w->flags,w->eligible?"true":"false");
         diag_print_frame(rsp,w->frame);
         fprintf(rsp,",\"float_origin\":\"%s\",\"float_reasons\":%u,\"float_initial_reasons\":%u,\"float_revision\":%llu,\"float_changed_ns\":%llu",

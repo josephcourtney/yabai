@@ -1593,14 +1593,16 @@ struct window **window_manager_find_application_windows(struct window_manager *w
     return window_list;
 }
 
-struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm, struct application *application, AXUIElementRef window_ref, uint32_t window_id, bool one_shot_rules)
+struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm, struct application *application, AXUIElementRef window_ref, uint32_t window_id, enum admission_cause cause)
 {
-    return window_manager_register_window(sm,wm,window_create(application,window_ref,window_id),one_shot_rules);
+    return window_manager_register_window(sm,wm,window_create(application,window_ref,window_id),cause);
 }
 
 struct window *window_manager_register_window(struct space_manager *sm, struct window_manager *wm,
-    struct window *window, bool one_shot_rules)
+    struct window *window, enum admission_cause cause)
 {
+    window->admission_cause = cause;
+    bool one_shot_rules = admission_is_creation(cause);
     struct application *application=window->application;
     char *window_title = window_title_ts(window);
     char *window_role = window_role_ts(window);
@@ -1656,6 +1658,10 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
         // no such rule matches this window, it will be ignored if it does not have a role of kAXWindowRole.
         //
 
+        // manage=on and sticky=off normally tile on the active Space. During
+        // recapture defer that implicit placement until membership is known.
+        // Explicit Space/display rules still perform their own checked move.
+        window->defer_active_space_tiling = !admission_is_creation(cause);
         window_manager_apply_manage_rules_to_window(sm, wm, window, window_title, window_role, window_subrole, one_shot_rules);
 
         if (window_manager_is_window_eligible(window)) {
@@ -1715,10 +1721,25 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
     }
 
 out:
+    window->defer_active_space_tiling = false;
     return window;
 }
 
-struct window **window_manager_add_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int *count)
+static void window_manager_remove_consumed_rules(struct window_manager *wm)
+{
+    int rule_len = buf_len(wm->rules);
+    for (int i = 0; i < rule_len; ++i) {
+        if (rule_check_flag(&wm->rules[i], RULE_ONE_SHOT_REMOVE)) {
+            rule_destroy(&wm->rules[i]);
+            if (buf_del_ordered(wm->rules, i)) {
+                --i;
+                --rule_len;
+            }
+        }
+    }
+}
+
+struct window **window_manager_add_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int *count, enum admission_cause cause)
 {
     *count = 0;
     CFArrayRef window_list = application_window_list(application);
@@ -1733,20 +1754,11 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,
         uint32_t window_id = ax_window_id(window_ref);
         if (!window_id || window_manager_find_window(wm, window_id)) continue;
 
-        struct window *window = window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id, true);
+        struct window *window = window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id, cause);
         if (window) list[(*count)++] = window;
     }
 
-    int rule_len = buf_len(wm->rules);
-    for (int i = 0; i < rule_len; ++i) {
-        if (rule_check_flag(&wm->rules[i], RULE_ONE_SHOT_REMOVE)) {
-            rule_destroy(&wm->rules[i]);
-            if (buf_del_ordered(wm->rules, i)) {
-                --i;
-                --rule_len;
-            }
-        }
-    }
+    if (admission_is_creation(cause)) window_manager_remove_consumed_rules(wm);
 
     CFRelease(window_list);
     return list;
@@ -1811,7 +1823,8 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
         }
 
         if (!window_manager_find_window(wm, window_id)) {
-            window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id, false);
+            window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id,
+                refresh_index == -1 ? ADMISSION_INITIAL : ADMISSION_DELAYED_STARTUP);
         }
     }
 
@@ -1876,7 +1889,7 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
                             }
 
                             if (matched) {
-                                window_manager_create_and_add_window(sm, wm, application, element_ref, element_wid, false);
+                                window_manager_create_and_add_window(sm, wm, application, element_ref, element_wid, ADMISSION_INITIAL);
                             }
                         }
 
@@ -1893,7 +1906,10 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
                 if(!window_manager_find_window(wm,global_window_list[i])) { missing_window=true; break; }
             if (missing_window) {
                 debug("%s: workaround failed to resolve all windows for %s\n", __FUNCTION__, application->name);
-                buf_push(wm->applications_to_refresh, application);
+                bool queued = false;
+                for (int i = 0; i < buf_len(wm->applications_to_refresh); ++i)
+                    if (wm->applications_to_refresh[i] == application) { queued = true; break; }
+                if (!queued) buf_push(wm->applications_to_refresh, application);
             } else {
                 debug("%s: workaround resolved all windows for %s\n", __FUNCTION__, application->name);
             }
@@ -2479,7 +2495,7 @@ void window_manager_make_window_floating(struct space_manager *sm, struct window
     } else {
         window_manager_set_float_state(window, FLOAT_NONE, 0, source);
 
-        if (!window_check_flag(window, WINDOW_STICKY)) {
+        if (!window->defer_active_space_tiling && !window_check_flag(window, WINDOW_STICKY)) {
             if ((window_manager_should_manage_window(window)) && (!window_manager_find_managed_window(wm, window))) {
                 struct view *view = space_manager_tile_window_on_space(sm, window, space_manager_active_space());
                 window_manager_add_managed_window(wm, window, view);
@@ -2508,7 +2524,7 @@ void window_manager_make_window_sticky(struct space_manager *sm, struct window_m
         if (scripting_addition_set_sticky(window->id, false)) {
             window_clear_flag(window, WINDOW_STICKY);
 
-            if (!window_check_flag(window, WINDOW_FLOAT)) {
+            if (!window->defer_active_space_tiling && !window_check_flag(window, WINDOW_FLOAT)) {
                 if ((window_manager_should_manage_window(window)) && (!window_manager_find_managed_window(wm, window))) {
                     struct view *view = space_manager_tile_window_on_space(sm, window, space_manager_active_space());
                     window_manager_add_managed_window(wm, window, view);
@@ -3179,7 +3195,10 @@ void window_manager_begin(struct space_manager *sm, struct window_manager *wm)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     table_for (struct process *process, g_process_manager.process, {
-        if (workspace_application_is_observable(process)) {
+        if (!__atomic_load_n(&process->ns_application, __ATOMIC_ACQUIRE)) {
+            // No KVO subscription is possible until NSRunningApplication exists.
+            application_launch_retry(process);
+        } else if (workspace_application_is_observable(process)) {
             struct application *application = application_create(process);
 
             if (application_observe(application)) {

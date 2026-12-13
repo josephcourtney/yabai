@@ -1208,6 +1208,16 @@ static dispatch_queue_t g_reconcile_worker;
 static uint64_t g_reconcile_submitted, g_reconcile_completed, g_reconcile_stale;
 static uint64_t g_reconcile_deadline, g_reconcile_errors, g_reconcile_partial, g_reconcile_attempts;
 
+static bool window_reconciliation_activate(struct application *app)
+{
+    if (!g_window_reconciliation_enabled || !g_window_reconciliation_timer) return false;
+    // Coalesce rapid switches on the existing timer. Never bypass the
+    // per-window retry deadline or enqueue work from a focus notification.
+    r1_activate(&registration_recovery, app->pid, app->reconcile_generation, diag_now(),
+                (uint64_t)g_window_reconciliation_interval_ms * NSEC_PER_MSEC);
+    return true;
+}
+
 static void window_reconciliation_update_timer(void)
 {
     if (!g_window_reconciliation_timer) {
@@ -1232,6 +1242,7 @@ static void window_reconciliation_update_timer(void)
                                   dispatch_time(DISPATCH_TIME_NOW, ns), ns,
                                   50 * NSEC_PER_MSEC);
     } else {
+        registration_recovery.front_until = 0;
         // Do not keep waking the daemon when the feature is disabled.
         dispatch_source_set_timer(g_window_reconciliation_timer,
                                   DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
@@ -2250,10 +2261,11 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
 
 // Recover AX windows that were created without a kAXCreatedNotification.
 // The existing WINDOW_CREATED handler validates and manages each candidate.
-static void queue_missing_application_windows(struct application *application, int *queued)
+static bool queue_missing_application_windows(struct application *application, int *queued)
 {
     CFArrayRef window_list = application_window_list(application);
-    if (!window_list) return;
+    if (!window_list) return false;
+    bool complete = true;
 
     CFIndex count = CFArrayGetCount(window_list);
     for (CFIndex i = 0; i < count; ++i) {
@@ -2261,12 +2273,21 @@ static void queue_missing_application_windows(struct application *application, i
         uint32_t wid = ax_window_id(ref);
         if (!wid || window_manager_find_window(&g_window_manager, wid)) continue;
 
-        // WINDOW_CREATED takes ownership of the retained AX reference.
-        event_loop_post(&g_event_loop, WINDOW_CREATED, (void *) CFRetain(ref), 0);
+        struct window_refresh_event *event = malloc(sizeof(*event));
+        if (!event) { complete = false; break; }
+        *event = (struct window_refresh_event) {
+            .ref = (AXUIElementRef)CFRetain(ref), .id = wid,
+            .pid = application->pid, .generation = application->reconcile_generation,
+        };
+        if (!event_loop_try_post(&g_event_loop, WINDOW_CREATED, event, 0)) {
+            complete = false;
+            break;
+        }
         ++*queued;
     }
 
     CFRelease(window_list);
+    return complete;
 }
 
 // One owner-issued job, one serial worker, one completion. No mutable model
@@ -2566,7 +2587,7 @@ void window_reconciliation_result(void *context)
             struct window *w=window_create_with_observation(app,
                 (AXUIElementRef)CFRetain(candidate->ref),candidate->id,&job->observation);
             w->creation_path=WINDOW_CREATION_RECONCILED;
-            struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,w,true);
+            struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,w,ADMISSION_MISSED);
             if(registered) { ++g_reconcile_registered; ++g_reconcile_metadata_revision; reason=R1_REGISTERED; }
             else {
                 ++g_reconcile_registration_failed;
@@ -2590,16 +2611,17 @@ void window_reconciliation_result(void *context)
 
 static void refresh_untracked_windows(FILE *rsp)
 {
-    int queued = 0;
+    int queued = 0, incomplete = 0;
     // The terminal invoking --refresh may have become frontmost, so inspect
     // all non-hidden registered applications rather than only the active one.
     table_for (struct application *application, g_window_manager.application, {
         if (!application->is_hidden) {
-            queue_missing_application_windows(application, &queued);
+            if (!queue_missing_application_windows(application, &queued)) ++incomplete;
         }
     })
 
     fprintf(rsp, "queued %d previously untracked window(s)\n", queued);
+    if (incomplete) fprintf(rsp, "partial refresh for %d application(s)\n", incomplete);
 }
 
 static void message_send_window_to_space(FILE *rsp, struct window *window, uint64_t sid)

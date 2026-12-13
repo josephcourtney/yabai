@@ -16,9 +16,13 @@ typedef TEST_SIG(function);
 #include "service.c"
 #include "core_safety.c"
 #include "observation.c"
+#include "admission.c"
 
 #define TEST_ENTRY(name) { #name, test_##name },
 #define TEST_LIST                                              \
+    TEST_ENTRY(k2_admission_origin) \
+    TEST_ENTRY(k2_admission_rules) \
+    TEST_ENTRY(k2_refresh_lifetime) \
     TEST_ENTRY(p0_ax_metadata_success_and_optional) \
     TEST_ENTRY(p0_ax_metadata_faults_discard_partial) \
     TEST_ENTRY(c2_service_missing_parent) \

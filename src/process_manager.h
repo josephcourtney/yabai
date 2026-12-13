@@ -12,6 +12,8 @@ struct process
     void *ns_application;
     int policy;
     bool volatile terminated;
+    // Immutable across observer retries and activation-policy changes.
+    bool present_at_startup;
     bool observer_retry_pending;
     unsigned observer_retry_attempts;
     uint32_t references;

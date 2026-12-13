@@ -25,6 +25,10 @@ struct r1_state {
     struct r1_candidate candidates[R1_CAP];
     struct r1_event events[R1_HISTORY];
     uint64_t scan,scan_ns,scan_epoch,seq,overwritten,dropped;
+    // Owner-only hint. No AX refs or window pointers survive activation.
+    int32_t front_pid;
+    uint64_t front_generation,front_until,next_priority;
+    bool ordinary_turn;
     unsigned unadmitted;
     bool complete;
 };
@@ -71,14 +75,34 @@ static inline struct r1_candidate *r1_touch(struct r1_state *s,struct r1_key key
     c->seen=s->scan;
     return c;
 }
+static inline void r1_activate(struct r1_state *s,int32_t pid,uint64_t generation,uint64_t now,uint64_t interval)
+{
+    s->front_pid=pid;
+    s->front_generation=generation;
+    s->front_until=r1_due(now,2*interval+R1_SECOND);
+}
+static inline bool r1_earlier(struct r1_candidate *c,struct r1_candidate *best)
+{
+    return !best || c->due<best->due || (c->due==best->due && c->key.wid<best->key.wid);
+}
 static inline struct r1_candidate *r1_pick(struct r1_state *s,uint64_t now)
 {
-    struct r1_candidate *best=NULL;
+    struct r1_candidate *best=NULL,*front=NULL;
+    bool prioritize=!s->ordinary_turn && now>=s->next_priority && now<s->front_until;
     for(unsigned i=0;i<R1_CAP;++i) {
         struct r1_candidate *c=&s->candidates[i];
         if(!c->seen || c->seen!=s->scan || now<c->due) continue;
-        if(!best || c->due<best->due || (c->due==best->due && c->key.wid<best->key.wid)) best=c;
+        if(r1_earlier(c,best)) best=c;
+        if(prioritize && c->key.pid==s->front_pid && c->key.generation==s->front_generation &&
+           r1_earlier(c,front)) front=c;
     }
+    if(front) {
+        s->front_until=0;
+        s->next_priority=r1_due(now,R1_SECOND);
+        s->ordinary_turn=front!=best;
+        return front;
+    }
+    if(best) s->ordinary_turn=false;
     return best;
 }
 static inline void r1_finish(struct r1_state *s,struct r1_key key,uint64_t sid,uint64_t now,

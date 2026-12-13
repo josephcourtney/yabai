@@ -2,8 +2,37 @@
 #include <stdio.h>
 #include "../../src/misc/registration_recovery.h"
 static struct r1_state state;
+static void activation_priority(void)
+{
+    struct r1_key a={40,1,20},b={41,2,21};
+    uint64_t t=3*R1_SECOND;
+    r1_begin(&state,t);
+    struct r1_candidate *oldest=r1_touch(&state,a,9,t);
+    struct r1_candidate *front=r1_touch(&state,b,12,t);
+    r1_activate(&state,b.pid,b.generation+1,t,R1_SECOND);
+    assert(r1_pick(&state,t+R1_SETTLE)==oldest); // reused PID
+    r1_activate(&state,b.pid,b.generation,t,R1_SECOND);
+    assert(!r1_pick(&state,t));
+    assert(r1_pick(&state,t+R1_SETTLE)==front);
+    r1_activate(&state,b.pid,b.generation,t+R1_SECOND,R1_SECOND);
+    assert(r1_pick(&state,t+2*R1_SECOND)==oldest); // mandatory ordinary turn
+    assert(r1_pick(&state,t+2*R1_SECOND)==front);
+    r1_activate(&state,b.pid,b.generation,t+2*R1_SECOND,R1_SECOND);
+    assert(r1_pick(&state,t+2*R1_SECOND)==oldest);
+    assert(r1_pick(&state,t+2*R1_SECOND+1)==oldest); // throttle
+    r1_finish(&state,b,12,t+3*R1_SECOND,R1_AX_ERROR,-1,0);
+    assert(r1_pick(&state,t+3*R1_SECOND)==oldest); // backoff
+    assert(r1_pick(&state,t+6*R1_SECOND)==oldest); // expired hint
+    r1_activate(&state,b.pid,b.generation,t+6*R1_SECOND,R1_SECOND);
+    r1_activate(&state,a.pid,a.generation,t+6*R1_SECOND,R1_SECOND);
+    assert(r1_pick(&state,t+6*R1_SECOND)==oldest); // latest switch wins
+    r1_begin(&state,t+7*R1_SECOND);
+    assert(!r1_pick(&state,t+7*R1_SECOND)); // no fresh gap
+    memset(&state,0,sizeof state);
+}
 int main(void)
 {
+    activation_priority();
     struct r1_key tart={85176,30309,1},obsidian={90260,30453,2},reused={85176,30309,3};
     uint64_t t=10*R1_SECOND;
     r1_begin(&state,t);
