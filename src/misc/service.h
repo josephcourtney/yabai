@@ -94,6 +94,7 @@ static char *populate_plist_path(void)
 
     memset(result, 0, size);
     snprintf(result, size, _PATH_YABAI_PLIST, home);
+    free(home);
 
     return result;
 }
@@ -111,7 +112,7 @@ static bool service_self_executable(char *output, size_t capacity)
 
 static bool service_same_executable(const char *left, const char *right)
 {
-    if (!left || !right || !left[0] || !right[0]) return false;
+    if (!left || !right || left[0] != '/' || right[0] != '/') return false;
     char a[4096], b[4096];
     if (realpath(left, a) && realpath(right, b)) {
         return strcmp(a, b) == 0;
@@ -127,36 +128,122 @@ enum service_plist_state
     SERVICE_PLIST_INVALID
 };
 
-// Accept only the expected launchd label and an absolute first executable.
-// Never overwrite a foreign or malformed plist, even with --replace.
-static enum service_plist_state service_read_plist_executable(const char *path,
-                                                              char *configured,
-                                                              size_t capacity)
+// Resolve the home once. Pin both components below it without following
+// symlinks, even when a complete LaunchAgents directory already exists.
+static int service_parent_fd(const char *path, bool create)
 {
-    if (configured && capacity) configured[0] = '\0';
-    struct stat st;
-    if (lstat(path, &st) != 0) {
-        return errno == ENOENT ? SERVICE_PLIST_MISSING : SERVICE_PLIST_INVALID;
+    const char *leaf = path ? strrchr(path, '/') : NULL;
+    const char suffix[] = "/Library/LaunchAgents";
+    size_t n = leaf ? (size_t)(leaf-path) : 0;
+    if (!leaf || !leaf[1] || path[0] != '/' || n < sizeof(suffix) || n >= PATH_MAX ||
+        memcmp(leaf-(sizeof(suffix)-1), suffix, sizeof(suffix)-1) != 0) {
+        errno = EINVAL;
+        return -1;
     }
-    if (!S_ISREG(st.st_mode)) return SERVICE_PLIST_INVALID;
+    char home[PATH_MAX];
+    n -= sizeof(suffix)-1;
+    memcpy(home, path, n);
+    home[n] = 0;
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+    int parent = open(home, flags);
+    if (parent < 0) return -1;
+    const char *parts[] = {"Library", "LaunchAgents"};
+    for (int i = 0; ; ++i) {
+        struct stat st;
+        if (fstat(parent, &st) != 0 || st.st_uid != geteuid()) {
+            close(parent);
+            errno = EACCES;
+            return -1;
+        }
+        if (i == 2) return parent;
+        int child = openat(parent, parts[i], flags);
+        if (child < 0 && create && errno == ENOENT &&
+            (mkdirat(parent, parts[i], 0755) == 0 || errno == EEXIST))
+            child = openat(parent, parts[i], flags);
+        int saved = errno;
+        close(parent);
+        if (child < 0) { errno = saved; return -1; }
+        parent = child;
+    }
+}
 
-    NSString *file = [NSString stringWithUTF8String:path];
-    NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:file];
-    if (![plist isKindOfClass:[NSDictionary class]]) return SERVICE_PLIST_INVALID;
+static inline bool ensure_directory_exists(char *plist_path)
+{
+    int parent = service_parent_fd(plist_path, true);
+    if (parent < 0) return false;
+    close(parent);
+    return true;
+}
 
+// Program, when present, overrides argv[0] in launchd. Never silently start
+// a different executable or accept a string truncated at an embedded NUL.
+static bool service_parse_plist(NSData *data, char *configured, size_t capacity, NSArray **args)
+{
+    NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data
+        options:NSPropertyListImmutable format:NULL error:NULL];
+    if (![plist isKindOfClass:[NSDictionary class]]) return false;
     id label = [plist objectForKey:@"Label"];
     id arguments = [plist objectForKey:@"ProgramArguments"];
     if (![label isKindOfClass:[NSString class]] ||
         ![label isEqualToString:[NSString stringWithUTF8String:_NAME_YABAI_PLIST]] ||
-        ![arguments isKindOfClass:[NSArray class]] ||
-        [arguments count] == 0) return SERVICE_PLIST_INVALID;
-
-    id executable = [arguments objectAtIndex:0];
-    if (![executable isKindOfClass:[NSString class]]) return SERVICE_PLIST_INVALID;
+        ![arguments isKindOfClass:[NSArray class]] || ![arguments count]) return false;
+    for (id argument in arguments) {
+        if (![argument isKindOfClass:[NSString class]]) return false;
+        const char *text = [argument UTF8String];
+        if (!text || strlen(text) != [argument lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) return false;
+    }
+    NSString *executable = [arguments objectAtIndex:0];
+    id program = [plist objectForKey:@"Program"];
+    if (program && ![executable isEqual:program]) return false;
     const char *value = [executable UTF8String];
-    if (!value || value[0] != '/' || strlen(value) >= capacity) return SERVICE_PLIST_INVALID;
+    if (!configured || !value || value[0] != '/' || strlen(value) >= capacity) return false;
     memcpy(configured, value, strlen(value) + 1);
-    return SERVICE_PLIST_VALID;
+    if (args) *args = arguments;
+    return true;
+}
+
+static enum service_plist_state service_read_plist(const char *path, char *configured,
+                                                   size_t capacity, struct stat *identity, NSArray **args)
+{
+    if (configured && capacity) configured[0] = 0;
+    if (!path) return SERVICE_PLIST_INVALID;
+    const char *leaf = strrchr(path, '/');
+    int fd;
+    if (leaf && !strcmp(leaf+1, _NAME_YABAI_PLIST ".plist")) {
+        int parent = service_parent_fd(path, false);
+        if (parent < 0) return errno == ENOENT ? SERVICE_PLIST_MISSING : SERVICE_PLIST_INVALID;
+        fd = openat(parent, leaf+1, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        int saved = errno;
+        close(parent);
+        errno = saved;
+    } else {
+        fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    }
+    if (fd < 0) return errno == ENOENT ? SERVICE_PLIST_MISSING : SERVICE_PLIST_INVALID;
+    struct stat st;
+    bool valid = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                 st.st_nlink == 1 && st.st_size > 0 && st.st_size <= 1024*1024;
+    if (valid) {
+        NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)st.st_size];
+        size_t offset = 0;
+        while (data && offset < (size_t)st.st_size) {
+            ssize_t count = read(fd, (char *)[data mutableBytes]+offset, (size_t)st.st_size-offset);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            offset += count;
+        }
+        valid = offset == (size_t)st.st_size && service_parse_plist(data, configured, capacity, args);
+    }
+    close(fd);
+    if (valid && identity) *identity = st;
+    return valid ? SERVICE_PLIST_VALID : SERVICE_PLIST_INVALID;
+}
+
+static enum service_plist_state service_read_plist_executable(const char *path,
+                                                              char *configured,
+                                                              size_t capacity)
+{
+    return service_read_plist(path, configured, capacity, NULL, NULL);
 }
 
 // launchctl's successful 'print' means the job is bootstrapped. Its PID is
@@ -181,7 +268,8 @@ static bool service_launchd_job(const char *label, pid_t *running_pid)
             char *end = NULL;
             errno = 0;
             long value = strtol(cursor + 6, &end, 10);
-            if (!errno && end != cursor + 6 && value > 0 && value <= INT_MAX) {
+            if (!errno && end != cursor + 6 && value > 0 && value <= INT_MAX &&
+                end[strspn(end, " \t\r\n")] == 0) {
                 *running_pid = (pid_t)value;
             }
         }
@@ -190,19 +278,20 @@ static bool service_launchd_job(const char *label, pid_t *running_pid)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-static bool service_message_socket_reachable(void)
+static bool service_message_socket_reachable(pid_t expected, uint64_t deadline)
 {
-    const char *user = getenv("USER");
-    if (!user) return false;
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw || !pw->pw_name || expected <= 0) return false;
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-    int length = snprintf(path, sizeof(path), "/tmp/yabai_%s.socket", user);
+    int length = snprintf(path, sizeof(path), "/tmp/yabai_%s.socket", pw->pw_name);
     if (length <= 0 || length >= (int)sizeof(path)) return false;
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = ipc_connect(path, deadline);
     if (fd < 0) return false;
-    struct sockaddr_un address = {0};
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, path, (size_t)length + 1);
-    bool reachable = connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0;
+    pid_t peer = 0;
+    socklen_t size = sizeof(peer);
+    bool reachable = ipc_peer_is(fd, geteuid()) &&
+                     getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &size) == 0 &&
+                     size == sizeof(peer) && peer == expected;
     close(fd);
     return reachable;
 }
@@ -215,7 +304,7 @@ static bool service_readiness_is_healthy(bool loaded, pid_t pid,
     return loaded && pid > 0 && running_matches && socket_ready;
 }
 
-static int service_wait_for_ready(void)
+static int service_wait_for_ready(pid_t previous_pid)
 {
     char invoked[4096] = {0};
     if (!service_self_executable(invoked, sizeof(invoked))) {
@@ -226,18 +315,19 @@ static int service_wait_for_ready(void)
     // Do not report successful startup until launchd's actual process is
     // this executable AND its message listener accepts connections.
     // A slow first login or Dock startup may need several seconds.
-    for (int attempt = 0; attempt < 60; ++attempt) {
+    uint64_t deadline = ipc_now_ms() + 30000;
+    while (ipc_now_ms() < deadline) {
         pid_t pid = 0;
         bool loaded = service_launchd_job(_NAME_YABAI_PLIST, &pid);
         char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
-        bool running_matches = loaded && pid > 0 &&
+        bool running_matches = loaded && pid > 0 && pid != previous_pid &&
                                proc_pidpath(pid, running, sizeof(running)) > 0 &&
                                service_same_executable(running, invoked);
-        bool socket_ready = running_matches && service_message_socket_reachable();
-        if (service_readiness_is_healthy(loaded, pid, running_matches, socket_ready)) {
-            return 0;
-        }
-        usleep(500000);
+        bool socket_ready = running_matches && service_message_socket_reachable(pid, deadline);
+        uint64_t now = ipc_now_ms();
+        if (now >= deadline) break;
+        if (service_readiness_is_healthy(loaded, pid, running_matches, socket_ready)) return 0;
+        usleep((useconds_t)(deadline-now > 500 ? 500 : deadline-now)*1000);
     }
 
     warn("yabai: launchd accepted the service, but the matching daemon's "
@@ -252,8 +342,9 @@ static int service_status(void)
     char *path = populate_plist_path();
     char configured[4096] = {0}, invoked[4096] = {0};
     bool have_invoked = service_self_executable(invoked, sizeof(invoked));
-    enum service_plist_state state = service_read_plist_executable(
-        path, configured, sizeof(configured));
+    NSArray *arguments = nil;
+    enum service_plist_state state = service_read_plist(
+        path, configured, sizeof(configured), NULL, &arguments);
     pid_t pid = 0;
     bool loaded = service_launchd_job(_NAME_YABAI_PLIST, &pid);
     char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
@@ -262,7 +353,7 @@ static int service_status(void)
                     service_same_executable(configured, invoked);
     bool running_matches = have_running && have_invoked &&
                             service_same_executable(running, invoked);
-    bool socket_ready = pid > 0 && service_message_socket_reachable();
+    bool socket_ready = loaded && pid > 0 && service_message_socket_reachable(pid, ipc_now_ms()+1000);
 
     fprintf(stdout, "service: %s\n", _NAME_YABAI_PLIST);
     fprintf(stdout, "plist: %s\n", path);
@@ -274,9 +365,6 @@ static int service_status(void)
 
     const char *configured_config = "(default; no --config argument)";
     if (state == SERVICE_PLIST_VALID) {
-        NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:
-                               [NSString stringWithUTF8String:path]];
-        NSArray *arguments = [plist objectForKey:@"ProgramArguments"];
         for (NSUInteger i = 1; i + 1 < [arguments count]; ++i) {
             id argument = [arguments objectAtIndex:i];
             if ([argument isKindOfClass:[NSString class]] &&
@@ -357,10 +445,9 @@ static char *service_xml_escape(const char *value)
 
 static char *populate_plist(int *length)
 {
-    char *user = getenv("USER");
-    if (!user) {
-        error("yabai: 'env USER' not set! abort..\n");
-    }
+    struct passwd *pw = getpwuid(geteuid());
+    if (!pw || !pw->pw_name) error("yabai: account name unavailable! abort..\n");
+    const char *user = pw->pw_name;
 
     char *path_env = getenv("PATH");
     if (!path_env) {
@@ -394,70 +481,63 @@ static char *populate_plist(int *length)
     return result;
 }
 
-// Create missing parents under the user's home. Each path we create or
-// inspect directly must be a directory, not a symlink.
-static inline bool service_ensure_directory(char *path)
+static bool service_same_file(const struct stat *before, const struct stat *now)
 {
-    struct stat st;
-    if (lstat(path,&st)==0) return S_ISDIR(st.st_mode);
-    if (errno!=ENOENT) return false;
-    char *slash=strrchr(path,'/');
-    if(!slash || slash==path) return false;
-    *slash=0;
-    bool parent=service_ensure_directory(path);
-    *slash='/';
-    if(!parent) return false;
-    if(mkdir(path,0755)!=0 && errno!=EEXIST) return false;
-    return lstat(path,&st)==0 && S_ISDIR(st.st_mode) && st.st_uid==geteuid();
+    return S_ISREG(now->st_mode) && now->st_nlink == 1 && now->st_uid == geteuid() &&
+           before->st_dev == now->st_dev && before->st_ino == now->st_ino &&
+           before->st_size == now->st_size && before->st_ctimespec.tv_sec == now->st_ctimespec.tv_sec &&
+           before->st_ctimespec.tv_nsec == now->st_ctimespec.tv_nsec;
 }
 
-static inline bool ensure_directory_exists(char *plist_path)
-{
-    char *slash=strrchr(plist_path,'/');
-    if(!slash || slash==plist_path) return false;
-    *slash=0;
-    bool result=service_ensure_directory(plist_path);
-    *slash='/';
-    return result;
-}
-
-static int service_install_internal(char *yabai_plist_path)
+static int service_install_internal(const char *path, const char *current, const struct stat *replace)
 {
     int length = 0;
     char *contents = populate_plist(&length);
-    if (!ensure_directory_exists(yabai_plist_path)) { free(contents); return 1; }
+    char parsed[4096];
+    NSData *data = [NSData dataWithBytes:contents length:length];
+    if (!data || !service_parse_plist(data, parsed, sizeof(parsed), NULL) || strcmp(current, parsed)) {
+        free(contents);
+        warn("yabai: generated plist is invalid or the executable changed; refusing to install\n");
+        return 1;
+    }
 
-    // Never truncate an existing plist in place. Write a complete private
-    // temporary file on the same filesystem, then atomically rename it.
-    size_t size = strlen(yabai_plist_path) + sizeof(".tmp.XXXXXX");
-    char *temporary = malloc(size);
-    if (!temporary) { free(contents); return 1; }
-    snprintf(temporary, size, "%s.tmp.XXXXXX", yabai_plist_path);
-
-    int fd = mkstemp(temporary);
-    if (fd < 0) { free(temporary); free(contents); return 1; }
+    // Keep all writes relative to one verified directory descriptor. A file
+    // appearing after a missing-plist check must never turn into a replacement.
+    int parent = service_parent_fd(path, !replace);
+    if (parent < 0) { free(contents); return 1; }
+    const char *leaf = strrchr(path, '/')+1;
+    char temporary[64];
+    snprintf(temporary, sizeof(temporary), ".yabai-%08x%08x.tmp", arc4random(), arc4random());
+    int fd = openat(parent, temporary, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) { close(parent); free(contents); return 1; }
     int result = 0;
-    if (fchmod(fd, 0644) != 0) result = 1;
     size_t written = 0;
-    while (!result && written < (size_t)length) {
+    while (written < (size_t)length) {
         ssize_t count = write(fd, contents + written, (size_t)length - written);
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) { result = 1; break; }
         written += (size_t)count;
     }
-    if (!result && fsync(fd) != 0) result = 1;
-    if (close(fd) != 0) result = 1;
-    if (!result) {
-        char parsed[4096];
-        if (service_read_plist_executable(temporary, parsed, sizeof(parsed)) !=
-            SERVICE_PLIST_VALID) {
-            warn("yabai: generated plist is not valid; refusing to install\n");
-            result = 1;
-        }
+    // Compare staged bytes against the already parsed plist before publication.
+    char buffer[4096];
+    for (size_t offset = 0; !result && offset < written; ) {
+        size_t n = written-offset < sizeof(buffer) ? written-offset : sizeof(buffer);
+        ssize_t count = pread(fd, buffer, n, (off_t)offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0 || memcmp(buffer, contents+offset, (size_t)count)) { result = 1; break; }
+        offset += count;
     }
-    if (!result && rename(temporary, yabai_plist_path) != 0) result = 1;
-    if (result) unlink(temporary);
-    free(temporary);
+    struct stat staged, observed;
+    if (!result && (fchmod(fd, 0644) != 0 || fsync(fd) != 0 || fstat(fd, &staged) != 0 ||
+                    staged.st_size != length)) result = 1;
+    if (close(fd) != 0) result = 1;
+    if (!result && (fstatat(parent, temporary, &observed, AT_SYMLINK_NOFOLLOW) != 0 ||
+                    !service_same_file(&staged, &observed))) result = 1;
+    if (!result && replace && (fstatat(parent, leaf, &observed, AT_SYMLINK_NOFOLLOW) != 0 ||
+                               !service_same_file(replace, &observed))) result = 1;
+    if (!result && renameatx_np(parent, temporary, parent, leaf, replace ? 0 : RENAME_EXCL) != 0) result = 1;
+    if (result) unlinkat(parent, temporary, 0);
+    close(parent);
     free(contents);
     return result;
 }
@@ -487,8 +567,9 @@ static int service_install(bool replace)
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     char *path = populate_plist_path();
     char configured[4096] = {0}, current[4096] = {0};
-    enum service_plist_state state = service_read_plist_executable(
-        path, configured, sizeof(configured));
+    struct stat original;
+    enum service_plist_state state = service_read_plist(
+        path, configured, sizeof(configured), &original, NULL);
     if (!service_self_executable(current, sizeof(current))) {
         warn("yabai: cannot resolve this executable; refusing service installation\n");
         free(path); [pool drain]; return 1;
@@ -517,7 +598,7 @@ static int service_install(bool replace)
         break;
     }
 
-    int result = service_install_internal(path);
+    int result = service_install_internal(path, current, state == SERVICE_PLIST_VALID ? &original : NULL);
     if (!result) {
         printf("yabai: %s service for %s\n",
                state == SERVICE_PLIST_MISSING ? "installed" : "replaced", current);
@@ -585,7 +666,7 @@ static int service_start(void)
         const char *const args2[] = { _PATH_LAUNCHCTL, "bootstrap", domain_target, yabai_plist_path, NULL };
         int result = safe_exec((char *const*)args2, false);
         free(yabai_plist_path);
-        return result ? result : service_wait_for_ready();
+        return result ? result : service_wait_for_ready(0);
     } else {
 
         //
@@ -597,7 +678,7 @@ static int service_start(void)
         const char *const args[] = { _PATH_LAUNCHCTL, "kickstart", service_target, NULL };
         int result = safe_exec((char *const*)args, false);
         free(yabai_plist_path);
-        return result ? result : service_wait_for_ready();
+        return result ? result : service_wait_for_ready(0);
     }
 }
 
@@ -626,10 +707,19 @@ static int service_restart(void)
     char service_target[MAXLEN];
     snprintf(service_target, sizeof(service_target), "gui/%d/%s", getuid(), _NAME_YABAI_PLIST);
 
+    pid_t previous_pid = 0;
+    char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (!service_launchd_job(_NAME_YABAI_PLIST, &previous_pid) ||
+        (previous_pid > 0 && (proc_pidpath(previous_pid, running, sizeof(running)) <= 0 ||
+                              !service_same_executable(running, invoked)))) {
+        warn("yabai: service job unavailable or running executable mismatch; check --service-status\n");
+        free(yabai_plist_path);
+        return 1;
+    }
     const char *const args[] = { _PATH_LAUNCHCTL, "kickstart", "-k", service_target, NULL };
     int result = safe_exec((char *const*)args, false);
     free(yabai_plist_path);
-    return result ? result : service_wait_for_ready();
+    return result ? result : service_wait_for_ready(previous_pid);
 }
 
 static int service_stop(void)
