@@ -1,0 +1,38 @@
+# C1 native owner dispatch
+
+The [earlier FIFO tests](c1-queue-followup.md) exercise independent producer reservations, publication holes, ticket wrap and a modeled owner. This fixture adds the actual private semaphore and owner dispatch path for Q01–Q03. It does not start yabai or connect to a running service.
+
+## What runs
+
+On macOS run `python -m pytest -q tests/test_c1_dispatch.py`. The test extracts the tail of `src/event_loop.c` from `event_loop_can_coalesce` through activation verbatim. The fixture uses production queue storage, admission, release paths, startup barrier, owner pthread, semaphore signals, wake bit, prefetch, coalescing, stale-motion rejection, handler switch, process reference accounting, IPC rejection and autorelease pools. Local handlers replace model and OS work. Recording and profiling are off. No AX focus, move or resize event is submitted.
+
+The harness pauses at the next private wait between complete drains. Every released drain must still receive a genuine dispatch semaphore wake. One producer deliberately separates the existing reserve and publish functions to hold a hole. Two deterministic posts bracket the wake clear. The harness stops the thread at a test-only checkpoint outside the autorelease pool and joins before releasing its semaphores. This is a fixture teardown mechanism.
+
+## Results
+
+All six ASan/UBSan cases passed with Homebrew clang 23.1.7 on arm64. Each case uses a fresh helper with a 15-second external timeout.
+
+| Case | Evidence |
+| --- | --- |
+| reserve | Before activation, fill 15,360 normal slots. Verify all five refusals leave ticket count unchanged. Verify motion CF release, refresh reference and envelope disposal, retry and tick pending resets and counters, IPC failure, semaphore completion and final allocation count. Fill 1,024 reserved slots with completions. Reenter from the first handler using both reclaimed slots. Dispatch 16,386 ordered events, including a retained process, and drain the extra wake. |
+| hole | A delayed head producer waits after reservation. A later completion wakes the owner but cannot bypass the hole. Publishing the head wakes the owner again and both items dispatch once in order. |
+| motion | Keep the latest adjacent move and drag, preserve down and up barriers, discard an old-generation up, and check all eight owned CF references return to their original retain count. |
+| wake | Post before and after clearing the wake bit. Verify the extra scheduled drain is empty. A final handler posts with no prefetched successor. The owner consumes the new event in the same drain. No semaphore credit remains at teardown. |
+| overflow | With activation withheld, an extra critical event after full admission causes the isolated helper to exit 75. |
+| owner-overflow | During a full drain, the handler reuses both reclaimed slots and posts a third critical event. Its isolated helper also exits 75. Both overload tests require a full-queue witness before the failing post. |
+
+The four returning cases each passed three additional runs compiled with `-O1 -g -fsanitize=thread` in place of ASan/UBSan. A separate temporary negative control suppressed only the delayed head producer's post-publication wake. The ordinary wake case still passed and the hole case exceeded the two-second external limit. The production source was unchanged.
+
+Git blob hashes for the tested extracts and inputs follow. The extracts are generated in the pytest temporary directory.
+
+| Input | Hash |
+| --- | --- |
+| dispatch.inc | `7035d9843db217e6d1c5a5ea86bbdf0b2bb29c05` |
+| ownership.inc | `db4fb1ec04def3ae42ea690e18cbde3aa09b7037` |
+| src/event_loop.h | `d77b462338bda46bea33d121f99b344f2fa3156a` |
+| src/misc/event_queue.h | `efd68d838a822516b3e9edcc3b850468965a19a8` |
+| tests/native/c1_dispatch.m | `9c87dd99ba9e2cd22f8e3f46564fa478b9fae21e` |
+
+## Remaining production gaps
+
+Critical overflow increments a process-local counter and immediately exits. No durable failure record, orderly cancellation, restart/reconciliation or outstanding client outcome is proven. The real dispatcher has no stop-and-join protocol. An abandoned reservation still prevents progress, and coalescing assumes the tap generation ordering guaranteed by joining the prior producer before replacement. This fixture measures neither actual handler effects nor daemon performance, starvation, or behavior under sustained traffic. Keep the broader C1 and matched latency gates open.
