@@ -325,7 +325,8 @@ def render(sample, view, search=""):
         lines.append("Recording   " + (PROFILES[profile] if profile is not None else "unobservable"))
         data = [{key:s[key]} for key in ("daemon_pid", "revision", "epoch", "sequence", "mouse_tap",
                 "incident", "incident_complete", "overwritten", "queue_high_water", "critical_overflow",
-                "reconciliation", "application_observers", "layout_effects") if key in s]
+                "prior_critical_overflow", "window_subscription", "reconciliation",
+                "application_observers", "layout_effects") if key in s]
     elif view in ("topology", "windows", "bsp"):
         key = {"topology":"views", "windows":"windows", "bsp":"nodes"}[view]
         data = snap[key] if snap else []

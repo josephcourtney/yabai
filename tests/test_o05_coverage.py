@@ -13,6 +13,9 @@ import notification_coverage as coverage
 
 def test_real_list_builder_and_callback_with_fake_endpoints(tmp_path):
     src = ROOT / "src"
+    header = (src / "diagnostics.h").read_text()
+    (tmp_path / "subscription.inc").write_text(header[header.index("struct diag_subscription {"):
+                                                      header.index("// Only mouse state")])
     builder = (src / "event_loop.c").read_text()
     (tmp_path / "builder.inc").write_text(builder[builder.index("static bool window_notification_append("):
                                                  builder.index("// Recover a missing/stale display")])

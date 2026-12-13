@@ -62,8 +62,17 @@ static inline void diag_span_end(struct diag_span s,unsigned code,int result)
     if (s.wall) diag_record(DIAG_API,code,diag_elapsed(s.wall,diag_now()),
         diag_elapsed(s.cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)),0,0,result);
 }
+// Value-only owner accounting. A successful API call cannot prove delivery.
+struct diag_subscription {
+    unsigned long long updates, rejected, incomplete;
+    bool all_windows, submitted, attempted_804, attempted_808;
+    int collected, request_error, error_804, error_808;
+};
+static struct diag_subscription diag_subscription;
+
 // Only mouse state labels refer to immutable string literals.
 struct diag_status {
+    struct diag_subscription subscription;
     char session[sizeof diag_session];
     int daemon_pid;
     unsigned long long space_gestures_submitted;

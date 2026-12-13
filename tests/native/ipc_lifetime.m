@@ -99,12 +99,16 @@ int main(void)
     uint64_t marker = EVENT_OVERLOAD_TAG | (UINT64_C(41)<<16) | 0x107;
     for (int i=0; i<3; ++i) {
         g_event_loop.overload = (struct event_overload){i ? &marker : NULL, i==2 ? marker : EVENT_OVERLOAD_TAG};
+        diag_subscription = (struct diag_subscription){.updates=i,.submitted=i==1,
+            .collected=1024,.all_windows=true,.attempted_808=true,.error_808=0,
+            .request_error=1001,.attempted_804=i==1,.error_804=-3};
         diag_revision = UINT64_C(4294967302);
         fd = submit(i ? status : stats,i ? sizeof status : sizeof stats);
         r = take();
         assert(r->status && !r->reply && !r->report);
         __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
         message_request_execute(r);
+        diag_subscription = (struct diag_subscription){0};
         g_event_loop.overload = (struct event_overload){0};
         diag_revision = 5;
         response(fd, "\"revision\":4294967302,");
@@ -112,6 +116,17 @@ int main(void)
             NSData *data = [NSData dataWithBytes:r->reply length:r->size];
             NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
             assert([parsed[@"schema"] intValue]==1 && [parsed[@"session"] isEqual:@"session-B"]);
+            NSDictionary *sub = parsed[@"window_subscription"];
+            assert([sub[@"updates"] intValue] == i && [sub[@"registration_808_error"] isEqual:@0]);
+            assert(sub[@"accepted_identity_count"] == [NSNull null] && sub[@"delivered"] == [NSNull null]);
+            if (i==1) {
+                assert([sub[@"requested"] isEqual:@1024] && [sub[@"request_error"] isEqual:@1001]);
+                assert([sub[@"registration_804_error"] isEqual:@(-3)]);
+            } else {
+                assert(!sub[@"requested"] && !sub[@"request_error"] && !sub[@"registration_804_error"]);
+                if (!i) assert(!sub[@"submitted"]);
+                else assert([sub[@"submitted"] isEqual:@NO]);
+            }
             id prior = parsed[@"prior_critical_overflow"];
             if (i==0) assert(prior==[NSNull null]);
             if (i==1) assert(([prior isEqual:@{@"count":@0}]));

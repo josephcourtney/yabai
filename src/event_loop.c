@@ -116,7 +116,8 @@ static void update_window_notifications(void)
     bool heap_allocated = false;
     bool complete = true;
 
-    if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
+    bool all_windows = workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate();
+    if (all_windows) {
         // NOTE(asmvik): Subscribe to all windows because of window_destroyed (and ordered) notifications
         table_for (struct window *window, g_window_manager.window, {
             if (complete && !window_notification_append(&window_list, &window_count,
@@ -134,11 +135,17 @@ static void update_window_notifications(void)
         })
     }
 
+    if (diag_subscription.updates < UINT64_MAX) ++diag_subscription.updates;
+    diag_subscription.all_windows = all_windows;
+    diag_subscription.collected = window_count;
+    diag_subscription.submitted = complete;
     // Do not subscribe with a truncated list after allocation failure.
     if (complete) {
         struct diag_span diagnostic_span=diag_span_begin();
         CGError err = SLSRequestNotificationsForWindows(g_connection, window_list, window_count);
         diag_span_end(diagnostic_span,DIAG_SUBSCRIPTION,err);
+        diag_subscription.request_error = err;
+        if (err && diag_subscription.rejected < UINT64_MAX) ++diag_subscription.rejected;
         if (err != kCGErrorSuccess) {
             fprintf(stderr, "yabai: window notification subscription failed (count=%d, error=%d)\n",
                     window_count, (int)err);
@@ -156,6 +163,7 @@ static void update_window_notifications(void)
             warned_large_subscription = false;
         }
     } else {
+        if (diag_subscription.incomplete < UINT64_MAX) ++diag_subscription.incomplete;
         fprintf(stderr, "yabai: unable to allocate window-notification list\n");
     }
 

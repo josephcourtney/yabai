@@ -379,3 +379,14 @@ def test_history_entrypoint_without_site_packages(tmp_path):
     assert good.returncode == 0 and "Revision 2   RETAINED" in good.stdout
     bad = subprocess.run(cmd+[files[-1]], capture_output=True, text=True, timeout=10)
     assert bad.returncode == 2 and "History refused" in bad.stderr
+
+
+def test_subscription_request_does_not_establish_delivery(console):
+    fake = Fake()
+    client = fake.client(console)
+    assert "window_subscription" not in console.render(client.fetch("overview"), "overview")
+    fake.status["window_subscription"] = dict(scope="tracked",requested=1025,request_error=0,
+                                               accepted_identity_count=None,delivered=None)
+    text = console.render(client.fetch("overview"), "overview", "window_subscription")
+    assert '"requested":1025' in text and '"delivered":null' in text
+    assert '"accepted_identity_count":null' in text

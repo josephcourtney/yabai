@@ -412,11 +412,13 @@ int main(int argc, char **argv)
         debug("MC_TRACE SLS register legacy_enter_1204 status=%d\n", mc_registration);
     }
 
-    connection_register_notification(808);
+    diag_subscription.error_808 = connection_register_notification(808);
+    diag_subscription.attempted_808 = true;
     connection_register_notification(1202);
 
     if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
-        connection_register_notification(804);
+        diag_subscription.error_804 = connection_register_notification(804);
+        diag_subscription.attempted_804 = true;
     }
 
     startup_stage("window_manager_init");

@@ -1,6 +1,6 @@
 # O05 notification coverage
 
-**Offline checks pass. The macOS ceiling, subscription semantics and live delivery remain unverified.** No production change. Keep the C3 qualification item open.
+**Offline checks pass. The macOS ceiling, subscription semantics and live delivery remain unverified.** Passive request accounting only. Keep the C3 qualification item open.
 
 ## Source audit
 
@@ -47,3 +47,10 @@ A deadline miss counts a witnessed requested ID lacking a timely callback. An in
 ## Pending controlled qualification
 
 Under separate approval, use isolated disposable fixtures and independent witnesses. Preserve build, architecture, fixture inventory, timing policy, connection provenance, raw evidence and failures privately. Start each size trial on a fresh connection. Repeat small baselines and 1023, 1024, 1025 and larger feasible sizes with reversed request order, recording any fixture or resource limit. Test 804 separately on fresh disposable identities since destruction consumes the stimulus. For 808, compare overlapping requests on the same connection with a quiet drain interval and reversed roles across fresh trials. Include rejected second requests and inspect retained delivery separately. Compare callbacks to owner enqueue, handling and subsequent reconciliation before any fallback decision. Missing observations, mixed results and untested builds remain unresolved. No truncation, batching or production repair is authorized by this evidence.
+
+
+## Passive request accounting after 00b1552f
+
+The startup thread records 808 and, where attempted, 804 registration results before owner activation. The owner copies the latest update scope, collected count, submission flag, request length and API result into status and statistics. The overview includes this record. Counters saturate. No ID list, retry, extra OS call or delivery inference. A failed allocation increments incomplete and omits requested and request_error even after a prior success. An API failure increments rejected. The previous effective subscription is unknown after either failure. accepted_identity_count and delivered stay null even for a zero API result. Always distinguish feedback-only scope from tracked-window scope.
+
+51 notification and console cases passed including the production builder with injected allocation and API failures, and a headless overview with unknown delivery. The socket-pair fixture verifies immutable status after the owner state changes, with absent, rejected and incomplete requests. These controls cannot qualify actual delivery or determine whether macOS replaces prior subscriptions.

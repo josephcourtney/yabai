@@ -57,6 +57,7 @@ static void release(void *p) { assert(p); --live; free(p); }
 #define malloc(size) grow(NULL, size)
 #define realloc(p,size) grow(p, size)
 #define free(p) release(p)
+#include "subscription.inc"
 #include "builder.inc"
 #undef malloc
 #undef realloc
@@ -81,7 +82,15 @@ static void run(int count, int fail, int error)
         table_add(&g_window_manager.window, &windows[i].id, &windows[i]);
         table_add(&g_window_manager.insert_feedback, &windows[i].id, &feedback[i]);
     }
+    struct diag_subscription prior = diag_subscription;
     update_window_notifications();
+    assert(diag_subscription.updates == prior.updates+1);
+    assert(diag_subscription.all_windows == (version >= 15));
+    assert(diag_subscription.submitted == !fail);
+    assert(diag_subscription.collected == (fail ? fail*1024 : count));
+    assert(diag_subscription.incomplete == prior.incomplete+!!fail);
+    assert(diag_subscription.rejected == prior.rejected+!!error);
+    if (!fail) assert(diag_subscription.request_error == error);
     assert(calls == !fail && recorded == calls && live == 0);
     assert(allocations == (count > 2048 ? 2 : count > 1024 ? 1 : 0));
     table_free(&g_window_manager.window);

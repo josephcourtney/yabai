@@ -476,6 +476,7 @@ static void diag_status_capture(struct diag_status *s)
     diag_incident_tick(&diag_incident,diag_now());
     memcpy(s->session,diag_session,sizeof s->session);
     s->daemon_pid = getpid();
+    s->subscription = diag_subscription;
     s->space_gestures_submitted = space_gesture.submitted;
     s->space_gestures_confirmed = space_gesture.confirmed;
     s->space_gestures_expired = space_gesture.expired;
@@ -600,6 +601,18 @@ static void diag_status_write(FILE *rsp, const struct diag_status *s)
             s->reconciliation_partial, s->reconciliation_registration_attempts, s->reconciliation_registration_prepared,
             s->reconciliation_registration_prepare_failed, s->reconciliation_registration_prepare_stale, s->reconciliation_registered,
             s->reconciliation_registration_failed, s->reconciliation_ordinary_deferred);
+    const struct diag_subscription *sub = &s->subscription;
+    fprintf(rsp,",\"window_subscription\":{\"updates\":%llu,\"rejected\":%llu,\"incomplete\":%llu",
+            sub->updates,sub->rejected,sub->incomplete);
+    if (sub->attempted_804) fprintf(rsp,",\"registration_804_error\":%d",sub->error_804);
+    if (sub->attempted_808) fprintf(rsp,",\"registration_808_error\":%d",sub->error_808);
+    if (sub->updates) {
+        fprintf(rsp,",\"scope\":\"%s\",\"collected\":%d,\"submitted\":%s",
+                sub->all_windows ? "tracked" : "feedback",sub->collected,sub->submitted ? "true" : "false");
+        if (sub->submitted) fprintf(rsp,",\"requested\":%d,\"request_error\":%d",
+                                    sub->collected,sub->request_error);
+    }
+    fputs(",\"accepted_identity_count\":null,\"delivered\":null}",rsp);
     if (!s->overload_history_available) {
         fputs(",\"prior_critical_overflow\":null",rsp);
     } else {
