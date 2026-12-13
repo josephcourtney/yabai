@@ -533,10 +533,41 @@ static void exec_config_file(char *config_file, int config_file_size)
     }
 }
 
-// Best-effort bootstrap for a literal 'yabai -m config manage on|off' in yabairc.
-// Run before importing existing windows, because the config shell runs async.
-// This is not a shell interpreter: computed/conditional settings take effect
-// once yabairc actually runs, and may briefly tile windows at startup.
+// Match a standalone literal invocation, never a token sequence within an
+// echo, quoted argument or pipeline. Shell evaluation belongs to yabairc.
+static bool config_manage_literal(const char *line, bool *manage)
+{
+    const char *p = line + strspn(line, " \t");
+    size_t len = strcspn(p, " \t");
+    bool bare = len == 5 && !memcmp(p, "yabai", 5);
+    bool path = len >= 6 && !memcmp(p + len - 6, "/yabai", 6) &&
+        strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._+-") == len;
+    if (!bare && !path) return false;
+
+    p += len;
+    const char *words[] = { "-m", "config", "manage" };
+    for (int i = 0; i < array_count(words); ++i) {
+        if (*p != ' ' && *p != '\t') return false;
+        p += strspn(p, " \t");
+        size_t n = strlen(words[i]);
+        if (strncmp(p, words[i], n)) return false;
+        p += n;
+    }
+    if (*p != ' ' && *p != '\t') return false;
+    p += strspn(p, " \t");
+    bool enabled = !strncmp(p, "on", 2);
+    if (!enabled && strncmp(p, "off", 3)) return false;
+    p += enabled ? 2 : 3;
+    if (*p && *p != ' ' && *p != '\t' && *p != ';') return false;
+    p += strspn(p, " \t");
+    if (*p == ';') { ++p; p += strspn(p, " \t"); }
+    if (*p && *p != '#') return false;
+    *manage = enabled;
+    return true;
+}
+
+// Bootstrap before import. Ignore an entire malformed or oversized physical
+// line, including any otherwise valid-looking prefix or suffix.
 static bool read_config_manage_setting(char *config_file, int config_file_size, bool *manage)
 {
     if (config_file[0] == '\0' && !get_config_file("yabairc", config_file, config_file_size)) return false;
@@ -545,30 +576,29 @@ static bool read_config_manage_setting(char *config_file, int config_file_size, 
     FILE *handle = fopen(config_file, "r");
     if (!handle) return false;
 
-    bool found = false;
+    bool found = false, invalid = false, enabled = false;
     char line[4096];
-    while (fgets(line, sizeof(line), handle)) {
-        char *comment = strchr(line, '#');
-        if (comment) *comment = '\0';
-
-        bool seen_config = false, seen_manage = false;
-        char *save;
-        for (char *token = strtok_r(line, " \t\r\n", &save);
-             token;
-             token = strtok_r(NULL, " \t\r\n", &save)) {
-            if (!seen_config) {
-                seen_config = string_equals(token, "config");
-            } else if (!seen_manage) {
-                if (string_equals(token, "manage")) seen_manage = true;
-                else break;
-            } else {
-                if (string_equals(token, "off")) { *manage = false; found = true; }
-                else if (string_equals(token, "on")) { *manage = true; found = true; }
-                break;
+    size_t used = 0;
+    for (;;) {
+        int ch = getc_unlocked(handle);
+        if (ch == '\n' || ch == EOF) {
+            if (!invalid) {
+                if (used && line[used-1] == '\r') --used;
+                line[used] = '\0';
+                if (config_manage_literal(line, &enabled)) found = true;
             }
+            if (ch == EOF) break;
+            used = 0;
+            invalid = false;
+        } else if (!ch || used == sizeof(line)-1) {
+            invalid = true;
+        } else {
+            line[used++] = (char)ch;
         }
     }
+    if (ferror(handle)) found = false;
     fclose(handle);
+    if (found) *manage = enabled;
     return found;
 }
 
