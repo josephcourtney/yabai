@@ -203,6 +203,7 @@ struct view
 {
     CFStringRef uuid;
     uint64_t sid;
+    unsigned retirement_token;
     struct window_node *root;
     uint32_t insertion_point;
     enum view_type layout;

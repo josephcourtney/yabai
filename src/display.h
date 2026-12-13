@@ -34,6 +34,7 @@ static char *display_property_str[] =
 #undef DISPLAY_PROPERTY_ENTRY
 };
 
+static bool display_inventory_excludes(CFArrayRef displays, CFStringRef *active, unsigned count, uint64_t sid);
 void display_serialize(FILE *rsp, uint32_t did, uint64_t flags);
 CFStringRef display_uuid(uint32_t did);
 uint32_t display_id(CFStringRef uuid);

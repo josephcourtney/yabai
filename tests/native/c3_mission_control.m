@@ -86,7 +86,43 @@ int main(void)
     table_add(&g_space_manager.view, &normal->sid, normal);
     EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
     EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
-    assert(test_creates == 1 && test_destroys == 1 && !g_space_manager.view.count);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    struct event_queue_item delayed = take(SPACE_RETIRE_CHECK);
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_SPACE_RETIRE_CHECK(delayed.context, delayed.param1);
+    assert(!test_inventory_calls && !test_destroys && g_space_manager.view.count==1);
+    @autoreleasepool {
+        id other = @{@"id64": @((uintptr_t)b)};
+        id survivor = @{@"Spaces": @[other], @"Display Identifier": @"primary"};
+        test_display_failure = true;
+        test_inventory = @[survivor];
+        EVENT_HANDLER_SLS_SPACE_DESTROYED(a,0);
+        delayed = take(SPACE_RETIRE_CHECK);
+        EVENT_HANDLER_SPACE_RETIRE_CHECK(a,delayed.param1);
+        assert(!test_inventory_calls && !test_destroys);
+        test_display_failure = false;
+        for (id snapshot in @[[NSNull null], @[], @[survivor,survivor],
+                 @[@{@"Spaces": @[other], @"Display Identifier": @"other"}],
+                 @[@{@"Spaces": @[], @"Display Identifier": @"primary"}],
+                 @[@{@"Spaces": @[other,other], @"Display Identifier": @"primary"}],
+                 @[@{@"Spaces": @[other,@{@"id64": @((uintptr_t)a)}], @"Display Identifier": @"primary"}]]) {
+            test_inventory = snapshot == [NSNull null] ? nil : snapshot;
+            EVENT_HANDLER_SLS_SPACE_DESTROYED(a,0);
+            struct event_queue_item retry = take(SPACE_RETIRE_CHECK);
+            EVENT_HANDLER_SPACE_RETIRE_CHECK(a,delayed.param1);
+            assert(normal->retirement_token==(unsigned)retry.param1);
+            EVENT_HANDLER_SPACE_RETIRE_CHECK(a,retry.param1);
+            assert(!normal->retirement_token && !test_destroys && g_space_manager.view.count==1);
+            delayed = retry;
+        }
+        test_inventory = @[survivor];
+        EVENT_HANDLER_SLS_SPACE_DESTROYED(a,0);
+        delayed = take(SPACE_RETIRE_CHECK);
+        EVENT_HANDLER_SPACE_RETIRE_CHECK(a,delayed.param1);
+        EVENT_HANDLER_SPACE_RETIRE_CHECK(a,delayed.param1);
+        test_inventory = nil;
+    }
+    assert(test_creates == 2 && test_destroys == 1 && !g_space_manager.view.count);
     assert(!mission_control_space_known((uintptr_t)a));
 
     // AX-only desktop/front modes have no Space reconciliation.

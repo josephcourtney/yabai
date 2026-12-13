@@ -1960,7 +1960,7 @@ static uint64_t mc_exit_deadline;
 static uint64_t mc_exit_unconfirmed, mc_recovered_exits;
 static void float_recovery_pump(void);
 
-static void mouse_cancel_for_mission_control(void)
+static void mouse_cancel_active_gesture(void)
 {
     // The release may be intercepted by Mission Control or arrive after exit.
     // Abandon the gesture without committing a resize or drop.
@@ -1981,7 +1981,7 @@ static bool mission_control_begin(enum mission_control_mode mode)
     }
     ++g_mission_control_reconcile_generation;
     g_mission_control_mode = mode;
-    mouse_cancel_for_mission_control();
+    mouse_cancel_active_gesture();
     event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void *)(uintptr_t)mode);
     return true;
 }
@@ -2009,7 +2009,8 @@ static EVENT_HANDLER(SLS_SPACE_CREATED)
             mission_control_spaces[i].sid = 0;
         }
         debug("%s: %lld, %d\n", __FUNCTION__, sid, type);
-        space_manager_find_view(&g_space_manager, sid);
+        struct view *created = space_manager_find_view(&g_space_manager, sid);
+        if (created) created->retirement_token = 0;
         event_signal_push(SIGNAL_SPACE_CREATED, context);
     }
 }
@@ -2027,15 +2028,50 @@ static EVENT_HANDLER(SLS_SPACE_DESTROYED)
         return;
     }
     struct view *view = table_find(&g_space_manager.view, &sid);
-    if (view) {
-        mouse_abort_bsp_preview_gesture(&g_mouse_state);
-        debug("%s: %lld\n", __FUNCTION__, sid);
-        space_manager_remove_label_for_space(&g_space_manager, sid);
-        table_remove(&g_space_manager.view, &sid);
-        view_destroy(view);
-        free(view);
-        event_signal_push(SIGNAL_SPACE_DESTROYED, context);
+    if (!view || view->retirement_token) return;
+    static unsigned next_token;
+    if (++next_token > INT_MAX) next_token = 1;
+    view->retirement_token = next_token;
+    int token = (int)next_token;
+    // Only immutable numbers cross the queue. A creation or reconnect
+    // invalidates the token before a recycled ID can be acted upon.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        event_loop_post(&g_event_loop, SPACE_RETIRE_CHECK, (void *)(uintptr_t)sid, token);
+    });
+}
+
+static bool space_retirement_observed(uint64_t sid)
+{
+    uint32_t ids[33], count = 0;
+    if (CGGetActiveDisplayList(33,ids,&count)!=kCGErrorSuccess || !count || count>32) return false;
+    CFStringRef active[32] = {0};
+    for (unsigned i=0; i<count; ++i) active[i] = display_uuid(ids[i]);
+    struct diag_span span = diag_span_begin();
+    CFArrayRef displays = SLSCopyManagedDisplaySpaces(g_connection);
+    diag_span_end(span,DIAG_SLS_DISPLAY_SPACES,displays?0:-1);
+    bool confirmed = display_inventory_excludes(displays,active,count,sid);
+    if (displays) CFRelease(displays);
+    for (unsigned i=0; i<count; ++i) if (active[i]) CFRelease(active[i]);
+    return confirmed;
+}
+
+static EVENT_HANDLER(SPACE_RETIRE_CHECK)
+{
+    uint64_t sid = (uint64_t)(uintptr_t)context;
+    struct view *view = table_find(&g_space_manager.view,&sid);
+    if (!view || param1<=0 || view->retirement_token!=(unsigned)param1) return;
+    view->retirement_token = 0;
+    if (mission_control_space_known(sid) || !space_retirement_observed(sid)) {
+        debug("Space retirement unconfirmed sid=%llu\n", sid);
+        return;
     }
+    ++diag_epoch;
+    mouse_cancel_active_gesture();
+    space_manager_remove_label_for_space(&g_space_manager,sid);
+    table_remove(&g_space_manager.view,&sid);
+    view_destroy(view);
+    free(view);
+    event_signal_push(SIGNAL_SPACE_DESTROYED,context);
 }
 
 static EVENT_HANDLER(SPACE_CHANGED)
@@ -2487,7 +2523,7 @@ res:
     g_mouse_state.resize_applied = false;
     g_mouse_state.current_action = MOUSE_MODE_NONE;
 out:
-    if (mission_control_is_active()) mouse_cancel_for_mission_control();
+    if (mission_control_is_active()) mouse_cancel_active_gesture();
     CFRelease(context);
 }
 

@@ -45,6 +45,18 @@ int main(void)
     assert(window_manager_add_managed_window(wm, &c, &right));
     check_tree(true);
 
+    // A stale leaf cannot revoke a later owner. An orphan map entry must
+    // not retain a pointer to a view after retirement, even without a leaf.
+    struct view stale_view = {.sid=91, .root=calloc(1,sizeof(struct window_node))};
+    stale_view.root->window_count = 1;
+    stale_view.root->window_list[0] = a.id;
+    uint32_t retired_orphan = 9;
+    table_add(&wm->managed_window,&retired_orphan,&stale_view);
+    view_destroy(&stale_view);
+    assert(window_manager_find_managed_window(wm,&a)==&left);
+    assert(!table_find(&wm->managed_window,&retired_orphan));
+    check_tree(true);
+
     @autoreleasepool {
         left.uuid = CFSTR("left");
         right.uuid = CFSTR("right");

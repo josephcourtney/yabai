@@ -213,8 +213,7 @@ bool layout_store_dump(uint64_t sid, FILE *rsp, char *err_msg, size_t err_size)
     }
 }
 
-/* These nodes have not been registered with the window manager: the normal
- * window_node_destroy() would remove already-managed live windows. */
+/* Detached construction has no map ownership or feedback resources. */
 static void layout_store_free_detached_node(struct window_node *node)
 {
     if (!node) return;
@@ -440,10 +439,7 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
 
         view->layout = VIEW_BSP;
 
-        if (view->root) {
-            insert_feedback_destroy(view->root);
-            window_node_destroy(view->root);
-        }
+        view_destroy_tree(view);
         view->root = new_root;
         view->insertion_point = 0;
 
@@ -956,7 +952,7 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                         return false;
                     }
                 }
-                if (view->root) window_node_destroy(view->root);
+                view_destroy_tree(view);
                 view->root = new_root;
                 for (int k = 0; k < space_win_count; ++k) {
                     if ((!space_used[k] && !view_add_window_node(view, space_windows[k])) ||

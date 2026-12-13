@@ -272,3 +272,34 @@ uint64_t *display_space_list(uint32_t did, int *count)
     CFRelease(uuid);
     return list;
 }
+
+// A destroy notification carries only a numeric ID. Require a complete,
+// nonempty snapshot matching every active display before retiring its view.
+static bool display_inventory_excludes(CFArrayRef displays, CFStringRef *active, unsigned count, uint64_t sid)
+{
+    if (!sid || !count || count > 32 || !displays || CFGetTypeID(displays)!=CFArrayGetTypeID() ||
+        CFArrayGetCount(displays)!=count) return false;
+    uint64_t ids[256];
+    unsigned used = 0;
+    bool matched[32] = {0};
+    for (unsigned i=0; i<count; ++i) {
+        CFDictionaryRef d = CFArrayGetValueAtIndex(displays,i);
+        if (!d || CFGetTypeID(d)!=CFDictionaryGetTypeID()) return false;
+        CFStringRef uuid = CFDictionaryGetValue(d,CFSTR("Display Identifier"));
+        CFArrayRef spaces = CFDictionaryGetValue(d,CFSTR("Spaces"));
+        if (!uuid || CFGetTypeID(uuid)!=CFStringGetTypeID() || !CFStringGetLength(uuid) ||
+            !spaces || CFGetTypeID(spaces)!=CFArrayGetTypeID() || !CFArrayGetCount(spaces)) return false;
+        unsigned index = 0;
+        while (index<count && active[index] && !CFEqual(active[index],uuid)) ++index;
+        if (index==count || !active[index] || matched[index]) return false;
+        matched[index] = true;
+        for (CFIndex j=0; j<CFArrayGetCount(spaces); ++j) {
+            if (used==sizeof(ids)/sizeof(*ids)) return false;
+            uint64_t id64 = space_manager_space_ref_id(CFArrayGetValueAtIndex(spaces,j));
+            if (!id64 || id64==sid) return false;
+            for (unsigned k=0; k<used; ++k) if (ids[k]==id64) return false;
+            ids[used++] = id64;
+        }
+    }
+    return true;
+}

@@ -50,7 +50,21 @@ static void test_signal(enum signal_type signal)
 #define event_signal_push(type, context) test_signal(type)
 #define window_manager_correct_for_mission_control_changes(sm, wm) (++test_immediate)
 #define window_manager_reconcile_visible_spaces_after_mission_control(sm, wm) (++test_followup)
+static NSArray *test_inventory;
+static bool test_display_failure;
+static int test_inventory_calls;
+static CFArrayRef test_copy_inventory(void)
+{
+    ++test_inventory_calls;
+    return test_inventory ? CFRetain((CFArrayRef)test_inventory) : NULL;
+}
+#define CGGetActiveDisplayList(limit,ids,n) ((ids)[0]=42,*(n)=1,test_display_failure?kCGErrorFailure:kCGErrorSuccess)
+#define display_uuid(did) ((CFStringRef)CFRetain(CFSTR("primary")))
+#define SLSCopyManagedDisplaySpaces(cid) test_copy_inventory()
 #include "event_loop.c"
+#undef SLSCopyManagedDisplaySpaces
+#undef display_uuid
+#undef CGGetActiveDisplayList
 #undef window_manager_reconcile_visible_spaces_after_mission_control
 #undef window_manager_correct_for_mission_control_changes
 #undef event_signal_push

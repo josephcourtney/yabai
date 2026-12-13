@@ -100,7 +100,7 @@ int main(int argc, char **argv)
                 }
             }
         }
-        for (int i = 0; i < 3; ++i) window_node_destroy(views[i].root);
+        for (int i = 0; i < 3; ++i) view_destroy_tree(&views[i]);
         assert(wm->managed_window.count == 0);
     }
     return 0;

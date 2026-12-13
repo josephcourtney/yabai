@@ -429,17 +429,35 @@ void window_node_update(struct view *view, struct window_node *node)
     }
 }
 
+// The map is authoritative for teardown. A stale leaf may now belong to a
+// different view, and an orphan map entry must not outlive its former owner.
+static void view_detach_managed(struct view *view)
+{
+    struct table *map = &g_window_manager.managed_window;
+    for (int i=0; i<map->capacity; ++i) {
+        for (struct bucket *entry=map->buckets[i], *next; entry; entry=next) {
+            next = entry->next;
+            if (entry->value == view) table_remove(map,entry->key);
+        }
+    }
+}
+
 static void window_node_destroy(struct window_node *node)
 {
-    if (node->left)  window_node_destroy(node->left);
-    if (node->right) window_node_destroy(node->right);
-
-    for (int i = 0; i < node->window_count; ++i) {
-        window_manager_remove_managed_window(&g_window_manager, node->window_list[i]);
-    }
-
+    if (!node) return;
+    window_node_destroy(node->left);
+    window_node_destroy(node->right);
     insert_feedback_destroy(node);
     free(node);
+}
+
+static void view_destroy_tree(struct view *view)
+{
+    bsp_resize_preview_cancel_for_space(view->sid);
+    view_detach_managed(view);
+    window_node_destroy(view->root);
+    view->root = NULL;
+    view->insertion_point = 0;
 }
 
 static void window_node_clear_zoom(struct window_node *node)
@@ -1287,14 +1305,11 @@ struct view *view_create(uint64_t sid)
 void view_clear(struct view *view)
 {
     bsp_resize_preview_cancel_for_space(view->sid);
+    view_detach_managed(view);
+    view->insertion_point = 0;
     if (view->root) {
-        if (view->root->left)  window_node_destroy(view->root->left);
-        if (view->root->right) window_node_destroy(view->root->right);
-
-        for (int i = 0; i < view->root->window_count; ++i) {
-            window_manager_remove_managed_window(&g_window_manager, view->root->window_list[i]);
-        }
-
+        window_node_destroy(view->root->left);
+        window_node_destroy(view->root->right);
         insert_feedback_destroy(view->root);
         memset(view->root, 0, sizeof(struct window_node));
         view_update(view);
@@ -1303,11 +1318,7 @@ void view_clear(struct view *view)
 
 void view_destroy(struct view *view)
 {
-    bsp_resize_preview_cancel_for_space(view->sid);
-    if (view->root) {
-        window_node_destroy(view->root);
-    }
-
+    view_destroy_tree(view);
     if (view->uuid) {
         CFRelease(view->uuid);
     }

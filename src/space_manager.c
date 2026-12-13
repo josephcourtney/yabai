@@ -1051,6 +1051,7 @@ static bool space_manager_reconnect(struct space_manager *sm, const struct topol
     for (unsigned i=0; i<plan.count; ++i) {
         struct topology_move move = plan.moves[i];
         struct view *v = views[move.source];
+        v->retirement_token = 0;
         v->sid = incoming[move.destination].sid;
         if (labels[i]) labels[i]->sid = v->sid;
         *(uint64_t *)moving[i]->key = v->sid;
