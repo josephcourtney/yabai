@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[December 13 development evidence](integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 and the isolated G1 probe through 4ebadef2. Live and comparative gates remain open.
+[December 13 development evidence](integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 the isolated G1 probe, N0 storage guard and O5/O6 clients through signed 55cc213. Live and comparative gates remain open.
 
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
 

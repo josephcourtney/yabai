@@ -19,3 +19,13 @@ A snapshot carries its recorder sequence at capture. Request `diagnostics --hist
 Workers serialize history and management history from owned copies. The portable recorder tests and native socket-pair tests passed with address and undefined behavior sanitizers. The separate native thread sanitizer run passed. Ordinary queries, incident, registration history and check output still need owner-cost review. No earlier performance failure has been cleared.
 
 Keep the separate daemon running until the operator schedules an isolated session. Repeat the clean build, identity and preflight checks before launch. No promotion to main.
+
+## Combined candidate 55cc213cd2e566d7d0f05acf5635be5741322d7a
+
+Includes the [O5 broker](o5-stream.md) at 0194370d, the [N0 subscription storage guard](n0-native-tabs.md) at b978cdde and [O6 attach-only console](o6-console.md) at 55cc213. The compile fixture accepts an eighth subscription and rejects a ninth before an eight-bit mask can overflow. No tab subscription was added. Synthetic console integration exposed a broker shutdown timeout. Repeated disconnect and headless dashboard tests passed after the fix.
+
+On macOS 27.0.1 (26A434), just test-local passed 337 Python cases, skipped the optional Textual pilot, passed 56 native cases and completed the portable tests including sanitizer variants. Five CoreVideo deprecation warnings in native tests remain. The optional dependency run is recorded in the O6 report. Tracked files stayed clean. An untracked N0 review note briefly appeared during the gate and is outside the build inputs.
+
+Local just build generated and verified Apple Development signed arm64 yabai-v7.1.25, SHA-256 `680742c3dceec0e4e295eebf0347e5a0e4a6ab70a6672462879d0d83737f034a`. The signed diagnostic observer verified at `9f573a3aac837c637b023e45f13b919cd4cdba43ced3e946d35855f66a49fde1`. Temporary build and test logs were collected in `/private/tmp/yabai-gate.ciuLAy`.
+
+Read-only just qualify-preflight verified the stamp and refused PID 25784, identified independently as the separate yabai-r1-qual checkout. Zero invalid-window messages in its 30-second sample precede any candidate launch and provide no behavioral evidence. Neither process was started, stopped or replaced. Operator-controlled isolation is still necessary for Q1–6, RQ, FQ, GQ and app qualification. The broker does not prove recorder completeness and the console still lacks the full launch, observer, incident and history workflows.
