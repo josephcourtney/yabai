@@ -3691,6 +3691,7 @@ static unsigned message_outstanding;
 struct message_request {
     unsigned references;
     struct diag_snapshot *snapshot;
+    struct diag_history_reply *history;
     char *body;
     char *reply;
     size_t size, capacity;
@@ -3741,6 +3742,7 @@ static void message_request_release(struct message_request *r)
     if (__atomic_sub_fetch(&r->references, 1, __ATOMIC_ACQ_REL)) return;
     if (r->completed) dispatch_release(r->completed);
     free(r->snapshot);
+    free(r->history);
     free(r->reply);
     free(r->body);
     free(r);
@@ -3758,6 +3760,7 @@ static void message_format_reply(struct message_request *r)
     FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
     if (!rsp) { r->failure = FAILURE_MESSAGE "reply allocation failed\n"; return; }
     if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
+    else if (r->history) diag_history_write(rsp, r->history);
     else handle_message(rsp, r->body + r->prefix);
     if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
     if (fclose(rsp) != 0) r->overflow = true;
@@ -3778,6 +3781,9 @@ void message_request_execute(void *context)
     if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else if (r->history) {
+        diag_own_request = true;
+        diag_history_capture(r->history);
     } else if (r->snapshot) {
         diag_own_request = true;
         diag_capture(r->snapshot);
@@ -3836,13 +3842,34 @@ static void message_serve(int fd)
     r->timed = timed;
     r->framed = framed;
     r->prefix = prefix;
-    static const char snapshot[] = "diagnostics\0--snapshot\0";
-    if ((size_t)n - r->prefix == sizeof snapshot &&
-        !memcmp(r->body + r->prefix, snapshot, sizeof snapshot)) {
-        r->snapshot = diag_snapshot_allocate();
-        if (!r->snapshot) {
-            message_send_failure(fd, FAILURE_MESSAGE "snapshot allocation failed\n", r->framed);
-            goto done;
+    char *parser = body + prefix;
+    if (token_equals(get_token(&parser), "diagnostics")) {
+        struct token command = get_token(&parser);
+        struct token arg = get_token(&parser);
+        bool management = token_equals(command, "--management-history");
+        if (token_equals(command, "--snapshot") && !token_is_valid(arg)) {
+            r->snapshot = diag_snapshot_allocate();
+            if (!r->snapshot) {
+                message_send_failure(fd, FAILURE_MESSAGE "snapshot allocation failed\n", framed);
+                goto done;
+            }
+        } else if (management || token_equals(command, "--history")) {
+            bool resume = token_is_valid(arg);
+            uint64_t after = 0;
+            if (resume && (management || token_is_valid(get_token(&parser)) ||
+                           !diag_parse_cursor(arg.text, arg.length, &after))) {
+                message_send_failure(fd, FAILURE_MESSAGE "invalid history cursor\n", framed);
+                goto done;
+            }
+            unsigned limit = resume ? DIAG_PAGE_CAP : DIAG_RING_CAP;
+            r->history = malloc(sizeof *r->history + limit * sizeof(struct diag_record));
+            if (!r->history) {
+                message_send_failure(fd, FAILURE_MESSAGE "history allocation failed\n", framed);
+                goto done;
+            }
+            r->history->management = management;
+            r->history->resume = resume;
+            r->history->after = after;
         }
     }
     r->completed = dispatch_semaphore_create(0);
@@ -3858,7 +3885,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if (r->snapshot && !r->failure) message_format_reply(r);
+    if ((r->snapshot || r->history) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

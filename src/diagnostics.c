@@ -7,7 +7,7 @@ struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float rat
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
     char session[sizeof diag_session];
-    uint64_t revision,epoch,ns;
+    uint64_t revision,epoch,ns,sequence;
     uint32_t focused;
     uint64_t active_space;
     bool gesture,mission_control;
@@ -82,6 +82,7 @@ static void diag_capture(struct diag_snapshot *s)
 {
     memset(s,0,sizeof *s);
     memcpy(s->session,diag_session,sizeof s->session);
+    s->sequence=diag_history.sequence;
     s->revision=diag_revision; s->epoch=diag_epoch; s->ns=diag_now();
     s->focused=g_window_manager.focused_window_id; s->active_space=g_space_manager.current_space_id;
     s->gesture=g_mouse_state.current_action!=MOUSE_MODE_NONE || g_mouse_state.preview_resize_active;
@@ -192,6 +193,32 @@ static void diag_print_record(FILE *rsp,const struct diag_record *r)
     }
     fputc('}',rsp);
 }
+static void diag_history_capture(struct diag_history_reply *reply)
+{
+    memcpy(reply->session, diag_session, sizeof reply->session);
+    reply->title_events = diag_title_events_aggregated;
+    reply->title_workers = diag_title_workers_aggregated;
+    reply->page = diag_copy_page(reply->management ? &diag_management_history : &diag_history,
+                                 reply->resume, reply->after, reply->rows);
+}
+
+static void diag_history_write(FILE *rsp, const struct diag_history_reply *reply)
+{
+    const struct diag_page *page = &reply->page;
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"first\":%llu,\"sequence\":%llu,\"gap\":%s,",
+            reply->session, (unsigned long long)page->overwritten, (unsigned long long)page->first,
+            (unsigned long long)page->sequence, page->gap ? "true" : "false");
+    if (reply->management)
+        fprintf(rsp,"\"title_events_aggregated\":%llu,\"title_workers_aggregated\":%llu,",
+                (unsigned long long)reply->title_events, (unsigned long long)reply->title_workers);
+    fputs("\"events\":[",rsp);
+    for (unsigned i=0; i<page->count; ++i) {
+        if (i) fputc(',',rsp);
+        diag_print_record(rsp,&reply->rows[i]);
+    }
+    fputs("]}\n",rsp);
+}
+
 static void diag_print_frame(FILE *rsp,CGRect f)
 {
     if(isfinite(f.origin.x)&&isfinite(f.origin.y)&&isfinite(f.size.width)&&isfinite(f.size.height))
@@ -200,8 +227,8 @@ static void diag_print_frame(FILE *rsp,CGRect f)
 }
 static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
 {
-    fprintf(rsp,"{\"revision\":%llu,\"epoch\":%llu,\"ns\":%llu,\"truncated\":%s,\"structural_violations\":%u,\"focused\":%u,\"active_space\":%llu,\"gesture\":%s,\"mission_control\":%s,\"windows\":[",
-        (unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space,s->gesture?"true":"false",s->mission_control?"true":"false");
+    fprintf(rsp,"{\"sequence\":%llu,\"revision\":%llu,\"epoch\":%llu,\"ns\":%llu,\"truncated\":%s,\"structural_violations\":%u,\"focused\":%u,\"active_space\":%llu,\"gesture\":%s,\"mission_control\":%s,\"windows\":[",
+        (unsigned long long)s->sequence,(unsigned long long)s->revision,(unsigned long long)s->epoch,(unsigned long long)s->ns,s->truncated?"true":"false",s->violations,s->focused,(unsigned long long)s->active_space,s->gesture?"true":"false",s->mission_control?"true":"false");
     for(unsigned i=0;i<s->windows;++i) {
         const struct diag_window_row *w=&s->w[i];
         fprintf(rsp,"%s{\"id\":%u,\"generation\":%llu,\"pid\":%d,\"managed_space\":%llu,\"application_generation\":%llu,\"observer_async\":%s,\"creation_path\":%u,\"admission_cause\":\"%s\",\"flags\":%u,\"eligible\":%s,\"cached_frame\":",
@@ -479,24 +506,6 @@ static void diag_command(FILE *rsp,char *message)
     } else if(token_equals(cmd,"--registration-history")) {
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"registration\":",diag_session);
         r1_print(rsp,true); fputs("}\n",rsp); return;
-    } else if(token_equals(cmd,"--management-history")) {
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"title_events_aggregated\":%llu,\"title_workers_aggregated\":%llu,\"events\":[",
-            diag_session,(unsigned long long)diag_management_history.overwritten,
-            (unsigned long long)diag_title_events_aggregated,(unsigned long long)diag_title_workers_aggregated);
-        uint64_t first=diag_ring_first(&diag_management_history);
-        for(uint64_t i=first;i<=diag_management_history.sequence;++i) {
-            struct diag_record r;
-            if(diag_ring_get(&diag_management_history,i,&r)) {
-                if(i!=first) fputc(',',rsp);
-                diag_print_record(rsp,&r);
-            }
-        }
-        fputs("]}\n",rsp); return;
-    } else if(token_equals(cmd,"--history")) {
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"overwritten\":%llu,\"events\":[",diag_session,(unsigned long long)diag_history.overwritten);
-        uint64_t first=diag_ring_first(&diag_history);
-        for(uint64_t i=first;i<=diag_history.sequence;++i) { struct diag_record r; if(diag_ring_get(&diag_history,i,&r)) { if(i!=first) fputc(',',rsp); diag_print_record(rsp,&r); } }
-        fputs("]}\n",rsp); return;
     } else if(!token_equals(cmd,"--status")&&!token_equals(cmd,"--statistics")) {
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }

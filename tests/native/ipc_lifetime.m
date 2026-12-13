@@ -103,6 +103,24 @@ int main(void)
         response(fd, "\"structural\":\"pass\"");
         assert(diag_history.sequence == before + i);
     }
+    static const char cursor[] = IPC_V2_TOKEN "\0diagnostics\0--history\0" "0\0";
+    fd = submit(cursor, sizeof cursor);
+    r = take();
+    assert(r->history && r->history->resume && !r->history->after);
+    message_request_execute(r);
+    response(fd, "\"gap\":false,\"events\":[{\"seq\":1");
+    static const char future[] = IPC_V2_TOKEN "\0diagnostics\0--history\0" "2\0";
+    fd = submit(future, sizeof future);
+    message_request_execute(take());
+    response(fd, "\"gap\":true,\"events\":[]");
+    static const char invalid[] = IPC_V2_TOKEN "\0diagnostics\0--history\0" "1\0extra\0";
+    response(submit(invalid, sizeof invalid), "invalid history cursor");
+    static const char decisions[] = IPC_V2_TOKEN "\0diagnostics\0--management-history\0";
+    fd = submit(decisions, sizeof decisions);
+    r = take();
+    assert(r->history && r->history->management && !r->history->resume);
+    message_request_execute(r);
+    response(fd, "\"title_events_aggregated\":0");
     fd = submit(snapshot, sizeof snapshot);
     message_request_reject(take());
     response(fd, "event queue overloaded");

@@ -43,6 +43,50 @@ static inline bool diag_ring_get(const struct diag_ring *r, uint64_t seq, struct
     *out = r->rows[(seq-1)%DIAG_RING_CAP];
     return out->seq == seq;
 }
+#define DIAG_PAGE_CAP 256u
+struct diag_page {
+    uint64_t first, sequence, overwritten;
+    unsigned count;
+    bool gap;
+};
+
+static inline bool diag_parse_cursor(const char *text, size_t length, uint64_t *cursor)
+{
+    uint64_t value = 0;
+    if (!length || length > 20) return false;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned digit = (unsigned)(text[i] - '0');
+        if (digit > 9 || value > (UINT64_MAX-digit)/10) return false;
+        value = value * 10 + digit;
+    }
+    *cursor = value;
+    return true;
+}
+
+// The caller copies while on the sole owner thread. A stale subscription
+// must resnapshot rather than treating lost events as an empty interval.
+static inline struct diag_page diag_copy_page(const struct diag_ring *ring,
+        bool resume, uint64_t after, struct diag_record *rows)
+{
+    struct diag_page page = {.first=diag_ring_first(ring), .sequence=ring->sequence,
+                             .overwritten=ring->overwritten};
+    if (resume && (after < page.first - 1 || after > page.sequence)) {
+        page.gap = true;
+        return page;
+    }
+    uint64_t cursor = resume ? after : page.first - 1;
+    unsigned limit = resume ? DIAG_PAGE_CAP : DIAG_RING_CAP;
+    while (cursor < page.sequence && page.count < limit) {
+        if (!diag_ring_get(ring, ++cursor, &rows[page.count])) {
+            page.gap = true;
+            page.count = 0;
+            break;
+        }
+        ++page.count;
+    }
+    return page;
+}
+
 static inline void diag_incident_tick(struct diag_incident *i, uint64_t now)
 {
     if (i->active && now >= i->deadline) { i->active=false; i->complete=true; }

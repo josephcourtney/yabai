@@ -62,6 +62,15 @@ static inline void diag_span_end(struct diag_span s,unsigned code,int result)
     if (s.wall) diag_record(DIAG_API,code,diag_elapsed(s.wall,diag_now()),
         diag_elapsed(s.cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)),0,0,result);
 }
+struct diag_history_reply {
+    char session[sizeof diag_session];
+    bool management, resume;
+    uint64_t after, title_events, title_workers;
+    struct diag_page page;
+    struct diag_record rows[];
+};
+static void diag_history_capture(struct diag_history_reply *reply);
+static void diag_history_write(FILE *rsp, const struct diag_history_reply *reply);
 struct diag_snapshot;
 static struct diag_snapshot *diag_snapshot_allocate(void);
 static void diag_capture(struct diag_snapshot *s);
