@@ -35,6 +35,115 @@ static void socket_pair(int f[2])
     assert(ipc_prepare_socket(f[0]) && ipc_prepare_socket(f[1]));
 }
 
+static void connection_deadline(void)
+{
+    char directory[] = "/tmp/yabai-c2-XXXXXX";
+    char path[sizeof directory + 8];
+    assert(mkdtemp(directory));
+    int n = snprintf(path, sizeof path, "%s/socket", directory);
+    assert(n > 0 && (size_t)n < sizeof path);
+    int server = ipc_listen(path, 2);
+    assert(server >= 0);
+    assert(ipc_connect(path, ipc_now_ms()) == -1 && errno == ETIMEDOUT);
+    struct pollfd pending = { .fd = server, .events = POLLIN };
+    assert(poll(&pending, 1, 0) == 0); // expired handshake never entered accept queue
+    int client = ipc_connect(path, ipc_now_ms() + 1000);
+    assert(client >= 0 && (fcntl(client, F_GETFL) & O_NONBLOCK));
+    assert(poll(&pending, 1, 1000) == 1 && (pending.revents & POLLIN));
+    int peer = accept(server, NULL, NULL);
+    assert(peer >= 0);
+    assert(ipc_write_exact(client, "q", 1, ipc_now_ms() + 100));
+    char value;
+    assert(ipc_read_exact(peer, &value, 1, ipc_now_ms() + 100) && value == 'q');
+    close(peer); close(client); close(server);
+    assert(unlink(path) == 0 && rmdir(directory) == 0);
+    struct sockaddr_un addr;
+    char long_path[sizeof addr.sun_path + 1];
+    memset(long_path, 'x', sizeof long_path - 1);
+    long_path[sizeof long_path - 1] = 0;
+    assert(!ipc_address(long_path, &addr) && errno == ENAMETOOLONG);
+    assert(!ipc_address("", &addr) && errno == EINVAL);
+}
+
+static void malformed_replies(void)
+{
+    // Every truncation of a complete, nonempty frame is an error.
+    uint32_t header[2] = { IPC_V2_MAGIC, 3 };
+    char frame[sizeof header + 4], buf[3];
+    memcpy(frame, header, sizeof header);
+    memcpy(frame + sizeof header, "abc!", 4);
+    for (size_t bytes = 0; bytes <= sizeof frame; ++bytes) {
+        int f[2];
+        socket_pair(f);
+        assert(ipc_write_exact(f[0], frame, bytes, ipc_now_ms() + 100));
+        assert(shutdown(f[0], SHUT_WR) == 0);
+        size_t size = 99;
+        errno = ETIMEDOUT;
+        bool ok = ipc_reply_frame_read(f[1], buf, sizeof buf, &size, ipc_now_ms()+100);
+        if (bytes == sizeof header + 3) {
+            assert(ok && size == 3 && memcmp(buf, "abc", 3) == 0);
+        } else {
+            assert(!ok && size == 0 && errno == EPROTO);
+        }
+        close(f[0]); close(f[1]);
+    }
+
+    int f[2];
+    socket_pair(f);
+    size_t size = 99;
+    assert(!ipc_reply_frame_write(f[0], "a", IPC_REPLY_LIMIT+1u, ipc_now_ms()+100));
+    assert(errno == EMSGSIZE);
+    assert(!ipc_reply_frame_write(f[0], NULL, 1, ipc_now_ms()+100) && errno == EINVAL);
+    struct pollfd pending = { .fd = f[1], .events = POLLIN };
+    assert(poll(&pending, 1, 0) == 0); // no prefix written for a rejected body
+    assert(ipc_write_exact(f[0], header, sizeof header, ipc_now_ms()+100));
+    assert(!ipc_reply_frame_read(f[1], buf, 2, &size, ipc_now_ms()+100));
+    assert(size == 0 && errno == EMSGSIZE);
+    close(f[0]); close(f[1]);
+
+    socket_pair(f);
+    header[0] ^= 1;
+    assert(ipc_write_exact(f[0], header, sizeof header, ipc_now_ms()+100));
+    assert(!ipc_reply_frame_read(f[1], buf, sizeof buf, &size, ipc_now_ms()+100));
+    assert(size == 0 && errno == EPROTO);
+    close(f[0]); close(f[1]);
+
+    socket_pair(f);
+    assert(ipc_reply_frame_write(f[0], "abc", 3, ipc_now_ms()+100));
+    assert(!ipc_reply_frame_read(f[1], buf, sizeof buf, &size, ipc_now_ms()+50));
+    assert(size == 0 && errno == ETIMEDOUT); // valid body but no final EOF
+    close(f[0]); close(f[1]);
+}
+
+static void *framed_writer(void *ctx)
+{
+    struct writer_args *a = ctx;
+    assert(ipc_reply_frame_write(a->fd, a->data, a->size, ipc_now_ms()+a->ms));
+    assert(shutdown(a->fd, SHUT_WR) == 0);
+    return NULL;
+}
+
+static void partial_write(void)
+{
+    // Larger than the socket buffer, with nonconstant data to catch a
+    // duplicated prefix or a skipped suffix on a resumed partial write.
+    int f[2], buffer_size = 16384;
+    socket_pair(f);
+    assert(setsockopt(f[0], SOL_SOCKET, SO_SNDBUF, &buffer_size, sizeof buffer_size) == 0);
+    char *data = malloc(IPC_REPLY_LIMIT), *reply = malloc(IPC_REPLY_LIMIT);
+    assert(data && reply);
+    for (size_t i = 0; i < IPC_REPLY_LIMIT; ++i) data[i] = (char)(i % 251);
+    struct writer_args a = { f[0], data, IPC_REPLY_LIMIT, 5000 };
+    pthread_t writer;
+    assert(pthread_create(&writer, NULL, framed_writer, &a) == 0);
+    size_t size = 0;
+    assert(ipc_reply_frame_read(f[1], reply, IPC_REPLY_LIMIT, &size, ipc_now_ms()+5000));
+    assert(pthread_join(writer, NULL) == 0);
+    assert(size == IPC_REPLY_LIMIT && memcmp(data, reply, size) == 0);
+    free(data); free(reply);
+    close(f[0]); close(f[1]);
+}
+
 static void transport(void)
 {
     assert(ipc_legacy_frame_valid("query\0--windows\0",17));
@@ -182,6 +291,7 @@ static void patterns(void)
 }
 int main(void)
 {
+    connection_deadline();malformed_replies();partial_write();
     transport();protocol();patterns();
     puts("C2: framing, deadlines, disconnect, SA validation/fuzz, unique scan and exact build passed");
     return 0;

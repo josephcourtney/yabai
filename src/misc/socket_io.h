@@ -72,10 +72,12 @@ static inline ssize_t ipc_recv(int fd, void *buf, size_t n, uint64_t deadline)
 
 static inline bool ipc_read_exact(int fd, void *buf, size_t n, uint64_t deadline)
 {
+    if (n && !buf) { errno = EINVAL; return false; }
     size_t off = 0;
     while (off < n) {
         ssize_t got = ipc_recv(fd, (char *)buf + off, n - off, deadline);
-        if (got <= 0) return false;
+        if (got < 0) return false;
+        if (!got) { errno = EPROTO; return false; } // EOF within a field
         off += (size_t)got;
     }
     return true;
@@ -83,6 +85,7 @@ static inline bool ipc_read_exact(int fd, void *buf, size_t n, uint64_t deadline
 
 static inline bool ipc_write_exact(int fd, const void *buf, size_t n, uint64_t deadline)
 {
+    if (n && !buf) { errno = EINVAL; return false; }
     size_t off = 0;
     while (off < n) {
         if (ipc_now_ms() >= deadline) { errno = ETIMEDOUT; return false; }
@@ -92,7 +95,7 @@ static inline bool ipc_write_exact(int fd, const void *buf, size_t n, uint64_t d
 #endif
         ssize_t sent = send(fd, (const char *)buf + off, n - off, flags);
         if (sent > 0) { off += (size_t)sent; continue; }
-        if (!sent) return false;
+        if (!sent) { errno = EPIPE; return false; }
         if (errno == EINTR) continue;
         if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
         if (!ipc_wait(fd, POLLOUT, deadline)) return false;
@@ -102,8 +105,9 @@ static inline bool ipc_write_exact(int fd, const void *buf, size_t n, uint64_t d
 
 static inline bool ipc_address(const char *path, struct sockaddr_un *addr)
 {
-    size_t n = strlen(path);
-    if (!n || n >= sizeof(addr->sun_path)) return false;
+    if (!path || !*path) { errno = EINVAL; return false; }
+    size_t n = strnlen(path, sizeof(addr->sun_path));
+    if (n == sizeof(addr->sun_path)) { errno = ENAMETOOLONG; return false; }
     memset(addr, 0, sizeof(*addr));
     addr->sun_family = AF_UNIX;
     memcpy(addr->sun_path, path, n + 1);
@@ -117,13 +121,22 @@ static inline int ipc_connect(const char *path, uint64_t deadline)
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     if (!ipc_prepare_socket(fd)) goto fail;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) return fd;
-    if (errno != EINPROGRESS && errno != EAGAIN && errno != EINTR) goto fail;
-    if (!ipc_wait(fd, POLLOUT, deadline)) goto fail;
-    int err = 0;
-    socklen_t len = sizeof(err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) goto fail;
-    if (err) { errno = err; goto fail; }
+    // An immediate local connect bypasses poll. Do not enqueue another
+    // connection after the shared handshake/operation budget has expired.
+    if (ipc_now_ms() >= deadline) { errno = ETIMEDOUT; goto fail; }
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        if (errno != EINPROGRESS && errno != EAGAIN && errno != EINTR) goto fail;
+        if (!ipc_wait(fd, POLLOUT, deadline)) goto fail;
+        int err = 0;
+        socklen_t len = sizeof(err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) goto fail;
+        if (err) { errno = err; goto fail; }
+        // A full AF_UNIX backlog can yield EAGAIN with no pending
+        // connection. Writable plus zero SO_ERROR is then insufficient.
+        len = sizeof(addr);
+        if (getpeername(fd, (struct sockaddr *)&addr, &len) != 0) goto fail;
+    }
+    if (ipc_now_ms() >= deadline) { errno = ETIMEDOUT; goto fail; }
     return fd;
 fail:;
     int saved = errno;
@@ -172,7 +185,8 @@ static inline int ipc_listen(const char *path, int backlog)
 
 static inline bool ipc_reply_frame_write(int fd, const char *body, size_t n, uint64_t deadline)
 {
-    if (n > IPC_REPLY_LIMIT) return false;
+    if (n > IPC_REPLY_LIMIT) { errno = EMSGSIZE; return false; }
+    if (n && !body) { errno = EINVAL; return false; }
     uint32_t header[2] = { IPC_V2_MAGIC, (uint32_t)n };
     return ipc_write_exact(fd, header, sizeof header, deadline) &&
            ipc_write_exact(fd, body, n, deadline);
@@ -180,12 +194,17 @@ static inline bool ipc_reply_frame_write(int fd, const char *body, size_t n, uin
 
 static inline bool ipc_reply_frame_read(int fd, char *body, size_t cap, size_t *size, uint64_t deadline)
 {
+    if (!size) { errno = EINVAL; return false; }
+    *size = 0;
     uint32_t header[2];
-    if (!ipc_read_exact(fd, header, sizeof header, deadline) ||
-        header[0] != IPC_V2_MAGIC || header[1] > cap || header[1] > IPC_REPLY_LIMIT ||
-        !ipc_read_exact(fd, body, header[1], deadline)) return false;
+    if (!ipc_read_exact(fd, header, sizeof header, deadline)) return false;
+    if (header[0] != IPC_V2_MAGIC) { errno = EPROTO; return false; }
+    if (header[1] > cap || header[1] > IPC_REPLY_LIMIT) { errno = EMSGSIZE; return false; }
+    if (!ipc_read_exact(fd, body, header[1], deadline)) return false;
     char extra;
-    if (ipc_recv(fd, &extra, 1, deadline) != 0) return false;
+    ssize_t trailing = ipc_recv(fd, &extra, 1, deadline);
+    if (trailing < 0) return false;
+    if (trailing) { errno = EPROTO; return false; }
     *size = header[1];
     return true;
 }
