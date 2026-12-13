@@ -1,5 +1,58 @@
 # C3 window transfer audit and acceptance plan
 
+## Cross-display swap follow-up
+
+The initial review below describes a historical baseline. The shared
+[executor](s01-executor.md), [swap implementation](s01-swaps.md),
+[window move cases](c3-move-tests.md), [scratchpad checks](s01-scratchpad.md)
+and [session checks](s01-restore.md) subsequently landed. This follow-up
+examined the remaining interval between observations and mutations.
+
+The pre-fix native fixture changed one source membership while the second
+display's inventory was being read. The implementation submitted both
+moves, permuted the local views and returned success. The regression
+reported `scenario=15 sides=3 result=0 expected=12 calls=2 probes=0`.
+The corrected result is refusal with no submissions, probes or local edits.
+
+- Capture each window token, PID and application generation. Check the
+  active application registration, matching window, non-sticky state and
+  atomic liveness marker. Check direct ownership and source membership
+  after both inventories have been collected, with the first group last.
+- Include the initial display animation checks in the existing three-second
+  budget. Recheck local identities and time after native observations
+  before dispatch, before the second leg and before local publication.
+  Prior source observations cannot count as completed destination moves.
+- When a view is missing, obtain its empty root and native geometry while
+  detached. Revalidate both sides after the calls and discard unpublished
+  views on failure. Do not cancel a live preview while dropping an empty
+  detached root. Preserve the existing recovery probe after ambiguous or
+  partial moves. Never submit a compensating move.
+
+The synthetic [native swap fixture](../tests/native/space_swap.m) exercises
+32 scenarios, including invalidation during a later member's observation,
+a retired application, a replaced generation, timing out during the last
+display check, one nanosecond inside the deadline, and lazy view success,
+invalidation and timeout. It checks dispatch count, probe count, view keys,
+UUIDs, labels, insertion points, managed links, updates and flushes.
+
+The following offline run passed 29 pytest cases, including the native
+ASan/UBSan fixture. No live service or desktop operation was used.
+
+```
+python3 -m pytest -q tests/test_space_swap.py tests/test_k1_tree.py \
+  tests/test_c3_move.py tests/test_s01_executor.py tests/test_s01_scratchpad.py \
+  tests/test_s01_restore.py tests/test_c1_membership.py
+```
+
+These checks cannot make separate native reads atomic or preempt an
+already-running OS or backend call. A server-side change can still race
+the final observation. Late settlement and supersession across owner events
+remain open. Ordinary window send, stack, warp and swap paths still need
+independent incarnation and aggregate-deadline coverage. No Q3 or exact
+build acceptance is inferred.
+
+## Original audit
+
 Read-only review of R1 at `c7b8e4611db1f2f0d64064a7d5db1cb469e1c345`.
 **S01 remains open.** The highest risk is a cross-display Space swap that
 changes both views even if neither list moves. The next is scratchpad

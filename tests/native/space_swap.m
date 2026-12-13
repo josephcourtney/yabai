@@ -15,10 +15,14 @@ static void run(enum swap_fault scenario, int sides, enum space_op_error expecte
     submissions = probes = updates = flushes = reads = 0;
     wm->window_animation_duration = .25f;
     table_init(&sm->view,8,hash_view,compare_view);
+    table_init(&wm->application,8,hash_wm,compare_wm);
+    owner.reconcile_generation = 7;
+    if (fault != STALE_REGISTRATION) table_add(&wm->application,&owner.pid,&owner);
     table_init(&wm->window,8,hash_wm,compare_wm);
     table_init(&wm->managed_window,8,hash_wm,compare_wm);
     table_add(&sm->view,&a.sid,&a);
-    table_add(&sm->view,&b.sid,&b);
+    bool lazy = scenario == LAZY_SUCCESS || scenario == LAZY_TIMEOUT || scenario == LAZY_INVALIDATED;
+    if (!lazy) table_add(&sm->view,&b.sid,&b);
     buf_push(sm->labels,((struct space_label){left_sid,"a"}));
     buf_push(sm->labels,((struct space_label){right_sid,"b"}));
     locations[1] = locations[3] = (sides&1) ? left_sid : 0;
@@ -42,19 +46,29 @@ static void run(enum swap_fault scenario, int sides, enum space_op_error expecte
         fprintf(stderr,"scenario=%d sides=%d result=%d expected=%d calls=%d probes=%d\n", scenario,sides,result,expected,submissions,probes);
     assert(result==expected && submissions==calls && probes==scheduled);
     bool success = expected==SPACE_OP_ERROR_SUCCESS;
-    assert(a.sid==(success?right_sid:left_sid) && b.sid==(success?left_sid:right_sid));
-    assert(table_find(&sm->view,&a.sid)==&a && table_find(&sm->view,&b.sid)==&b);
-    assert(sm->labels[0].sid==a.sid && sm->labels[1].sid==b.sid);
+    uint64_t other_sid = success ? left_sid : right_sid;
+    assert(a.sid==(success?right_sid:left_sid) && table_find(&sm->view,&a.sid)==&a);
+    struct view *other = table_find(&sm->view,&other_sid);
+    if (!lazy) assert(other == &b && b.sid == other_sid);
+    else if (success) {
+        assert(other && other->sid == other_sid && CFEqual(other->uuid,CFSTR("a")));
+        assert(!other->root->window_count);
+        free(other->root);
+        free(other);
+    } else assert(!other && sm->view.count == 1);
+    assert(sm->labels[0].sid==a.sid && sm->labels[1].sid==other_sid);
     assert(CFEqual(a.uuid,success?CFSTR("b"):CFSTR("a")));
     assert(a.insertion_point==1 && b.insertion_point==2);
     assert(updates==2*success && flushes==(hidden?1:2)*success);
     assert(wm->window_animation_duration==.25f);
     if (sides&1) assert(window_manager_find_managed_window(wm,&clients[0])==&a);
     if (sides&2) assert(window_manager_find_managed_window(wm,&clients[1])==&b);
+    if (lazy && success) CFRelease(a.uuid);
     buf_free(sm->labels);
     sm->labels=NULL;
     table_free(&wm->managed_window);
     table_free(&wm->window);
+    table_free(&wm->application);
     table_free(&sm->view);
 }
 
@@ -80,4 +94,17 @@ int main(void)
     run(LOST_SECOND,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
     run(RACE,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
     run(LATE_EXTRA,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
+    run(SOURCE_DRIFT,3,SPACE_OP_ERROR_TRANSFER_REFUSED,0,0);
+    run(STALE_REGISTRATION,3,SPACE_OP_ERROR_TRANSFER_REFUSED,0,0);
+    run(NEW_GENERATION,3,SPACE_OP_ERROR_TRANSFER_PENDING,1,1);
+    run(LATE_SECOND,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,1,1);
+    run(INVALIDATED_SECOND,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,1,1);
+    run(INVALIDATED_FINAL,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
+    run(RETIRED_FINAL,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
+    run(EXPIRED_FINAL,3,SPACE_OP_ERROR_TRANSFER_PARTIAL,2,1);
+    run(BEFORE_BOUNDARY,3,SPACE_OP_ERROR_SUCCESS,2,0);
+    run(FIRST_TIMEOUT,3,SPACE_OP_ERROR_TRANSFER_REFUSED,0,0);
+    run(LAZY_SUCCESS,1,SPACE_OP_ERROR_SUCCESS,1,0);
+    run(LAZY_TIMEOUT,1,SPACE_OP_ERROR_TRANSFER_PARTIAL,1,1);
+    run(LAZY_INVALIDATED,1,SPACE_OP_ERROR_TRANSFER_PARTIAL,1,1);
 }
