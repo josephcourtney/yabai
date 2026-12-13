@@ -78,7 +78,8 @@ static inline enum lg_evidence lg_learn(struct lg_learning *l, struct lg_context
             (request > p.request && actual < p.actual)) goto conflict;
     }
     if ((l->minimum && actual < l->minimum) ||
-        (l->period && actual%l->period != l->residue)) goto conflict;
+        (l->period && (actual%l->period != l->residue ||
+                       actual-request > live.max_rounding || request-actual > live.max_rounding))) goto conflict;
     if (l->count == (int)(sizeof l->pairs / sizeof l->pairs[0])) {
         // No further hypotheses in this context once the bounded sample is full.
         l->minimum = l->period = l->residue = 0;
@@ -131,6 +132,7 @@ static inline enum lg_status lg_tighten(const struct lg_learning *l, struct lg_c
     if (!lg_context_equal(l->key,live) || l->axis != axis || l->conflict ||
         !range->known || (!l->minimum && !l->period)) return LG_UNKNOWN;
     struct lg_range r = *range;
+    if (!lg_range_valid(r)) return LG_INVALID;
     if (l->minimum > r.min) r.min = l->minimum;
     if (!r.unlimited && r.max < r.min) return LG_INFEASIBLE;
     if (l->period) {
@@ -138,6 +140,13 @@ static inline enum lg_status lg_tighten(const struct lg_learning *l, struct lg_c
             return LG_UNKNOWN;
         r.step = l->period;
         r.residue = l->residue;
+    }
+    // A nonempty interval may contain no member of the inferred lattice.
+    // Compute the distance to its first member without overflowing int.
+    if (!r.unlimited) {
+        int delta = r.residue - r.min%r.step;
+        if (delta < 0) delta += r.step;
+        if (delta > r.max-r.min) return LG_INFEASIBLE;
     }
     *range = r;
     return LG_OK;

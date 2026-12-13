@@ -74,6 +74,19 @@ int main(void)
     assert(lg_plan(&in,&work,&out)==LG_OK);
     in.bounds.size[0]=82;
     assert(lg_plan(&in,&work,&out)==LG_INFEASIBLE && out.size[0]==80);
+    struct lg_learning trained=l;
+    sample(200,112); // same lattice but exceeds the rounding assumption
+    assert(reduce()==LG_CONFLICT && !l.period);
+    assert(lg_tighten(&l,key,LG_WIDTH,&r)==LG_UNKNOWN);
+    l=trained;
+    r=envelope; r.residue=1;
+    assert(lg_tighten(&l,key,LG_WIDTH,&r)==LG_INVALID && r.step==1 && r.residue==1);
+    r=envelope; r.unlimited=false; r.min=109; r.max=111;
+    assert(lg_tighten(&l,key,LG_WIDTH,&r)==LG_INFEASIBLE && r.step==1);
+    r.min=INT32_MAX-1; r.max=INT32_MAX;
+    assert(lg_tighten(&l,key,LG_WIDTH,&r)==LG_INFEASIBLE && r.step==1);
+    r.min=109; r.max=112;
+    assert(lg_tighten(&l,key,LG_WIDTH,&r)==LG_OK && r.step==8);
     sample(108,108);
     assert(reduce()==LG_CONFLICT && !l.period);
     ++key.epoch;

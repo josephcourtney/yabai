@@ -15,6 +15,11 @@ struct lg_range {
     int min, max, step, residue;
     bool known, unlimited;
 };
+static inline bool lg_range_valid(struct lg_range r)
+{
+    return r.min >= 1 && (r.unlimited || r.max >= r.min) &&
+           r.step >= 1 && r.residue >= 0 && r.residue < r.step;
+}
 struct lg_member { struct lg_range axis[2]; };
 struct lg_node {
     enum lg_axis axis;
@@ -122,8 +127,7 @@ static inline enum lg_status lg_plan(const struct lg_input *in, struct lg_scratc
                 for (int d=0; d<2; ++d) {
                     struct lg_range r = in->limits[j].axis[d];
                     if (!r.known) { unknown = true; continue; }
-                    if (r.min < 1 || (!r.unlimited && r.max < r.min) ||
-                        r.step < 1 || r.residue < 0 || r.residue >= r.step) return LG_INVALID;
+                    if (!lg_range_valid(r)) return LG_INVALID;
                 }
             }
         } else {
