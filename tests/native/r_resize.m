@@ -317,7 +317,30 @@ static void transfer(void)
     window_manager_reconcile_stale_bsp_geometry(sm, wm);
     assert(!animations);
     g_mouse_state.current_action = MOUSE_MODE_NONE;
+    // The first undersized leaf cannot authorize writes to another leaf
+    // that moved, disappeared, or is under an active gesture.
+    locations[3] += UINT64_C(1)<<32;
     window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations);
+    locations[3] = 0;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations);
+    locations[3] = source_sid;
+    windows[3].id_ptr = NULL;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations);
+    windows[3].id_ptr = &windows[3].id;
+    g_mouse_state.window = &windows[3];
+    g_mouse_state.current_action = MOUSE_MODE_RESIZE;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations);
+    g_mouse_state.current_action = MOUSE_MODE_NONE;
+    visible = 0;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!animations && view_is_dirty(&view));
+    visible = 1;
+    window_manager_reconcile_stale_bsp_geometry(sm, wm);
+    assert(!view_is_dirty(&view));
     assert(animations == 1 && wm->window_animation_duration == 0.5f);
     actual[1].size.width += 300;
     window_manager_reconcile_stale_bsp_geometry(sm, wm);

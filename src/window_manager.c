@@ -3191,6 +3191,24 @@ void window_manager_reconcile_visible_spaces_after_mission_control(struct space_
     wm->window_animation_duration = animation_duration;
 }
 
+// A root flush writes every leaf. The first undersized member alone cannot
+// establish that the rest of the tree is still safe to write.
+static bool stale_bsp_repair_ready(struct window_manager *wm, struct view *view)
+{
+    for (struct window_node *node=window_node_find_first_leaf(view->root); node;
+         node=window_node_find_next_leaf(node)) {
+        if (!managed_stack_valid(wm,view,node)) return false;
+        for (int i=0; i<node->window_count; ++i) {
+            struct window *w=window_manager_find_window(wm,node->window_list[i]);
+            if (!w || !w->application || w->application->is_hidden ||
+                __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id ||
+                window_check_flag(w,WINDOW_MINIMIZE|WINDOW_FULLSCREEN|WINDOW_FLOAT|WINDOW_STICKY) ||
+                !space_manager_confirm_window_on_space(view->sid,w->id)) return false;
+        }
+    }
+    return true;
+}
+
 // Membership can already be correct while an unaffected source tile retains
 // its old geometry. Check the live AX frame against the BSP leaf's target
 // region after the WindowServer order-event settling interval. Only repair
@@ -3198,6 +3216,8 @@ void window_manager_reconcile_visible_spaces_after_mission_control(struct space_
 // must not cause an endless correction loop.
 void window_manager_reconcile_stale_bsp_geometry(struct space_manager *sm, struct window_manager *wm)
 {
+    if (mission_control_is_active() || g_mouse_state.current_action != MOUSE_MODE_NONE ||
+        g_mouse_state.preview_resize_active) return;
     int display_count;
     uint32_t *displays = display_manager_active_display_list(&display_count);
     if (!displays) return;
@@ -3219,13 +3239,13 @@ void window_manager_reconcile_stale_bsp_geometry(struct space_manager *sm, struc
             bool undersized = false;
             for (struct window_node *node = window_node_find_first_leaf(view->root);
                  node && !undersized; node = window_node_find_next_leaf(node)) {
-                if (node->zoom) continue;
+                if (node->zoom || !managed_stack_valid(wm,view,node)) continue;
                 for (int k = 0; k < node->window_count; ++k) {
                     struct window *window = window_manager_find_window(wm, node->window_list[k]);
                     if (!window || !window_can_resize(window) ||
                         mouse_is_active_move(&g_mouse_state, window) ||
                         window_is_fullscreen(window)) continue;
-                    if (window_space(window->id) != sid) continue;
+                    if (window_single_space(window->id) != sid) continue;
 
                     CGRect actual = window_ax_frame(window);
                     // Ignore small client-frame differences (Kitty can
@@ -3245,7 +3265,11 @@ void window_manager_reconcile_stale_bsp_geometry(struct space_manager *sm, struc
                     }
                 }
             }
-            if (undersized) {
+            if (undersized && stale_bsp_repair_ready(wm,view)) {
+                if (!space_is_visible(sid)) {
+                    view_set_flag(view, VIEW_IS_DIRTY);
+                    continue;
+                }
                 debug("MC_TRACE geometry_reconcile sid=%llu\n", (unsigned long long)sid);
                 window_node_flush(view->root);
                 view_clear_flag(view, VIEW_IS_DIRTY);

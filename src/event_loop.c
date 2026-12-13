@@ -1847,7 +1847,22 @@ static EVENT_HANDLER(WINDOW_TITLE_RESULT)
 // A WindowServer order notification is observed for Mission Control transfers
 // even when Dock's AX Expose notifications never arrive. Delay and coalesce
 // membership checks; never retile on receipt of an order notification itself.
+static uint64_t membership_due[5];
+static bool membership_armed[5];
 static uint32_t g_space_membership_probe_generation;
+
+// Only the owner reads or updates a slot. It remains armed across dispatch
+// and the FIFO until its one callback reaches the owner. A new request
+// pushes each deadline forward without allocating another set of timers.
+static void membership_arm(unsigned slot, int pass, uint64_t delay)
+{
+    if (membership_armed[slot]) return;
+    membership_armed[slot] = true;
+    uint32_t generation = g_space_membership_probe_generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay), dispatch_get_main_queue(), ^{
+        event_loop_post(&g_event_loop, SPACE_MEMBERSHIP_PROBE, (void *)(uintptr_t)generation, pass);
+    });
+}
 
 static bool space_membership_probe_mismatch(void)
 {
@@ -1856,7 +1871,7 @@ static bool space_membership_probe_mismatch(void)
         struct view *view = window_manager_find_managed_window(&g_window_manager, window);
         if (view && view->layout != VIEW_FLOAT &&
             !mouse_is_active_move(&g_mouse_state, window)) {
-            uint64_t sid = window_space(window->id);
+            uint64_t sid = window_single_space(window->id);
             if (sid && sid != view->sid) {
                 debug("MC_TRACE membership_mismatch wid=%u managed=%llu actual=%llu\n",
                       window->id, (unsigned long long)view->sid, (unsigned long long)sid);
@@ -1898,36 +1913,39 @@ static bool space_membership_probe_dock_overlay(void)
 
 static void space_membership_probe_schedule(void)
 {
-    uint32_t generation = ++g_space_membership_probe_generation;
-    // The first sample is observational; scheduled retries cover settling.
-    // If the overlay is still visible, a capped 500 ms watchdog takes over.
-    static const int delays_ms[] = { 300, 750, 1600, 3000, 5000 };
-    for (int i = 0; i < (int)array_count(delays_ms); ++i) {
-        int pass = i + 1;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                     (int64_t)delays_ms[i] * NSEC_PER_MSEC),
-                       dispatch_get_main_queue(), ^{
-            event_loop_post(&g_event_loop, SPACE_MEMBERSHIP_PROBE,
-                            (void *)(uintptr_t)generation, pass);
-        });
+    static const uint64_t delays_ms[] = { 300, 750, 1600, 3000, 5000 };
+    _Static_assert(array_count(delays_ms) == array_count(membership_due), "membership slots");
+    uint64_t timestamp = diag_now();
+    if (!timestamp || timestamp > UINT64_MAX - 5*NSEC_PER_SEC) return;
+    ++g_space_membership_probe_generation;
+    for (unsigned i = 0; i < array_count(delays_ms); ++i) {
+        uint64_t delay = delays_ms[i]*NSEC_PER_MSEC;
+        membership_due[i] = timestamp + delay;
+        membership_arm(i, i+1, delay);
     }
 }
 
 static EVENT_HANDLER(SPACE_MEMBERSHIP_PROBE)
 {
-    uint32_t generation = (uint32_t)(uintptr_t)context;
-    if (generation != g_space_membership_probe_generation) return;
+    if (param1 < 1 || param1 > 65) return;
+    unsigned slot = param1 >= 5 ? 4 : (unsigned)param1-1;
+    if (!membership_armed[slot]) return;
+    membership_armed[slot] = false;
+    uint64_t timestamp = diag_now();
+    if (!timestamp) return;
+    uint32_t generation = g_space_membership_probe_generation;
+    // A prior watchdog wake now serves the new fifth pass. Never carry
+    // the previous observation's retry count across a new request.
+    if ((uint32_t)(uintptr_t)context != generation) param1 = slot+1;
+    if (timestamp < membership_due[slot]) {
+        membership_arm(slot, param1, membership_due[slot]-timestamp);
+        return;
+    }
     if (mission_control_is_active() || space_membership_probe_dock_overlay()) {
         debug("MC_TRACE membership_probe deferred pass=%d\n", param1);
-        // A Mission Control drag may last longer than the original 5-second
-        // sampling window. Keep a single low-frequency probe alive while the
-        // overlay remains visible, but cap the additional observation period.
-        if (param1 >= 5 && param1 < 65) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC),
-                           dispatch_get_main_queue(), ^{
-                event_loop_post(&g_event_loop, SPACE_MEMBERSHIP_PROBE,
-                                (void *)(uintptr_t)generation, param1 + 1);
-            });
+        if (param1 >= 5 && param1 < 65 && timestamp <= UINT64_MAX-500*NSEC_PER_MSEC) {
+            membership_due[slot] = timestamp + 500*NSEC_PER_MSEC;
+            membership_arm(slot, param1+1, 500*NSEC_PER_MSEC);
         }
         return;
     }
