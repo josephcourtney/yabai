@@ -50,6 +50,9 @@ class ImageSession:
         with self.condition:
             require(not self.started and not self.closed, "image session cannot restart")
             self.last_incident = sample.status["incident"]
+            # The native evidence clock and Python monotonic clock can have
+            # different origins. Bound both at consent, before starting work.
+            self.owner.expires_ns = self.owner.recorder.tick() + 300 * SECOND
             self.expires = self.clock() + 300
             self.worker.start()
             self.started = True
@@ -58,6 +61,8 @@ class ImageSession:
         self.owner.withdraw()
         with self.condition:
             self.closed = True
+            if self.slot:
+                self.drops["cancelled_queued"] += 1
             self.slot = None
             self.condition.notify_all()
 
@@ -80,6 +85,8 @@ class ImageSession:
             if self.closed or not self.started:
                 return False
             now = self.clock()
+            if now >= self.expires:
+                return False
             if action in ("review","export") and self.review.directory is None:
                 return False
             if action == "export" and (type(code) is not str or len(code) != 8):

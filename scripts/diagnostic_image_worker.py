@@ -32,6 +32,7 @@ class WindowObserver:
         self.binary, self.observer, self.helper = map(str, paths.values())
         self.invoke = capture.invoke if invoke is None else invoke
         self.withdrawn = threading.Event()
+        self.expires_ns = None
         self.last_attempt = {}
         self.collecting = threading.Lock()
 
@@ -45,6 +46,8 @@ class WindowObserver:
         return self.recorder.tick()
 
     def _run(self, args, deadline, limit):
+        if self.expires_ns is not None:
+            deadline = min(deadline, self.expires_ns)
         for pin in self.pins.values():
             pin.verify()
         now = self.tick()
@@ -110,18 +113,25 @@ class WindowObserver:
             png = base64.b64decode(encoded, validate=True)
             require(0 < len(png) <= MAX_PNG, "invalid PNG size")
             after = self._evidence(ticket.deadline_ns)
-            if self.withdrawn.is_set():
-                raise InterruptedError("consent withdrawn")
+            if self.withdrawn.is_set() or (self.expires_ns is not None and self.tick() >= self.expires_ns):
+                raise InterruptedError("consent withdrawn or expired")
             serial = rec.finish(ticket, metadata=data, png=png, end_ns=end_ns, evidence=after)
             # Validation can overlap withdrawal or cross the deadline. The
             # single owner must not expose a just-completed still in that case.
             if serial is not None:
                 finished = rec.clock()
+                if unsigned(finished) and self.expires_ns is not None and finished >= self.expires_ns:
+                    rec.delete(serial)
+                    rec.counts["discarded_after_validation"] += 1
+                    return rec._drop("session_expired", True)
                 if self.withdrawn.is_set() or not unsigned(finished) or not rec.last_time <= finished < ticket.deadline_ns:
                     rec.delete(serial)
+                    rec.counts["discarded_after_validation"] += 1
                     return rec._drop("withdrawn" if self.withdrawn.is_set() else "timeout", True)
             return serial
         except INVALID + (AttributeError, OSError, subprocess.SubprocessError):
+            if self.expires_ns is not None and self.tick() >= self.expires_ns:
+                return rec._drop("session_expired", True)
             return rec._drop("withdrawn" if self.withdrawn.is_set() else "helper_failed", True)
         except BaseException:
             rec.disable()

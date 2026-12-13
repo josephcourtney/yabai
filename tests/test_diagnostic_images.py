@@ -302,7 +302,7 @@ def test_future_or_mismatched_mark_never_authorizes_new_capture(images):
 
 @pytest.mark.parametrize("case", ["off","manual","sample","incident","denied","revoked","changed",
                                   "switched","bad_image","withdrawn","late","busy","timeout",
-                                  "withdraw_finish","late_finish","oversized_encoded"])
+                                  "withdraw_finish","late_finish","oversized_encoded","expire_probe","expire_capture","expire_finish","just_inside"])
 def test_external_observer_worker(images, case):
     import diagnostic_image_worker as worker
     mode = {"off":None, "incident":"incident", "sample":"buffered"}.get(case,"manual")
@@ -313,6 +313,10 @@ def test_external_observer_worker(images, case):
         assert not cancelled.is_set() and 0 < timeout <= 2
         calls.append(args)
         f.now += 100
+        if case in ("expire_probe","expire_capture","expire_finish","just_inside"):
+            assert timeout <= 0.1
+            if (case=="expire_probe" and len(calls)==1) or (case=="expire_capture" and len(calls)==5):
+                f.now = agent.expires_ns
         if args == ["helper","probe"]:
             response = dict(template["probe"])
             if case=="denied" or (case=="revoked" and len(calls)>5):
@@ -339,15 +343,18 @@ def test_external_observer_worker(images, case):
         return dict(metadata(),display_id=3 if case=="switched" else 2,
                     png_base64="!" if case=="bad_image" else encoded)
     agent = worker.WindowObserver("daemon","observer","helper",clock=lambda:f.now,invoke=invoke)
+    agent.expires_ns = f.now + images.SECOND//10 if case.startswith("expire_") or case=="just_inside" else None
     if mode:
         agent.recorder.enable(mode,f.scope,consent=True)
-    if case in ("withdraw_finish","late_finish"):
+    if case in ("withdraw_finish","late_finish","expire_finish"):
         finish = agent.recorder.finish
         def interrupted(*args, **kwargs):
             serial = finish(*args, **kwargs)
             assert serial == 1
             if case=="withdraw_finish":
                 agent.withdraw()
+            elif case=="expire_finish":
+                f.now = agent.expires_ns
             else:
                 f.now += 3*images.SECOND
             return serial
@@ -356,7 +363,15 @@ def test_external_observer_worker(images, case):
         assert agent.recorder.request("manual",f.evidence())
     serial = agent.collect(case if case in ("sample","incident") else "manual",
                            incident=f.incident() if case=="incident" else None)
-    if case in ("manual","sample","incident"):
+    if case.startswith("expire_"):
+        assert serial is None and not agent.recorder.timeline()
+        assert len(calls) == {"expire_probe":1,"expire_capture":5,"expire_finish":9}[case]
+        assert agent.recorder.mode == "off"
+        assert agent.recorder.counts["session_expired"] == 1
+        assert agent.recorder.counts["discarded_after_validation"] == int(case == "expire_finish")
+    elif case=="just_inside":
+        assert serial == 1 and len(calls)==9
+    elif case in ("manual","sample","incident"):
         assert serial == 1 and len(calls)==9
         assert agent.collect(case) is None and len(calls)==9
         assert agent.recorder.counts["rate_limit"]==1
@@ -529,12 +544,14 @@ def test_session_priority_and_shutdown(images):
 def test_session_withdraw_in_flight(images):
     _, owner, current, session = session_fixture(images, "manual")
     session.start(current,consent=True)
+    assert owner.expires_ns == owner.f.now + 300*images.SECOND
     assert session.submit("manual") and owner.enter.wait(1)
     assert session.submit("manual") and not session.submit("manual")
     session.close()
     session.worker.join(2)
     assert not session.worker.is_alive() and len(owner.calls) == 1
     assert not session.status()["timeline"] and session.status()["drops"]["busy"] == 1
+    assert session.status()["drops"]["cancelled_queued"] == 1
 
 
 def test_session_textual_consent(images):

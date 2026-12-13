@@ -83,3 +83,9 @@ With a dedicated private local `--directory`, i then `review ID` writes one temp
 The owner removes its page on replacement, image removal, export and clean stop. A crash, interrupted publication, filesystem error or file substitution can leave sensitive material. Check the private directory after every run. Deleting an in-memory still cannot remove a saved JSON export or browser copy. A confirmation code establishes access to the page, never human comprehension. Directory trust and local file protection remain necessary. No protection against another same-user writer is claimed.
 
 A deleted review page initially still permitted inclusion. The owner now checks for the original file and private mode at confirmation, with no unlink of a substituted inode. The 260-case Textual-enabled diagnostic suite passed including missing, substituted and unsafe review paths, exhausted budget, incorrect and repeated confirmation, separate export, encoded image equality, metadata exclusion and worker shutdown. The fixtures used synthetic bytes only.
+
+### Consent expiry during capture
+
+The UI checked its five-minute deadline between jobs. With 100 ms left a new probe still received a full second. The worker now limits each subprocess to remaining consent measured on the evidence clock, refuses subsequent stages at expiry and discards images whose validation finishes at or past the limit. The UI separately stops queue admission. Counts for validated images include any later discarded after validation. Queued cancellation is reported separately. These deadlines cannot preempt kernel or filesystem stalls or reverse OS work already issued.
+
+Four synthetic probe, capture, validation and in-budget controls reproduced the missing timeout cap. After correction 87 image tests and the encompassing 266 Textual-enabled diagnostic tests passed. No real screenshots or permission changes. Native privacy, association, resource and timing qualification remain open.
