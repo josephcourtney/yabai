@@ -3247,7 +3247,7 @@ static void *event_loop_run(void *context)
                     ++diag_title_events_aggregated;
                 else
                     diag_record(DIAG_EVENT,current.type,wall,diag_elapsed(cpu_started,diag_clock(CLOCK_THREAD_CPUTIME_ID)),
-                        diag_elapsed(current.receipt_ns,started),(unsigned)(reserved>=consumed?reserved-consumed:0),0);
+                        diag_elapsed(current.receipt_ns,started),(unsigned)(reserved-consumed),0);
                 if (diagnostic_level>=DIAG_STANDARD && wall>=UINT64_C(50000000) && !diag_own_request && current.type!=DIAGNOSTIC_TICK && !diag_incident.id)
                     diag_mark();
             }

@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 // Bounded multi-producer/single-consumer FIFO. Reservations are ordered by
-// monotonically increasing ticket. A producer publishes only its own slot;
+// consecutive unsigned ticket (modulo 2^64). A producer publishes only its own slot;
 // the consumer never skips an unpublished head or reclaims a live slot.
 // No locks, allocations, or wait for the consumer on a producer path.
 struct event_queue_item {
@@ -51,15 +51,19 @@ static inline bool event_queue_reserve(struct event_queue *q,
     uint64_t pos = __atomic_load_n(&q->reserved, __ATOMIC_RELAXED);
     for (;;) {
         uint64_t consumed = __atomic_load_n(&q->consumed, __ATOMIC_ACQUIRE);
-        if (pos < consumed) {
+        // Two independently sampled cursors can be stale. A coherent pair
+        // always has distance <= capacity, even across UINT64_MAX. Absolute
+        // comparison would spin on a wrapped tail behind an unpublished head.
+        uint64_t used = pos - consumed;
+        if (used > q->capacity) {
             pos = __atomic_load_n(&q->reserved, __ATOMIC_RELAXED);
             continue;
         }
-        if (pos - consumed >= limit) return false;
+        if (used >= limit) return false;
         if (__atomic_compare_exchange_n(&q->reserved, &pos, pos + 1, true,
                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
             *ticket = pos;
-            uint64_t depth = pos + 1 - consumed;
+            uint64_t depth = used + 1;
             uint64_t high = __atomic_load_n(&q->high_water, __ATOMIC_RELAXED);
             while (depth > high &&
                    !__atomic_compare_exchange_n(&q->high_water, &high, depth, true,
