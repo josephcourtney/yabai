@@ -287,3 +287,45 @@ Ad hoc signed daemon SHA-256 `b447e27598fb07de97db9caf87a069f978170287825aef60bf
 | 3 | 6.486 / 7.813 / 7.890 | 6.462 / 8.109 / 9.191 | 6.496 / 8.005 / 9.402 |
 
 Candidate JSON SHA-256 `b731d6dd0fe63bdd480f2432e3e5d7479cd68a3e5a30cb4cc8c2d25d31f4d2ee`. Private evidence-15.tgz `20aa6c266cd4ea34417cbedbcb76acb0d816508232f8258677d32610434f98f1` includes the failed and corrected focused controls.
+
+## Drag feedback · 70e4d156cb318847db8e79197c808d8032120f0e
+
+The prior drag handler's unmodified marker-setting block in a guest test copy failed a first explicit stack command while hovering with the same direction. The command cancelled the preview instead of creating the requested insertion point. [Separate ownership](k1-tree.md#explicit-marker-and-drag-ownership) and guarded feedback allocation passed 119 focused guest tests across K1, resize and C3. The final guest build used ad hoc daemon SHA-256 `21fa6cc6ceb0452d8cf0533d4c2769201f0805b83a3ae509e42fb7112b29cd9c`. Clean local suite passed with 1,292 Python passes, four skips, 56 native passes, portable and sanitizer checks. Dashboard 483 passed. Signed suite, preflight, smoke, live IPC 12/12 and visibility export passed.
+
+### Synthetic title-bar drag and simultaneous CLI
+
+Private guest helpers used the existing driver guards, a preallocated mouse-up, fixed bounds and exact identities on the AppKit registration pair. Mouse-down at (900,46) in the right window, 36 drag events to (408,72) over the left window. Both system-wide AX hit tests matched the intended ancestors and both pointer positions matched. During each hold, the daemon feedback ID and independently visible CG frame had to match the destination node's raw area. The trial admitted only the two fixture windows and that verified marker.
+
+* 565/570. Transient CG marker 571 had no insertion point or persistent direction. Release tiled 570 at [2,33,1436,392] and 565 at [2,425,1436,392], no residual markers.
+* 577/578. First simultaneous run failed after recording marker 579, explicit north marker 580 and clear state. The failure snapshot showed the expected split. The script used 120 relative sleeps in the hold and had no individual assertion messages on the final release path. About 9.5 seconds separated the during and failure snapshots. A delayed release is plausible but the exact assertion is unproven. Retain this failure.
+* 582/587. Replaced the accumulated sleeps with a 2.2 s monotonic hold, retained the six-second release response bound and instrumented release. Transient marker 588, insertion point and direction zero. The first explicit north command produced 589 on 582 with direction 360. Repeating the command cleared all three fields during the hold. Release succeeded after 2.2075 s. AX frames settled to the same top/bottom split, with 587 on top. No keyboard modifier or personal hook.
+
+All three archives verified, 36/38/38 timeline events, no losses. Guarded cleanup restored the empty Space, padding and layout. This covers a controlled drag on one BSP Space only.
+
+### Adverse registration timing
+
+An additional RQ1 run paused only the supervised native fixture after the exact second ID was suppressed and both owned windows were visible. The child was stopped (ps state T) and resumed in a finally block after 3.850 s. A history request during the pause took 7.233 ms. ID 596 had suppression, missing, two AX errors, then ax_found and exactly one registered event 4,529.155 ms after suppression. No false absence. The same application generation 2 retired after fixture exit. Nine files and 36 events verified with cleanup and no losses. This adds a single RQ4 retry control. Persistent failure, broader timing and performance remain open.
+
+The separate recording-off RQ2 stall verified ID 609. The fixture was paused for 3.849 s and the history query took 6.554 ms. Both adverse trials recorded two AX statuses of −25204, no false absence, then one exact admission. The off run saw pending membership before suppression, recovered in 4,560.960 ms, and retired the same application generation. Recorder sequence stayed at 600. Nine files and 36 events verified with cleanup and no losses. The single query during each stall cannot establish a responsiveness distribution.
+
+### Pressed-button FQ8 control
+
+With the signed candidate and an isolated fixed window, a private helper verified the foreground process, exact AX title, frame and system-wide hit, matching CG owner, clear initial input state and pointer before pressing an unmodified left button over blank content. It reserved a release first. The helper counted 152 positive combined-session button reads through 15.490 s, largest gap 177.020 ms. The fixture switched to resizable on the same ID 598 / token 4294967894 while held. Twenty independent observations spanned 12.275 s with maximum gap 0.718 s. The window stayed automatically excluded. Mouse-up posted and button state cleared. Management history shows one FLOAT_RECOVERY_RESULT 715.742 ms after release request, followed by verified tiling and restored empty desktop. Nine files and 51 events verified. This tests the observed button state, not a physical gesture, Mission Control or every instant between samples.
+
+### Q1 on 70e4d156
+
+All three repeats **passed** against the original guest C0 reference. Recomputed comparison matched with zero violations. Profile 2 remained active on the same daemon session. Elapsed query blocks were 23.369, 23.245 and 23.660 s. The 150 ms requested cadence was again unsustained. The worst p99 across repeats was 14.175 ms for displays, 13.817 ms for Spaces and 14.413 ms for windows. Candidate result SHA-256 `ac17908f1ea7fbad7c317167070b4fed1502802036e2cae05e5f7cd1f0007f75`. The quiet guest pass does not erase earlier failures or qualify a populated host session.
+
+### Recording-off stall and steady pair
+
+The recording-off stall above also returned AX status −25204 twice. In a separate recovered two-window trial, stable no-gap observations ran for 120.296 s with standard recording and 120.277 s off. Each phase retained 25 samples at five-second target intervals, with matching IDs, generations, AX/CG geometry and BSP membership. Scan counts advanced 28 → 189 → 350. The reconciliation counters stayed at one submission, one completion, one registration and zero errors. There were no new operational history events. Recorder sequence advanced 1028 → 1946 in standard and remained 1968 while off. Queue high water was six. Sampled RSS ranged from 61,904 to 62,000 KiB in standard and 60,176 to 62,032 KiB off. Cumulative process CPU time increased by 0.22 and 0.09 seconds respectively. Eight files verified with 45 events, no drops and successful cleanup.
+
+The harness itself queried AX, CG, status and inventory. This witnesses no additional registration worker submissions after recovery. It cannot exclude other AX traffic, attribute overhead, establish long-run memory behavior or certify other workloads.
+
+### R live resize failure at 70e4d156
+
+The private Fn secondary-button helper (SHA-256 `435f306400ea8fd31589daad3d9addde4c538a1571a5d62ac57a187dafe428ea`) targeted the right member of a recovered AppKit pair with live resize enabled and preview disabled. It moved from (870,425) to (950,425) in 20 smoothstep samples and held for 2.387 s with release reserved. IDs 618 and 623 began at [2,33,718,784] and [720,33,718,784]. Both active-gesture samples and settlement gave [2,33,788,786] and [790,33,648,786]. AX and leaf geometry agreed. Root [2,33,1436,786], ratio 0.548746, padding two on every side, no gap.
+
+The height check failed first. The split also stopped ten points short of x=800. Per-step integer truncation with the two-point threshold predicts exactly 70 points for this sequence. Re-reading constrained display bounds is a separate hypothesis for the height change. Neither observation identifies an OS cause. Stopped before classic or preview. Archive verification passed for 13 files and 38 events with zero drops and clean teardown.
+
+Private evidence-16.tgz SHA-256 `fb18cf937a8b707708ca78759a330e4e0c084e0634411e6868ae5056937cbdbe` includes the hover, recovery, performance and failed R trials above.

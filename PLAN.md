@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[Tart qualification](docs/tart-qualification-2026-12-13.md) records the empty-guest Q1 pass, live stack cancellation, RQ1/2 and FQ1–5, 9 and 12 at fc684fba. FQ6 was separate at 24c373a and the fresh FQ7 retirement pair used an instrumented guest build. Earlier Q1 failures stand. Zen required a controlled profile and only the larger layout fit. G1 limits were unpublished. RQ3/4 and promotion remain open.
+[Tart qualification](docs/tart-qualification-2026-12-13.md) records the empty-guest Q1 pass at 70e4d156, a managed drag with simultaneous insertion commands, temporary AX stalls with recording on and off, and a pressed-button exclusion. FQ1–5, 9 and 12 passed at fc684fba, FQ6 at 24c373a. Fresh retirement used a separate instrumented guest. Earlier Q1 failures stand. Real application, multi-Space, permission, geometry and promotion gates remain open. Live BSP resize lost ten points and changed both tile heights during a horizontal drag.
 
 [December 13 development evidence and decision coverage](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 
@@ -28,7 +28,7 @@ The 2026-12-12 review adopts K1/K2 and G1/G2 as scoped additions, not new indepe
 
 ### 0.1 Current lineage and status
 
-[Current checkpoint](STATUS.md) and [K1/K2 evidence](docs/k1-k2-qualification.md) supersede the review-time heads below. U01–U05 have development implementations through 39f0f2a0. Local tests and signing passed. Preflight refused a competing daemon. The open boxes include live acceptance and remain open.
+[Current checkpoint](STATUS.md) and [K1/K2 evidence](docs/k1-k2-qualification.md) supersede the review-time heads below. U01–U05 have development implementations through 39f0f2a0. The historical host preflight refused a competing daemon. See the current Tart report for isolated guest results. The open boxes include live acceptance and remain open.
 
 Reviewed main [b76188e9e](https://github.com/josephcourtney/yabai/commit/b76188e9ee97843146244275ff08d9dc2c04aa69); active candidate [9f9e95857](https://github.com/josephcourtney/yabai/commit/9f9e958578b7748e02382696e214e9bec768f168) (140 commits ahead, includes C1/C2/O, P0.5/GQ and F1). See [December 12 ledger](docs/upstream-integration-decisions-2026-12-12.md) for pinned sources, existing implementations and exact qualification evidence. Continue from the latest descendant of the reviewed R1 candidate, not from main. Verify branch and worktree state before applying new work; do not reset or merge unqualified code.
 
@@ -37,7 +37,7 @@ Reviewed main [b76188e9e](https://github.com/josephcourtney/yabai/commit/b76188e
 - C2 native 12/12 functional IPC at 68b5d90; comparative Q1 failed with seven violations; attribution completed but not acceptance. SA exact-build behavior and native qualification of off-owner serialization remain open.
 - O1–O4 source partial, native smoke passed, Q2 open. P0.4 functional baseline partial; P0.5 full managed recovery/geometry open.
 - GQ1–GQ3: ab757ef passed 210 Python/53 native, independent Zen 15 phases/10 actions, 11 scoped PNGs; managed navigation refused before detach; full acceptance open.
-- F1 implemented; FQ witness correction pending native proof. Registration R1 implemented; RQ1 ordinary registration does not prove suppression/recovery; last fixture-only correction 9f9e958 unqualified.
+- F1 and registration R1 have partial live evidence. Exact suppression, retry, recovery and retirement passed on the AppKit pair in Tart. RQ3, the full RQ4 and FQ matrices and cross-display coverage remain open.
 
 ### 0.2 K1 — urgent ordinary-path correctness (U01–U03)
 

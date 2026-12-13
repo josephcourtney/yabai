@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[Tart qualification](tart-qualification-2026-12-13.md) records the empty-guest Q1 pass, live stack cancellation, RQ1/2 and FQ1–5, 9 and 12 at fc684fba. FQ6 was separate at 24c373a and the fresh FQ7 retirement pair used an instrumented guest build. Earlier Q1 failures stand. Zen required a controlled profile and only the larger layout fit. G1 limits were unpublished. RQ3/4 and promotion remain open.
+[Tart qualification](tart-qualification-2026-12-13.md) records the empty-guest Q1 pass at 70e4d156, a managed drag with simultaneous insertion commands, temporary AX stalls with recording on and off, and a pressed-button exclusion. FQ1–5, 9 and 12 passed at fc684fba, FQ6 at 24c373a. Fresh retirement used a separate instrumented guest. Earlier Q1 failures stand. Real application, multi-Space, permission, geometry and promotion gates remain open. Live BSP resize lost ten points and changed both tile heights during a horizontal drag.
 
 [December 13 development evidence and decision coverage](integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 

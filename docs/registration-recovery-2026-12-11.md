@@ -59,3 +59,7 @@ Revision e7e8479, PID 21011, generation 11, anchor 31712, target 31727. Ledger r
 ## December 13 · paired recovery in Tart
 
 [Exact e41a979 guest trials](tart-qualification-2026-12-13.md#paired-registration--e41a979de36c4b2b3a3c25ef9d4ddd39f16e1af9) passed RQ1 and RQ2 independently after a fixture-only inset addressed an earlier scope refusal. The preserved earlier failures still describe their original inputs. RQ3 and RQ4 remain open. No promotion.
+
+## Temporary AX failure · December 13
+
+The [two 70e4d156 trials](tart-qualification-2026-12-13.md#adverse-registration-timing) paused only the identified AppKit child after suppression. With standard recording and separately with recording off the daemon reported errors, retried and registered the exact missing ID once. The operational history advanced with recording off. This adds partial RQ4 evidence. A persistent AX failure, real-application missed creation and multiple visible Spaces still need independent qualification.
