@@ -47,7 +47,11 @@ def test_private_export_and_cap(tmp_path, monkeypatch):
 
 def test_refuse_public_directory(tmp_path):
     d=tmp_path/"public"
-    d.mkdir(mode=0o755)
+    # A qualification shell uses umask 077. Explicitly create the negative
+    # control inside pytest's private parent even under that restrictive mask.
+    d.mkdir(mode=0o700)
+    d.chmod(0o755)
+    assert d.stat().st_mode & 0o777 == 0o755
     with pytest.raises(PermissionError):
         m.private_write(d,{})
 
