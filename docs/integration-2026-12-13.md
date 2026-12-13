@@ -133,3 +133,26 @@ bbaee9e09678d7ffa21b55ef141b1fae06f035fa2496766fed17299c1bfbebb6  bin/qualificat
 Embedded payload and loader source hashes unchanged. Temporary logs in /private/tmp/yabai-gate.jVVrPP. No UI, fixture or capture helper was launched. Preflight verified the stamp and nonprompting Accessibility trust. No Scroot or borders process. Separate daemon PID 25784 prevented isolation. Ten invalid-window messages preceded any candidate launch, with no attribution. No live or comparative pass, promotion, install or service change.
 
 After signing, 1923f74 corrects [C0 comparison evidence](c2-attribution-audit.md). A separate 318-case targeted run passed. Rebuild the exact checkout and repeat the gates before any controlled session. The seven original Q1 failures stay open.
+
+## Signed checkout 0267ec1e4c0cb473d031b06b421148d7ed49af2e
+
+| Change | Evidence and limits |
+| --- | --- |
+| 2d1310b5 | [C3 and R1](c3-mission-control.md) distinguish incomplete CG inventories from absence. 57 focused cases and optimized and sanitized registration checks. |
+| 3da3b963 | [Fixture driver](operator-session-2026-12-13.md) rejects ambiguous targets. 236 qualification tests. |
+| 946ba916 | [C3 swap](c3-transfer-audit.md) checks both complete stacks around each leg. 84 focused cases. Observations remain non-atomic. |
+| 0267ec1e | [Suite verification](operator-session-2026-12-13.md) binds clean HEAD, platform and executable digests. 19 targeted checks followed by real build and verification. |
+
+Clean macOS 27.0.1 arm64 (26A434) checkout passed 919 Python tests with three optional skips, 56 native tests, portable gates, separate IPC lifetime ASan/UBSan and TSan, and 262 Textual-enabled tests. Signed executable SHA-256 values follow.
+
+```text
+b5d0bb2a74681995b3d4493c10b67d8ddf7fa133ce933c32ee461d2bfceec348  bin/yabai
+6cce6ec7151dc284e8bcc9241f5ed5eb2b571b01df03f82740b48c86895d47cb  bin/diagnostic-observer
+8a1e1304e53598901bfe49157776639a10ffbf33f1fecedee7defad74a394cab  bin/qualification-ui-driver
+126cccfc1acd405719f43e504eecde908d1d824cf1693825658d9068ad4b2933  bin/qualification-capture
+94389a32c8c99ea0ba734b43389991085db93bc5eac270b3f953b4a049d1907e  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Temporary logs and suite manifest in /private/tmp/yabai-gate.8KKUUq. Nonprompting Accessibility trusted. Scroot and borders absent. No invalid-window messages in the preceding 30 seconds. The separate R1 daemon (PID 25784) still prevented isolated qualification. Left it running. No candidate daemon, UI action, capture or fixture launch. All earlier Q1 failures remain open.
+
+Subsequent ca3fd63 [capture consent](gq4-images.md) passed 266 diagnostic tests with Textual. A fresh combined gate and suite build are required before the operator session. No promotion.

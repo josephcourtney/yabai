@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records the signed 702a9d8d candidate, owner overload accounting, AX admission checks, transfer guards and explicit image review. The native-tab transition remains fixture-only. Preflight verified Accessibility and refused isolation. The later 1923f74 timing reader correction leaves all original thresholds and failures in force. No live or promotion gate advanced.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed 0267ec1e, incomplete inventory guards, two-leg swap validation and signed helper verification. Isolation failed at preflight. The later ca3fd63 bounds consent during capture. Prior performance failures and all live gates remain open.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  

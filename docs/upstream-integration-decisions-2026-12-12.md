@@ -1,6 +1,6 @@
 # Upstream integration decision update — 2026-12-12
 
-[December 13 development evidence](integration-2026-12-13.md) records the signed 702a9d8d candidate, owner overload accounting, AX admission checks, transfer guards and explicit image review. The native-tab transition remains fixture-only. Preflight verified Accessibility and refused isolation. The later 1923f74 timing reader correction leaves all original thresholds and failures in force. No live or promotion gate advanced.
+[December 13 development evidence](integration-2026-12-13.md) records signed 0267ec1e, incomplete inventory guards, two-leg swap validation and signed helper verification. Isolation failed at preflight. The later ca3fd63 bounds consent during capture. Prior performance failures and all live gates remain open.
 
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 
