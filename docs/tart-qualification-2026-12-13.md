@@ -225,3 +225,31 @@ Worst windows p99 was 68.096 ms vs 35.502 ms. Reference JSON SHA-256 `801d13ae3a
 | Timed socket owner portion | 300 | 0.316 | 1.014 | 1.472 |
 
 The client performs an account lookup before connection. The observations justify testing the existing UID endpoint directly. They cannot establish lookup cost or explain the prior tails by subtraction.
+
+## Private socket client · f9eecced1ed44c93a211b68e94322109b49efa86
+
+The [I04 change](c2-runtime-endpoint.md) selects the published UID socket before considering account discovery. Clean guest checkout, ad hoc signed yabai SHA-256 `3f09ee22d03ea4c84caed8b0bb757010d8712ab5577215f3485ed6be2ca00d29`. Guest local suite passed with 1,292 Python passes, four optional skips, 56 native passes, portable and sanitizer checks. All 483 separate dashboard tests passed. No warnings in the build and helper logs. Suite verification, preflight, running identity, smoke, 12 transport checks, visibility capture and final idle preflight passed. No ordinary windows on the single float Space.
+
+Q1 **failed** against the same pinned C0 JSON above. The candidate used the same three-repeat collector and settings. Standard recording remained active in one daemon session. Query blocks took 28.73–29.61 s. The requested 150 ms cadence was again unsustained. The first repeat exceeded windows p99 (38.639 ms vs 35.502 ms). The second passed. The third exceeded displays p99 (61.368 ms vs 28.156 ms). All CPU, RSS, median and p95 checks passed. With 40 measurements per domain per repeat, p99 is the observed maximum. Retain both violations. Fewer violations in a different time interval do not isolate the cause.
+
+### Interleaved clients on f9eecced
+
+On a fresh standard daemon the previous daf2edf and new f9eecced CLI ran in 100 seeded randomized blocks. Each block had a version call per binary and seven modes per domain. Every row checked against the workload. All 2,300 observations retained, including large outliers. Additional guest progress reads and uncontrolled host activity during this run limit timing interpretation. The saved comparison and attribution summary both reproduced from raw records.
+
+| Mode | n | Median ms | p95 ms | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Prior version | 100 | 7.141 | 14.888 | 20.324 | 86.147 |
+| New version | 100 | 7.847 | 14.091 | 15.772 | 16.792 |
+| Prior CLI | 300 | 9.435 | 17.369 | 24.645 | 33.209 |
+| New CLI | 300 | 8.120 | 14.126 | 19.314 | 26.634 |
+| Prior profiled preparation | 300 | 1.680 | 3.228 | 4.098 | 11.651 |
+| New profiled preparation | 300 | 0.018 | 0.047 | 0.098 | 0.262 |
+| New profiled receive | 300 | 0.394 | 0.876 | 1.335 | 1.531 |
+| New profiled outside inner interval | 300 | 7.470 | 14.522 | 20.210 | 23.623 |
+| Raw legacy | 300 | 0.584 | 1.278 | 1.737 | 2.034 |
+| Raw framed | 300 | 0.568 | 1.325 | 2.924 | 29.800 |
+| Timed socket owner portion | 300 | 0.306 | 0.719 | 1.244 | 4.520 |
+
+Within the same block and domain the new client reduced profiled preparation in 300/300 pairs (median saving 1.665 ms) and unprofiled total time in 220/300 (median saving 1.570 ms). These controls support the discovery change. They cannot assign the two Q1 outliers to a phase. A future diagnostic run should retain correlated process, client and server timings for the same slow requests, separately from unchanged Q1.
+
+Candidate JSON SHA-256 `1bd866c1c529075e1ebc7005ff6c9615e606fe1ef5619bf250a36f665eb1d9da`. Attribution JSON `9ade648fd336138cd9093b822410028812088745dbf020fc3845714ad58fdfa0`. Private evidence-13.tgz `0096a38cfa0908be21c2087b8be43a98278a5dcabae5cf60b1ee9a3b5a84d5db`. Suite identity, empty desktop and idle preflight verified after cleanup.

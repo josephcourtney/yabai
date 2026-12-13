@@ -2,6 +2,8 @@
 
 **Development only.** On `feature/r1-registration-recovery-20261211`, [Tart qualification](docs/tart-qualification-2026-12-13.md) covers ad hoc signed macOS 27.2 guest builds. The [signed host build](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) is historical. The running host service remains untouched.
 
-**Current focus** is the [controlled guest session](docs/operator-session-2026-12-13.md) at daf2edf after a verified sibling stack insertion and same-stack refusal. Ordinary clicks and drags matched the baseline at 7d4878c. Both RQ profiles recovered the suppressed ID without replaying one-shot rules or creation signals on 7d4878c. Startup and genuine creation had distinct causes. The live broker handled a stalled reader, a child timeout and recovery. At 24c373a FQ1–6, 9 and 12 passed. At 1bb3ce1 both managed Zen tests recovered the suppressed window with split-view drops disabled. Only the larger layout fit. Default-profile tear-off failed. K1 tap masks matched CG on 9152123. Two Obsidian launches followed ordinary admission paths.
+**Current focus** is Q1 latency and the FQ7 in-flight control. At f9eecced the [private socket client](docs/c2-runtime-endpoint.md) passed functional IPC and exceeded two p99 limits against the pinned Tart baseline.
+
+**Guest milestones** include same-Space stack insertion and refusal at daf2edf, ordinary input and paired recovery without rule or creation replay at 7d4878c, and FQ1–6, 9 and 12 at 24c373a. Both controlled Zen runs at 1bb3ce1 recovered the suppressed window. Only the larger layout fit. Default tear-off failed. Obsidian launches followed ordinary paths.
 
 **Open gates** include K1/K2 lifecycle, RQ3–4, FQ, managed P0.5 and GQ. [G1](docs/g1-probe.md) stopped on unpublished limits. N and G2 remain offline. The earlier seven Q1 latency failures, concurrent dashboard timeout, Q2–Q6, architecture stages and optional policies remain open. No promotion or deployment.
