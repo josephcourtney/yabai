@@ -506,11 +506,13 @@ def main(argv=None):
     parser.add_argument("--view", choices=VIEWS, default="overview")
     parser.add_argument("--filter", default="", help="space-separated literal terms")
     parser.add_argument("--interval", type=int, choices=range(5,61), default=5, metavar="5..60")
-    parser.add_argument("--window-images", type=Path, help="private window policy for a live UI, starts off")
+    parser.add_argument("--window-images", type=Path, help="private window policy for --ui or --still, starts off")
     parser.add_argument("--socket", type=Path, help="optional existing O5 broker for live UI timeline")
     parser.add_argument("--directory", type=Path, help="private directory for explicit incident export")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--ui", action="store_true")
+    action.add_argument("--still", action="store_true",
+                        help="one interactive manual window capture with temporary private review")
     action.add_argument("--profile", choices=PROFILES)
     action.add_argument("--mark", action="store_true")
     action.add_argument("--export", action="store_true")
@@ -524,8 +526,11 @@ def main(argv=None):
         parser.error("offline mode is read-only")
     if args.export and not args.directory:
         parser.error("--export requires --directory")
-    if args.window_images and not (args.binary and args.ui and args.view in ("overview","windows","bsp","topology")):
-        parser.error("--window-images requires a live --ui and an initial snapshot view")
+    if args.still and not (args.binary and args.window_images and args.directory and args.view=="overview"
+                           and not args.filter and sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.error("--still requires a live --binary, --window-images, --directory and interactive terminal")
+    if args.window_images and not (args.binary and (args.ui or args.still) and args.view in ("overview","windows","bsp","topology")):
+        parser.error("--window-images requires --ui or --still with a live snapshot view")
     if args.socket and not args.ui:
         parser.error("--socket requires --ui")
     if len(args.filter) > MAX_FILTER:
@@ -537,6 +542,9 @@ def main(argv=None):
             images = configured(args.binary, args.window_images, args.directory)
             args.binary = images.owner.binary
         client = Client(args.binary) if args.binary else None
+        if args.still:
+            from diagnostic_image_session import manual_still
+            return manual_still(client,images)
         if control:
             print(client.control(control, client.status()["session"], args.directory))
             return 0

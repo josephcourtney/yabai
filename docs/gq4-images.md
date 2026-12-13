@@ -89,3 +89,16 @@ A deleted review page initially still permitted inclusion. The owner now checks 
 The UI checked its five-minute deadline between jobs. With 100 ms left a new probe still received a full second. The worker now limits each subprocess to remaining consent measured on the evidence clock, refuses subsequent stages at expiry and discards images whose validation finishes at or past the limit. The UI separately stops queue admission. Counts for validated images include any later discarded after validation. Queued cancellation is reported separately. These deadlines cannot preempt kernel or filesystem stalls or reverse OS work already issued.
 
 Four synthetic probe, capture, validation and in-budget controls reproduced the missing timeout cap. After correction 87 image tests and the encompassing 266 Textual-enabled diagnostic tests passed. No real screenshots or permission changes. Native privacy, association, resource and timing qualification remain open.
+
+## Single manual request from a terminal
+
+Use the same private policy described above with mode `manual`. On a consenting disposable fixture only, attach to the intended existing session from an interactive terminal.
+
+```sh
+python3 scripts/diagnostic_console.py --binary ./bin/yabai --still \
+  --window-images "$policy" --directory "$private_review"
+```
+
+Check PID, window and display before typing the displayed phrase. Enter cancels. The command checks the selected identity again, requests one capture and writes the temporary review page described above. Inspect the local page in the chosen directory. Enter discards the review, or type its export command for a separate private JSON copy. Each prompt waits up to 90 seconds for line input. Input from a pipe or raw terminal is refused. A terminal can be automated and does not authenticate a person. Check for leftover files on interruption, especially after requesting export. The same worker, trust and privacy limits apply. No incident or buffered capture in this command.
+
+318 Textual-enabled diagnostic tests passed, including synthetic single requests, attachment changes before capture and export, cancellation, review cleanup, invalid confirmation and pseudo-terminal line handling. No live pixels or permission changes. GQ5 remains open.

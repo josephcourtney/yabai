@@ -131,3 +131,7 @@ UV_CACHE_DIR=.cache/uv uv run --no-project --isolated --with-requirements requir
   --with-requirements requirements-dashboard.txt python -m pytest --basetemp="$d/pytest" -q \
   tests/test_diagnostic_{console,capture,stream,history,replay,images}.py
 ```
+
+## Single window still
+
+The optional [manual terminal flow](gq4-images.md#single-manual-request-from-a-terminal) uses `--still` with a private manual policy and dedicated review directory. It needs no Textual installation. Ordinary inspection and incident exports remain image-free. Buffered and incident capture remain dashboard-only.

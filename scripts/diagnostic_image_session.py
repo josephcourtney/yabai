@@ -6,7 +6,7 @@ import json
 import threading
 import time
 
-from diagnostic_console import require, unsigned
+from diagnostic_console import ERRORS, require, unsigned
 from diagnostic_history import load, schema, encoded, MAX_CAPTURE
 from diagnostic_image_worker import WindowObserver
 from diagnostic_image_review import Review
@@ -176,3 +176,84 @@ class ImageSession:
             recorder.reviewed.clear()
             with self.condition:
                 self.state = {**recorder.status(), "timeline":[], "saved":self.review.saved}
+
+
+def terminal_reply(prompt):
+    """Bound the terminal wait without accepting redirected authorization."""
+    import os
+    import select
+    import sys
+    import termios
+    require(sys.stdin.isatty() and sys.stdout.isatty(), "terminal required")
+    fd = sys.stdin.fileno()
+    require(termios.tcgetattr(fd)[3] & termios.ICANON, "line input required")
+    print(prompt, flush=True)
+    if not select.select([fd], [], [], 90)[0]:
+        raise TimeoutError("image prompt expired")
+    line = os.read(fd, 96).decode("ascii")
+    require(line.endswith("\n"), "incomplete confirmation")
+    return line[:-1]
+
+
+def manual_still(client, images):
+    """Single manual job, same consent scope and review worker as the dashboard."""
+    from diagnostic_capture import private_directory
+    require(images.mode=="manual" and images.review.directory is not None, "manual policy required")
+    scope = images.scope
+
+    def current():
+        sample = client.fetch("overview", scope.session)
+        images.check(sample)
+        return sample
+
+    def wait_for(key):
+        deadline = time.monotonic()+5
+        while True:
+            state = images.status()
+            require(not state["closed"] and not state["drops"], "image job refused")
+            if state.get(key):
+                return state[key]
+            if time.monotonic() >= deadline:
+                raise TimeoutError("image job expired")
+            time.sleep(.025)
+
+    try:
+        with private_directory(images.review.directory):
+            pass
+        current()
+        phrase = f"allow manual {scope.wid}"
+        answer = terminal_reply(
+            f"PID {scope.pid}   Window {scope.wid}   Display {scope.display}\n"
+            f"One sensitive image will be written to temporary private HTML. No redaction.\n"
+            f"Type {phrase} within 90 seconds to capture, or press Enter to cancel.")
+        if answer != phrase:
+            print("Cancelled before capture.")
+            return 1
+        images.start(current(),consent=True)
+        require(images.submit("manual"), "capture refused")
+        serial = wait_for("timeline")[0]["serial"]
+        require(images.submit("review",serial), "review refused")
+        name = wait_for("review")
+        reply = terminal_reply(
+            f"Review {name} locally in the private directory.\n"
+            "Enter the page's export command within 90 seconds to save pixels, or press Enter to discard.")
+        if not reply:
+            print("No export requested.")
+        else:
+            parts = reply.split()
+            require(len(parts)==3 and parts[:2]==["export",str(serial)], "invalid confirmation")
+            current()
+            require(images.submit("export",serial,parts[2]), "export refused")
+            print("Saved " + wait_for("saved"))
+    except ERRORS + (KeyboardInterrupt,):
+        print("Still request stopped. Inspect the private directory for residual files.")
+        return 1
+    finally:
+        images.close()
+        if images.started:
+            images.worker.join(3)
+    if images.worker.is_alive() or images.status()["drops"]:
+        print("Cleanup unconfirmed. Inspect the private directory.")
+        return 1
+    print("Still session closed.")
+    return 0

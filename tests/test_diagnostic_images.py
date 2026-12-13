@@ -703,3 +703,106 @@ def test_review_refusal(images, tmp_path, monkeypatch, case):
         if case=="replacement":
             assert path.read_text()=="preserve"
         assert not list(folder.glob("*.json"))
+
+
+@pytest.mark.parametrize("case", ["cancel","discard","export","bad_token","wrong_id","changed",
+                                  "changed_on_export","interrupt","buffered","unsafe"])
+def test_manual_terminal_session(images,tmp_path,monkeypatch,capsys,case):
+    import re
+    import diagnostic_image_session as live
+    f,owner,current,session=session_fixture(images,"buffered" if case=="buffered" else "manual")
+    owner.release.set()
+    directory=session.review.directory=tmp_path/"private"
+    if case=="unsafe":
+        directory.mkdir()
+        directory.chmod(0o755)
+    reads=[]
+    class Client:
+        def fetch(self,view,expected):
+            assert view=="overview" and expected==f.scope.session
+            reads.append(view)
+            if (case=="changed" and len(reads)==2) or (case=="changed_on_export" and len(reads)==3):
+                current.snapshot["windows"][0]["generation"]+=1
+            return current
+    prompts=[]
+    def reply(prompt):
+        prompts.append(prompt)
+        if len(prompts)==1:
+            assert "allow manual 99" in prompt and not owner.calls
+            return "" if case=="cancel" else "allow manual 99"
+        path,=directory.glob("*.html")
+        assert path.name in prompt
+        if case=="interrupt":
+            raise KeyboardInterrupt
+        command=re.search(r"export 1 [a-f0-9]{8}",path.read_text()).group(0)
+        return {"discard":"","bad_token":"export 1 XXXXXXXX","wrong_id":"export 2 ABCDEFGH"}.get(case,command)
+    monkeypatch.setattr(live,"terminal_reply",reply)
+    if case=="buffered":
+        with pytest.raises(ValueError):
+            live.manual_still(Client(),session)
+    else:
+        assert live.manual_still(Client(),session)==int(case not in ("export","discard"))
+    assert len(owner.calls)==int(case not in ("cancel","changed","buffered","unsafe"))
+    assert not session.worker.is_alive() and not session.status()["timeline"]
+    assert not list(directory.glob("*.html"))
+    saved=list(directory.glob("*.json"))
+    assert len(saved)==int(case=="export")
+    if saved:
+        assert base64.b64decode(json.loads(saved[0].read_text())["images"][0]["png_base64"])==sample_png()
+    output=capsys.readouterr().out
+    assert "confidential" not in output and "base64" not in output
+
+
+def test_still_requires_real_terminal(images,monkeypatch):
+    import diagnostic_console as console
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setattr(sys,"stdin",SimpleNamespace(isatty=lambda:False))
+    with pytest.raises(SystemExit) as exc:
+        console.main(["--binary","fake","--still","--window-images","settings","--directory","private"])
+    assert exc.value.code==2
+
+
+@pytest.mark.parametrize("case", ["accept","timeout","invalid","long","raw"])
+def test_still_prompt(images,monkeypatch,case):
+    import os
+    import pty
+    import select
+    import sys
+    import tty
+    import diagnostic_image_session as live
+    master,slave=pty.openpty()
+    try:
+        with os.fdopen(slave,"r") as terminal, os.fdopen(os.dup(slave),"w") as output:
+            monkeypatch.setattr(sys,"stdin",terminal)
+            monkeypatch.setattr(sys,"stdout",output)
+            if case=="raw":
+                tty.setraw(slave)
+            if case=="timeout":
+                monkeypatch.setattr(select,"select",lambda r,w,x,t: ([],[],[]) if t==90 else None)
+            else:
+                os.write(master, {"long":b"x"*96,"invalid":b"\xff"}.get(case,b"allow manual 99")+b"\n")
+            if case=="accept":
+                assert live.terminal_reply("test")=="allow manual 99"
+            else:
+                with pytest.raises(TimeoutError if case=="timeout" else ValueError):
+                    live.terminal_reply("test")
+    finally:
+        os.close(master)
+
+
+def test_still_dispatch(images,monkeypatch,tmp_path):
+    import diagnostic_console as console
+    import diagnostic_image_session as live
+    from types import SimpleNamespace
+    terminal=SimpleNamespace(isatty=lambda:True)
+    monkeypatch.setattr(console,"sys",SimpleNamespace(stdin=terminal,stdout=terminal))
+    f,owner,current,session=session_fixture(images,"manual")
+    owner.binary="fake"
+    session.review.directory=tmp_path/"private"
+    monkeypatch.setattr(live,"configured",lambda binary,path,directory:session)
+    monkeypatch.setattr(console,"Client",lambda binary:SimpleNamespace(fetch=lambda view,expected:current))
+    monkeypatch.setattr(live,"terminal_reply",lambda prompt:"")
+    assert console.main(["--binary","fake","--still","--window-images","settings",
+                         "--directory",str(session.review.directory)])==1
+    assert session.closed and not owner.calls
