@@ -424,3 +424,17 @@ def test_capture_off_ui_measurements(console, tmp_path, monkeypatch):
     assert record["refreshes"]["counts"]=={"attempts":2,"incomplete":1,"unobservable":1}
     assert record["refreshes"]["recent_refresh_ns"][0][0]=="overview"
     assert fake.log==[("--status",),("--snapshot",)]*2
+
+
+def test_elapsed_posthistory_can_have_recording_gaps(offline_only):
+    report = dict(id=1, complete=True, pre_lost=0, post_lost=0)
+    sample = offline_only.Sample({"session":"A"}, incident=report)
+    def text():
+        return offline_only.render(sample, "incidents")
+    assert "profile changes unobservable" in text()
+    report.update(post_profile_changed=False, post_recording_interrupted=False)
+    assert "PARTIAL" not in text() and "profile changes unobservable" not in text()
+    report.update(post_profile_changed=True)
+    assert "profile changed during posthistory" in text()
+    report.update(post_recording_interrupted=True)
+    assert "PARTIAL   Recording was disabled" in text()

@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from diagnostic_capture import compare, invoke, private_write
+from diagnostic_history import incident_context
 from startup_evidence import StartupEvidence
 from qualify_runtime import qualification_environment
 from measure_c2_attribution import (ROOT, DOMAINS, command, inspect_idle, verify,
@@ -211,24 +212,32 @@ def main():
             "outcome":"measured" if titles["completed"] else "unobservable",
             "spans":[r for r in records if r["name"] in
                 ("WINDOW_TITLE_CHANGED","WINDOW_TITLE_RESULT","title_worker")]}
-        if status["incident"]:
-            # Preserve any naturally triggered incident. Only the disposable
-            # daemon owned by this script is ever cleared.
+        def retain_incident(label, owner):
+            profile_boundary(owner, "standard", child.pid, start["session"])
+            check(type(owner["incident"]) is int and owner["incident"]>0, "invalid incident identity")
             time.sleep(10.1)
-            report["cases"]["automatic_incident"] = query("--incident")
-            query("--clear-incident")
-        marked = query("--mark")
-        check(marked["incident"]>0,"mark did not allocate incident")
-        time.sleep(10.1)
-        incident = query("--incident")
-        check(incident["id"]==marked["incident"] and incident["complete"],"incident did not finalize")
-        check(len(incident["pre"])<=512 and len(incident["post"])<=256,"incident exceeds capacity")
-        with tempfile.TemporaryDirectory(prefix="yabai-diag-qual-") as temp:
-            path = private_write(Path(temp)/"incidents",incident)
-            check(path.stat().st_mode&0o777==0o600,"incident export permission")
-            check(json.loads(path.read_text())==incident,"incident export mismatch")
-        report["cases"]["manual_incident"] = incident
-        query("--clear-incident")
+            incident = query("--incident")
+            report["cases"][label] = incident
+            # Preserve failed evidence and finish local persistence before clearing
+            # the disposable daemon's only retained slot.
+            write_private(output, report)
+            context = incident_context(incident)
+            check(incident["session"] == start["session"] and context["id"] == owner["incident"]
+                  and context["complete"], "incident did not finalize in this session")
+            if label == "manual_incident":
+                check(context["post_profile_changed"] is False
+                      and context["post_recording_interrupted"] is False, "manual recording changed")
+            with tempfile.TemporaryDirectory(prefix="yabai-diag-qual-") as temp:
+                path = private_write(Path(temp)/"incidents",incident)
+                check(path.stat().st_mode&0o777==0o600,"incident export permission")
+                check(json.loads(path.read_text())==incident,"incident export mismatch")
+            cleared = query("--clear-incident")
+            profile_boundary(cleared, "standard", child.pid, start["session"])
+            check(type(cleared["incident"]) is int and cleared["incident"] == 0, "incident still retained")
+
+        if status["incident"]:
+            retain_incident("automatic_incident", status)
+        retain_incident("manual_incident", query("--mark"))
         observations = report["cases"]["observer"] = {}
         for kind, flags in (("cg",["--cg-only"]), ("full",[])):
             check(file_digest(observer)==observer_digest, "observer changed")

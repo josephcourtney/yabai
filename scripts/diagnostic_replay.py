@@ -143,6 +143,8 @@ class RecordedEvents:
                 "elapsed_ns":delivered[-1]["ns"] - delivered[0]["ns"],
                 "retained_stats":stats(delivered), "complete":self.context["complete"],
                 "pre_lost":self.context["pre_lost"], "post_lost":self.context["post_lost"],
+                "post_profile_changed":self.context["post_profile_changed"],
+                "post_recording_interrupted":self.context["post_recording_interrupted"],
                 "state_after_mark":"unobservable", "cause":"unobservable"}
 
 
@@ -248,7 +250,8 @@ def extract(record, directory):
             reduced["observation"] = sample
     else:
         report = record["incident"]
-        compact = numbers(report, ("schema","id","complete","pre_lost","post_lost"))
+        compact = numbers(report, ("schema","id","complete","pre_lost","post_lost",
+                                   "post_profile_changed","post_recording_interrupted"))
         compact.update(session="fixture", snapshot=reduced_snapshot(report["snapshot"]))
         for section in ("pre","post"):
             compact[section] = [dict(numbers(row, ("seq","ns","revision","kind","code","wall_ns",

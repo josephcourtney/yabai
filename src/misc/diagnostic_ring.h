@@ -24,6 +24,7 @@ struct diag_incident {
     uint64_t id, deadline, pre_lost, post_lost;
     unsigned pre_count, post_count;
     bool active, complete;
+    bool post_profile_changed, post_recording_interrupted;
     struct diag_record pre[DIAG_PRE_CAP], post[DIAG_POST_CAP];
 };
 static inline struct diag_record diag_ring_append(struct diag_ring *r, struct diag_record row)
@@ -91,6 +92,16 @@ static inline void diag_incident_tick(struct diag_incident *i, uint64_t now)
 {
     if (i->active && now >= i->deadline) { i->active=false; i->complete=true; }
 }
+// Completion denotes the end of the collection interval only. A profile
+// change cannot be inferred from event rows when recording was switched off.
+static inline void diag_incident_profile(struct diag_incident *i, uint64_t now,
+                                         unsigned previous, unsigned next)
+{
+    diag_incident_tick(i, now);
+    if (!i->active || previous == next) return;
+    i->post_profile_changed = true;
+    if (!next) i->post_recording_interrupted = true;
+}
 static inline bool diag_incident_start(struct diag_incident *i, const struct diag_ring *r, uint64_t now)
 {
     if (i->id || !r->sequence || now > UINT64_MAX-DIAG_POST_NS) return false;
@@ -98,8 +109,8 @@ static inline bool diag_incident_start(struct diag_incident *i, const struct dia
     uint64_t first=diag_ring_first(r);
     if (r->sequence-first+1 > DIAG_PRE_CAP) first=r->sequence-DIAG_PRE_CAP+1;
     i->pre_lost=first-1;
-    for (uint64_t seq=first; seq<=r->sequence; ++seq)
-        if (diag_ring_get(r,seq,&i->pre[i->pre_count])) ++i->pre_count;
+    for (unsigned n=0; n<=r->sequence-first; ++n)
+        if (diag_ring_get(r,first+n,&i->pre[i->pre_count])) ++i->pre_count;
     return true;
 }
 static inline void diag_incident_append(struct diag_incident *i, struct diag_record row)

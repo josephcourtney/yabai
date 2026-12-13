@@ -118,7 +118,8 @@ def test_invalid_cli_phases(change):
         m.client_phases(json.dumps({**phases(),**change}))
 
 
-@pytest.mark.parametrize("case",["normal","replacement","observer_failure","bad_status","transport","violation","unobservable"])
+@pytest.mark.parametrize("case",["normal","replacement","observer_failure","bad_status","transport","violation","unobservable",
+    "auto","wrong_session","not_final","recording_gap","bad_anchor","uncleared"])
 def test_disposable_smoke_adapters(monkeypatch,tmp_path,case):
     from types import SimpleNamespace
     report = tmp_path/"report"
@@ -155,6 +156,8 @@ def test_disposable_smoke_adapters(monkeypatch,tmp_path,case):
     status = dict(schema=1,session="a"*32,daemon_pid=11,profile=0,incident=0,
                   reconciliation=dict.fromkeys("submitted completed registration_attempts registration_prepared registered registration_failed".split(),0),
                   title_observations=dict.fromkeys("submitted completed applied superseded expired failed gone".split(),0))
+    clears = []
+    invalid = case in ("wrong_session","not_final","recording_gap","bad_anchor","uncleared")
     def invoke(argv,**kw):
         if "diagnostics" not in argv:
             if case=="observer_failure" and "--cg-only" not in argv:
@@ -176,21 +179,42 @@ def test_disposable_smoke_adapters(monkeypatch,tmp_path,case):
                         snapshot={"structural_violations":0})
         elif token=="--history":
             return {"events":[dict(kind=i,seq=i,name="event") for i in (1,2)]}
+        elif token=="--status" and case=="auto" and status["profile"]==2:
+            return dict(status,incident=7)
         elif token=="--mark":
             return dict(status,incident=1)
         elif token=="--incident":
-            return dict(id=1,complete=True,pre=[],post=[])
+            ident = 7 if case=="auto" and not clears else 1
+            return dict(schema=1, session="other" if case=="wrong_session" else status["session"],
+                        id=ident, complete=case!="not_final", pre_lost=ident-1, post_lost=0,
+                        post_profile_changed=case=="recording_gap" or ident==7,
+                        post_recording_interrupted=case=="recording_gap",
+                        snapshot=dict(sequence=ident-1, ns=1, revision=2, truncated=False,
+                                      windows=[],views=[],nodes=[]),
+                        pre=[dict(kind=4,seq=ident,revision=3 if case=="bad_anchor" else 2,
+                                  ns=1,name="mark")],post=[])
+        elif token=="--clear-incident":
+            saved=json.loads(report.read_text())["cases"]
+            key="automatic_incident" if case=="auto" and not clears else "manual_incident"
+            clears.append(saved[key]["id"])
+            return dict(status,incident=int(case=="uncleared"))
         else:
             assert token in ("--status","--clear-incident")
         return dict(status)
     monkeypatch.setattr(m,"invoke",invoke)
     monkeypatch.setattr(m,"compare",lambda *a:{"outcome":"compared"})
-    assert m.main()==int(case in ("transport","bad_status","replacement","violation","unobservable"))
+    assert m.main()==int(invalid or case in ("transport","bad_status","replacement","violation","unobservable"))
     data=json.loads(report.read_text())
     assert data["daemon_exit"]==-2
     if case in ("transport","bad_status","violation","unobservable"):
         assert data["status"]=="incomplete" and "error" in data
         return
+    if invalid:
+        assert data["status"]=="incomplete" and "error" in data
+        assert "manual_incident" in data["cases"]
+        assert clears == ([1] if case=="uncleared" else [])
+        return
+    assert clears == ([7,1] if case=="auto" else [1])
     assert len(calls)==240
     assert data["status"]==("functional_measured_unmatched" if case=="replacement" else "measured")
     assert data["profiles"]["minimal"]["identity_mismatches"]==int(case=="replacement")

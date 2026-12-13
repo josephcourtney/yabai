@@ -318,13 +318,16 @@ int main(void)
     message_request_execute(r);
     response(fd,"no incident");
     assert(diag_mark());
+    diag_set_level(DIAG_OFF);
+    diag_set_level(DIAG_STANDARD);
+    assert(diag_incident.active && diag_incident.post_recording_interrupted);
     fd = submit(incident,sizeof incident);
     r = take();
     assert(r->report && r->report->kind==DIAG_REPORT_INCIDENT);
     message_request_execute(r);
     memset(&diag_incident,0,sizeof diag_incident);
     memset(&diag_mark_snapshot,0,sizeof diag_mark_snapshot);
-    response(fd,"\"id\":2,\"complete\":false");
+    response(fd,"\"id\":2,\"complete\":false,\"pre_lost\":0,\"post_lost\":0,\"post_profile_changed\":true,\"post_recording_interrupted\":true");
     r1_note(&registration_recovery,(struct r1_key){42,99,7},11,12,R1_MISSING,0,13);
     fd = submit(registration,sizeof registration);
     r = take();

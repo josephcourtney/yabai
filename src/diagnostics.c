@@ -447,9 +447,10 @@ static void diag_report_write(FILE *rsp, const struct diag_report *r)
         fputs("}\n",rsp); return;
     } else if (r->kind==DIAG_REPORT_INCIDENT) {
         if(!r->incident.id) { daemon_fail(rsp,"no incident\n"); return; }
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"id\":%llu,\"complete\":%s,\"pre_lost\":%llu,\"post_lost\":%llu,\"snapshot\":",
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"id\":%llu,\"complete\":%s,\"pre_lost\":%llu,\"post_lost\":%llu,\"post_profile_changed\":%s,\"post_recording_interrupted\":%s,\"snapshot\":",
             r->session,(unsigned long long)r->incident.id,r->incident.complete?"true":"false",
-            (unsigned long long)r->incident.pre_lost,(unsigned long long)r->incident.post_lost);
+            (unsigned long long)r->incident.pre_lost,(unsigned long long)r->incident.post_lost,
+            r->incident.post_profile_changed?"true":"false",r->incident.post_recording_interrupted?"true":"false");
         diag_print_snapshot(rsp,&r->snapshot);
         fputs(",\"pre\":[",rsp);
         for(unsigned i=0;i<r->incident.pre_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&r->incident.pre[i]); }

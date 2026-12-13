@@ -24,13 +24,18 @@ static uint64_t diag_suppressed_incidents;
 static bool diag_timer_pending;
 static uint64_t diag_tick_skipped;
 static inline unsigned diag_level(void) { return __atomic_load_n(&diag_profile,__ATOMIC_RELAXED); }
-static inline void diag_set_level(unsigned level) { __atomic_store_n(&diag_profile,level,__ATOMIC_RELAXED); }
 static inline uint64_t diag_clock(clockid_t clock)
 {
     struct timespec t;
     return clock_gettime(clock,&t)==0 ? (uint64_t)t.tv_sec*UINT64_C(1000000000)+(uint64_t)t.tv_nsec : 0;
 }
 static inline uint64_t diag_now(void) { return diag_clock(CLOCK_MONOTONIC); }
+// Only the owner (or startup before dispatch) writes the profile.
+static inline void diag_set_level(unsigned level)
+{
+    if (diag_incident.active) diag_incident_profile(&diag_incident,diag_now(),diag_level(),level);
+    __atomic_store_n(&diag_profile,level,__ATOMIC_RELAXED);
+}
 static inline uint64_t diag_elapsed(uint64_t a,uint64_t b) { return a && b>=a ? b-a : 0; }
 static void diag_record(unsigned kind,unsigned code,uint64_t wall,uint64_t cpu,uint64_t wait,unsigned depth,int result)
 {

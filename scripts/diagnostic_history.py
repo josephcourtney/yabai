@@ -103,6 +103,8 @@ def incident_context(report):
     # Neighboring events are temporal context. They do not establish cause.
     offset = len(report["pre"]) - 1
     return {"id":report["id"], "complete":report["complete"], "pre_lost":first, "post_lost":last,
+            "post_profile_changed":report.get("post_profile_changed"),
+            "post_recording_interrupted":report.get("post_recording_interrupted"),
             "nearby":[{k:row[k] for k in ("seq","ns","revision","kind","name")}
                       for row in history[max(0,offset-4):offset+5]], "cause":"unobservable"}
 

@@ -94,3 +94,11 @@ uv run --no-project --isolated --with-requirements requirements-test.txt \
 `ebcd486d4e8b08567dd10c469f3d9d2c19f03e7e` (inspector) and
 `003933195592c416a04bc2e0070583f62131e1e7` (history tests).
 No live incident or production behavior is qualified by these results.
+
+## Incident recording continuity
+
+The ten-second deadline can elapse even if recording is disabled and then re-enabled between rows. The owner now records two additional booleans on the existing incident. `post_profile_changed` tracks any change before the deadline. `post_recording_interrupted` tracks a switch to off. The console flags interrupted collections as partial. History and reduced replay retain both fields, with unknown coverage for older records. Stable profiles still have different coverage, and neither field establishes uninterrupted delivery, prehistory coverage or a cause. The slot count and explicit clearing policy are unchanged.
+
+The diagnostic smoke now persists the report before clearing the disposable process's slot. It checks the session, mark ID and event anchor, retained order, completion, private readback and cleared status. A changed or unknown recording profile during the manual control fails the run. Natural incidents can legitimately span changes between screening blocks. No extra requests occur inside the measurement blocks.
+
+Portable simulated-clock checks cover no-op, profile change, disable and re-enable, and a change at the exact deadline. The prehistory copy also stops after its bounded count when a mark lands at UINT64_MAX. This addresses a wrapping loop at the last sequence only. A recording session spanning a full counter rollover remains unsupported. The isolated IPC fixture initially lacked ipc_query_cases.inc in its temporary copy. After restoring that fixture dependency both adapters passed, including immutable incident output after owner clearance. The smoke suite passed 44 synthetic controls including session substitution, an unfinished mark, recording gap, wrong anchor and failed clear. No live smoke was run.

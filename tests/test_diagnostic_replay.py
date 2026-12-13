@@ -238,3 +238,26 @@ def test_visibility_refuses_unsafe_reduction(module, tmp_path, case):
     with pytest.raises(ValueError):
         module.extract(data, tmp_path/"private")
     assert not (tmp_path/"private").exists()
+
+
+@pytest.mark.parametrize("changed,interrupted", [(None,None), (True,True), (True,False), (False,False)])
+def test_posthistory_profile_coverage(module, tmp_path, changed, interrupted):
+    data = incident()
+    data["incident"]["complete"] = True
+    if changed is not None:
+        data["incident"].update(post_profile_changed=changed, post_recording_interrupted=interrupted)
+    fixture = module.history.load(module.extract(data, tmp_path/"private"))
+    result = module.replay(fixture)["decision"]
+    assert result["complete"]
+    assert result["post_profile_changed"] is changed
+    assert result["post_recording_interrupted"] is interrupted
+
+
+@pytest.mark.parametrize("fields", [{"post_profile_changed":True},
+    {"post_recording_interrupted":False}, {"post_profile_changed":False,"post_recording_interrupted":True},
+    {"post_profile_changed":1,"post_recording_interrupted":0}])
+def test_invalid_profile_coverage(module, fields):
+    record = incident()
+    record["incident"].update(fields)
+    with pytest.raises(ValueError, match="recording coverage"):
+        module.replay(record)

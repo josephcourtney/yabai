@@ -74,6 +74,11 @@ def incident(data, session=None):
     checked(data, session)
     require(unsigned(data.get("id")) and data["id"] > 0 and type(data.get("complete")) is bool,
             "invalid incident")
+    if "post_profile_changed" in data or "post_recording_interrupted" in data:
+        require(type(data.get("post_profile_changed")) is bool
+                and type(data.get("post_recording_interrupted")) is bool
+                and (not data["post_recording_interrupted"] or data["post_profile_changed"]),
+                "invalid incident recording coverage")
     snapshot(data["snapshot"])
     before = events(data, "pre", 512)
     after = events(data, "post", 256, data["id"])
@@ -306,6 +311,13 @@ def render(sample, view, search=""):
     lines = [f"{view.upper()}   {sample.source}   session {dump(s['session'])}"]
     if sample.selection:
         lines.extend(history_lines(sample, view))
+    if sample.incident:
+        if sample.incident.get("post_recording_interrupted"):
+            lines.append("PARTIAL   Recording was disabled during posthistory.")
+        elif sample.incident.get("post_profile_changed"):
+            lines.append("Recording profile changed during posthistory.")
+        elif "post_profile_changed" not in sample.incident:
+            lines.append("Posthistory profile changes unobservable.")
     if snap:
         lines.append("Snapshot " + dump({k:snap.get(k) for k in
                      ("revision", "epoch", "ns", "focused", "active_space", "structural_violations")}))

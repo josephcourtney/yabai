@@ -42,6 +42,13 @@ int main(void)
     assert(diag_incident_start(&incident,&ring,5000));
     assert(!diag_incident_start(&incident,&ring,5001));
     assert(incident.pre_count==DIAG_PRE_CAP);
+    diag_incident_profile(&incident,5001,1,1);
+    assert(!incident.post_profile_changed && !incident.post_recording_interrupted);
+    diag_incident_profile(&incident,5001,1,2);
+    assert(incident.post_profile_changed && !incident.post_recording_interrupted);
+    diag_incident_profile(&incident,5001,2,0);
+    diag_incident_profile(&incident,5001,0,2);
+    assert(incident.post_profile_changed && incident.post_recording_interrupted);
     for(unsigned i=0;i<DIAG_POST_CAP+3;++i)
         diag_incident_append(&incident,diag_ring_append(&ring,(struct diag_record){.ns=5001+i}));
     assert(incident.post_count==DIAG_POST_CAP && incident.post_lost==3);
@@ -57,5 +64,13 @@ int main(void)
     assert(diag_ring_get(&management,1,&row));
     assert(row.kind==DIAG_MANAGEMENT && row.window_id==23638 && row.window_token==decision.window_token);
     assert(row.old_reasons==4 && row.reasons==0 && row.source==7 && row.trigger==9);
+    ring.sequence=UINT64_MAX-DIAG_PRE_CAP;
+    for(unsigned j=0;j<DIAG_PRE_CAP;++j)
+        diag_ring_append(&ring,(struct diag_record){.ns=10000+j});
+    static struct diag_incident boundary;
+    assert(diag_incident_start(&boundary,&ring,20000));
+    assert(boundary.pre_count==DIAG_PRE_CAP && boundary.pre[DIAG_PRE_CAP-1].seq==UINT64_MAX);
+    diag_incident_profile(&boundary,boundary.deadline,2,0);
+    assert(boundary.complete && !boundary.post_profile_changed && !boundary.post_recording_interrupted);
     puts("diagnostic ring: wrap, cursor, incident cap, deadline and isolated decision history passed");
 }
