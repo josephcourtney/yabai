@@ -328,7 +328,7 @@ qualify-registration space_index space_id display_id output *options:
     python3 scripts/qualify_float_recovery.py --registration-only --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}
 
 # Pure split feasibility and exhaustive reference comparisons.
-test-geometry: (_test-policy "layout_geometry layout_learning")
+test-geometry: (_test-policy "layout_geometry layout_learning layout_observation")
 
 # Group identity and deferred visibility classification.
 test-native-tabs: (_test-policy "native_tabs")
