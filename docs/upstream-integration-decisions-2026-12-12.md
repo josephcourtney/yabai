@@ -1,6 +1,6 @@
 # Upstream integration decision update — 2026-12-12
 
-[December 13 development evidence](integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 focus, gesture and reconnect changes, G1 observation, N1/G2 offline policies and O5–O8 diagnostic tools through cd64de04. The subsequent S01/S02 owner and Dock changes, immutable C2 worker responses, GQ4 offline retention and historical dashboard passed local gates at 54e89df9. R0 cadence and cancellation controls passed separately at 3b17411f. Live and comparative gates remain open.
+[December 13 development evidence](integration-2026-12-13.md) records the signed 6b3130a7 checkpoint for K1/K2, C1–C3, guided launch, diagnostic clients and R corrections. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
 
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 
