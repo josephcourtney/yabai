@@ -270,3 +270,121 @@ def test_capture_initialization_precedes_framework_calls():
     assert "@MainActor" in source
     assert source.index("CGMainDisplayID()") < source.index("SCShareableContent.excludingDesktopWindows")
     assert source.index("CGWindowListCopyWindowInfo") < source.index("SCContentFilter(desktopIndependentWindow:")
+
+
+def test_screenshots_require_explicit_selection(tmp_path):
+    import argparse
+    from qualification_guidance import add_options
+    parser=argparse.ArgumentParser()
+    add_options(parser)
+    assert parser.parse_args([]).screenshots=="off"
+    assert parser.parse_args(["--screenshots","window"]).screenshots=="window"
+    helper=tmp_path/"helper"
+    helper.touch()
+    ev=Evidence(tmp_path,helper,execute=lambda *a,**k:pytest.fail("unexpected helper invocation"))
+    assert ev.probe()=={"available":False,"reason":"disabled"}
+    assert ev.capture("phase",pid=42,windows=[{"id":9}])==[]
+
+
+def test_failure_does_not_announce_success():
+    out=io.StringIO()
+    Guide(stream=out,mode="json").finish("passed",packaging_error="disk full")
+    row=json.loads(out.getvalue())
+    assert row["status"]=="failed" and "archive failed" in row["message"]
+
+
+@pytest.mark.parametrize("runner",["zen","fixture","registration","layer","manual"])
+def test_archive_collision_is_a_failed_run(monkeypatch,tmp_path,runner,capsys):
+    import os
+    import signal
+    import qualify_interactive as zen
+    import qualify_zen_fixture as fixture
+    import qualify_float_recovery as registration
+    import qualify_layout_layers as layer
+    import qualify_zen_reconciliation as manual
+    monkeypatch.setattr(sys,"platform","darwin")
+    monkeypatch.setattr(os,"umask",lambda mode:None)
+    monkeypatch.setattr(signal,"signal",lambda *args:None)
+    monkeypatch.setattr(subprocess,"Popen",lambda *a,**kw:pytest.fail("no processes"))
+    fake=tmp_path/"fake"
+    fake.touch()
+    target=tmp_path/"target"
+    archive=tmp_path/"target.tar.gz"
+    archive.write_bytes(b"prior archive")
+    for module in (zen,fixture,registration):
+        monkeypatch.setattr(module,"DRIVER",fake)
+        monkeypatch.setattr(module,"CAPTURE",fake)
+    monkeypatch.setattr(registration,"FIXTURE",fake)
+    for cls in (zen.Session,registration.Session):
+        monkeypatch.setattr(cls,"start",lambda self:None)
+        monkeypatch.setattr(cls,"scenario",lambda self:self.report.update(result="passed_partial_coverage"))
+        monkeypatch.setattr(cls,"cleanup",lambda self:{"result":"passed"})
+    monkeypatch.setattr(fixture.Fixture,"run",lambda self:self.report.update(result="passed"))
+    monkeypatch.setattr(fixture.Fixture,"cleanup",lambda self:{"result":"passed"})
+    monkeypatch.setattr(layer,"qualify_cycle",lambda *a,**k:0)
+    monkeypatch.setattr(manual,"read_snapshot",lambda *a:dict(reconciliation="on",interval=1,spaces=[],windows=[]))
+    monkeypatch.setattr(manual,"advance",lambda *a:{"phase":"baseline"})
+    monkeypatch.setattr(manual,"require_test_space",lambda *a:{})
+    monkeypatch.setattr(manual,"observed_zen_ids",lambda *a:[5])
+    ids=["--space-index","1","--space-id","2"]
+    entry,args={
+        "zen":(zen,ids+["--allow-ui"]),
+        "fixture":(fixture,["--allow-ui"]),
+        "registration":(registration,ids+["--allow-ui","--registration-only","--display-id","3"]),
+        "layer":(layer,["--allow-layout-mutation","--cycle-index","1","--expected-space-id","2",
+                        "--test-window-ids","5","6"]),
+        "manual":(manual,["baseline","--state",str(tmp_path/"state")]+ids),
+    }[runner]
+    monkeypatch.setattr(sys,"argv",[runner,*args,"--output",str(target),"--noninteractive"])
+    assert entry.main()!=0
+    output=capsys.readouterr()
+    assert '"PASS"' not in output.out and "Qualification passed." not in output.err
+    assert archive.read_bytes()==b"prior archive"
+    report=json.loads((target/"report.json").read_text())
+    assert report["result"]=="failed" and report["packaging_error"]
+    manifest=json.loads((target/"manifest.json").read_text())
+    assert manifest["result"]=="failed"
+    assert manifest["files"]==inventory(target,exclude={"manifest.json"})
+
+
+@pytest.mark.parametrize("kind,flag",[("zen",None),("zen_recovery","YABAI_QUAL_RECOVERY"),
+                                      ("float",None),("registration","YABAI_QUAL_REGISTRATION")])
+def test_owned_launchers_select_one_lease(monkeypatch,tmp_path,kind,flag):
+    from types import SimpleNamespace
+    import qualify_interactive as zen
+    import qualify_float_recovery as registration
+    class LaunchIntercepted(Exception):
+        pass
+    module=zen if kind.startswith("zen") else registration
+    monkeypatch.setenv("YABAI_QUAL_RECOVERY","1")
+    monkeypatch.setenv("YABAI_QUAL_REGISTRATION","1")
+    monkeypatch.setenv("YABAI_QUAL_NO_PROMPT","0")
+    stamp=tmp_path/"stamp"
+    stamp.write_text("{}")
+    monkeypatch.setattr(module,"STAMP",stamp)
+    monkeypatch.setattr(module,"fingerprint",lambda _: "synthetic")
+    monkeypatch.setattr(module,"dock_pid",lambda:123)
+    monkeypatch.setattr(module,"yabai_pids",lambda:[])
+    monkeypatch.setattr(module,"find_scroot",lambda:[])
+    monkeypatch.setattr(module,"borders_pids",lambda:[])
+    calls=[]
+    monkeypatch.setattr(module,"run",lambda *args,**kw:calls.append(args))
+    def intercept(argv,**kw):
+        assert calls[0][-1]=="preflight"
+        assert argv==[str(module.BINARY),"--diagnostic","--config",str(module.ROOT/"scripts/qualification.yabairc")]
+        expected={"YABAI_QUAL_NO_PROMPT":"1"}
+        if flag:
+            expected[flag]="1"
+        assert {k:v for k,v in kw["env"].items() if k.startswith("YABAI_QUAL_")}==expected
+        raise LaunchIntercepted
+    monkeypatch.setattr(subprocess,"Popen",intercept)
+    args=SimpleNamespace(space_index=1,space_id=8,display_id=3,progress="quiet",audible=False,
+                         screenshots="off",registration_only=kind=="registration",
+                         exercise_recovery=kind=="zen_recovery")
+    session=module.Session(args,tmp_path,{}) if module==zen else module.Session(args,tmp_path)
+    try:
+        with pytest.raises(LaunchIntercepted):
+            session.start()
+    finally:
+        for f in getattr(session,"log_files",[]):
+            f.close()

@@ -20,7 +20,7 @@ import time
 from mission_control_assertions import assess_transfer
 from qualification_guidance import Guide, Requirement, State, add_options, requirement
 from qualification_evidence import Evidence
-from qualify_runtime import yabai_pids, process_executable, find_scroot
+from qualify_runtime import qualification_environment, yabai_pids, process_executable, find_scroot
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / "bin" / "yabai"
@@ -228,7 +228,7 @@ def main() -> int:
                 require(*cmd,timeout=900)
         (folder/"preflight.log").write_text(require("python3","scripts/qualify_runtime.py","preflight",timeout=90))
         # No automatic service stop/start, no user configuration.
-        proc=subprocess.Popen([str(BINARY),"--diagnostic","--config",str(CONFIG)],cwd=ROOT,
+        proc=subprocess.Popen([str(BINARY),"--diagnostic","--config",str(CONFIG)],cwd=ROOT,env=qualification_environment(),
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         wait_for_message_socket(proc,folder)
         (folder/"running.log").write_text(require("python3","scripts/qualify_runtime.py","running",timeout=90))
@@ -328,6 +328,7 @@ def main() -> int:
             archive=evidence.finalize(report,archive=not args.no_archive)
             print(f"Evidence: {archive or folder}")
         except (OSError,ValueError) as exc:
+            report["result"]="failed"
             print(f"Packaging failed: {exc}; directory: {folder}",file=sys.stderr)
     return 0 if report["result"]=="passed" else 1
 

@@ -20,7 +20,7 @@ import tempfile
 import time
 import uuid
 
-from qualify_runtime import find_scroot, process_executable, yabai_pids, borders_pids
+from qualify_runtime import qualification_environment, find_scroot, process_executable, yabai_pids, borders_pids
 from qualification_build_stamp import BINARY, ROOT, STAMP, fingerprint
 from measure_c2_attribution import wait_ready, stop_child
 from qualification_guidance import Guide, Requirement, State, requirement, add_options
@@ -517,10 +517,7 @@ class Session:
             raise Refused("recovery qualification requires an owned fresh daemon; stop existing daemon first")
         if not pids:
             run(sys.executable,ROOT/"scripts/qualify_runtime.py","preflight",timeout=65)
-            env=dict(os.environ)
-            env.pop("YABAI_QUAL_RECOVERY",None)
-            if self.args.exercise_recovery:
-                env["YABAI_QUAL_RECOVERY"]="1"
+            env=qualification_environment(recovery=self.args.exercise_recovery)
             self.daemon=subprocess.Popen([str(BINARY),"--diagnostic","--config",
                 str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
             self.daemon_pid=self.daemon.pid
@@ -1209,8 +1206,8 @@ def main():
             archive=s.evidence.finalize(report,archive=not a.no_archive)
             if archive:
                 print(f"Evidence archive: {archive}")
-        except (OSError,ValueError,RuntimeError) as exc:
-            report["packaging_error"]=str(exc)
+        except (Exception,KeyboardInterrupt) as exc:
+            report.update(result="failed",packaging_error=str(exc) or type(exc).__name__)
             s.checkpoint()
             print(f"Evidence packaging failed; private directory retained: {out}",file=sys.stderr)
     s.guide.finish(report["result"],report.get("error"),report.get("cleanup"),report.get("packaging_error"))

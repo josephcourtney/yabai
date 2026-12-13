@@ -78,7 +78,7 @@ qualify-running:
 # Default qualification daemon uses a deliberately inert startup config.
 # The user's yabairc can register Dock hooks or launch external processes.
 run: qualify-preflight
-    ./bin/yabai --verbose --config {{quote(qualification_config)}}
+    env -u YABAI_QUAL_RECOVERY -u YABAI_QUAL_REGISTRATION -u YABAI_QUAL_STARTUP_TRACE YABAI_QUAL_NO_PROMPT=1 ./bin/yabai --verbose --config {{quote(qualification_config)}}
 
 # Explicit opt-in: execute normal user yabairc, including arbitrary hooks.
 # Not suitable for isolated regression qualification.
@@ -204,7 +204,7 @@ test-o1-portable:
     "$tmp/diag-sanitized"
 
 run-diagnostic: qualify-preflight
-    ./bin/yabai --diagnostic --config {{quote(qualification_config)}}
+    env -u YABAI_QUAL_RECOVERY -u YABAI_QUAL_REGISTRATION -u YABAI_QUAL_STARTUP_TRACE YABAI_QUAL_NO_PROMPT=1 ./bin/yabai --diagnostic --config {{quote(qualification_config)}}
 
 
 # Independent observer, explicitly launched from a qualification worktree.

@@ -247,17 +247,18 @@ def main():
             code=qualify_cycle(args.binary,args.cycle_index,args.pause,args.expected_space_id,args.test_window_ids,
                                guide=guide,args=args,evidence=evidence,report=report)
             report["result"]="passed" if code==0 else "failed"
-            return code
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,KeyboardInterrupt) as exc:
             report.update(result="failed",error=str(exc) or type(exc).__name__)
             print(f"FAIL: {exc}",file=sys.stderr)
-            return 2
+            code=2
         finally:
             try:
                 archive=evidence.finalize(report,archive=not args.no_archive)
                 print(f"Evidence: {archive or out}",file=sys.stderr)
-            except (OSError,ValueError) as exc:
+            except (Exception,KeyboardInterrupt) as exc:
                 print(f"Packaging failed: {exc}; evidence directory: {out}",file=sys.stderr)
+                code=2
+        return code
 
     try:
         spaces, windows = snapshot(args.binary)

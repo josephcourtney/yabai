@@ -246,14 +246,11 @@ def main() -> int:
                    "window_ids":sorted(observed_zen_ids(snapshot,args.space_index,args.space_id)),
                    "reconciliation":snapshot["reconciliation"],"interval":snapshot["interval"]})
         report["result"]="passed"
-        guide.emit(args.phase,"Phase passed",status="passed")
-        print(json.dumps({"result": "PASS", **next_state}, sort_keys=True))
-        return 0
+        guide.emit(args.phase,"Phase observed. Packaging evidence.",status="running")
     except (QualificationError, OSError, subprocess.SubprocessError,
             ValueError, KeyError, TypeError, RuntimeError, KeyboardInterrupt) as exc:
         report.update(result="failed",error=str(exc) or type(exc).__name__)
         print(f"FAIL: {exc}", file=sys.stderr)
-        return 1
     finally:
         # Manually operated Zen windows are not proven isolated-profile windows.
         # Do not capture their pixels by default. Explicit display/all consent
@@ -269,8 +266,14 @@ def main() -> int:
         try:
             archive=evidence.finalize(report,archive=not args.no_archive)
             print(f"Evidence: {archive or out}",file=sys.stderr)
-        except (OSError,ValueError) as exc:
+        except (Exception,KeyboardInterrupt) as exc:
+            report["result"]="failed"
             print(f"Packaging failed: {exc}; evidence directory: {out}",file=sys.stderr)
+    if report["result"]!="passed":
+        return 1
+    guide.emit(args.phase,"Phase passed",status="passed",persist=False)
+    print(json.dumps({"result": "PASS", **next_state}, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ import uuid
 from qualification_build_stamp import ROOT, BINARY, STAMP, fingerprint
 from qualification_evidence import Evidence, json_write
 from qualification_guidance import Guide, requirement, add_options
-from qualify_runtime import yabai_pids, find_scroot, process_executable, borders_pids
+from qualify_runtime import qualification_environment, yabai_pids, find_scroot, process_executable, borders_pids
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, run, json_run,
     dock_pid, space_for, scope, converge, inspect_before_action,
     verify_observations, verify_recovery_witness)
@@ -364,11 +364,7 @@ class Session:
         self.report["build"]=json.loads(STAMP.read_text())
         self.report["fixture_sha256"]=fingerprint(FIXTURE)
         self.report["driver_sha256"]=fingerprint(DRIVER)
-        env=dict(os.environ)
-        env.pop("YABAI_QUAL_RECOVERY",None)
-        env.pop("YABAI_QUAL_REGISTRATION",None)
-        if self.registration_only:
-            env["YABAI_QUAL_REGISTRATION"]="1"
+        env=qualification_environment(registration=self.registration_only)
         log=(self.out/"daemon.stderr").open("wb"); self.log_files.append(log)
         self.daemon=subprocess.Popen([str(BINARY),"--diagnostic","--config",
             str(ROOT/"scripts/qualification.yabairc")],stdout=subprocess.DEVNULL,stderr=log,env=env)
@@ -859,8 +855,8 @@ def main():
         try:
             archive=s.evidence.finalize(s.report,archive=not a.no_archive)
             if archive: print("Evidence archive:",archive,flush=True)
-        except Exception as exc:
-            s.report["packaging_error"]=str(exc)
+        except (Exception,KeyboardInterrupt) as exc:
+            s.report["packaging_error"]=str(exc) or type(exc).__name__
             s.report["result"]="failed"
             s.checkpoint()
         s.guide.finish(s.report["result"],s.report.get("error"),s.report["cleanup"],s.report.get("packaging_error"))

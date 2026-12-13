@@ -354,8 +354,8 @@ def main():
             archive=f.evidence.finalize(f.report,archive=not a.no_archive)
             if archive:
                 print(f"Evidence archive: {archive}")
-        except (OSError,ValueError) as exc:
-            f.report["packaging_error"]=str(exc)
+        except (Exception,KeyboardInterrupt) as exc:
+            f.report.update(result="failed",packaging_error=str(exc) or type(exc).__name__)
             f.checkpoint()
     f.guide.finish(f.report["result"], f.report.get("error"), f.report.get("cleanup"), f.report.get("packaging_error"))
     print(f"{f.report['result']}: {out/'report.json'}")

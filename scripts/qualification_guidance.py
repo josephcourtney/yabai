@@ -144,7 +144,7 @@ class Guide:
                     print(f"    {row['instruction']}", file=self.stream, flush=True)
 
     def finish(self,result,error=None,cleanup=None,packaging_error=None):
-        passed=result.startswith("passed")
+        passed=result.startswith("passed") and not packaging_error and (not cleanup or cleanup.get("result")=="passed")
         message="Qualification passed." if passed else "Qualification failed."
         if error:
             message+=" "+str(error)[:130]+"."
@@ -214,6 +214,6 @@ def add_options(parser):
     parser.add_argument("--progress", choices=("plain", "json", "quiet"), default="plain")
     parser.add_argument("--audible", action="store_true", help="speak readiness, countdown, phase changes and final outcome using macOS say")
     parser.add_argument("--noninteractive", action="store_true", help="no countdown; same immediate safety guards")
-    parser.add_argument("--screenshots", choices=("off", "window", "display", "all"), default="window",
-                        help="capture scope; display/all explicitly authorize broader desktop pixels")
+    parser.add_argument("--screenshots", choices=("off", "window", "display", "all"), default="off",
+                        help="off by default. Choose a scope to authorize capture. Display/all include broader desktop pixels.")
     parser.add_argument("--no-archive", action="store_true", help="retain private directory without archive")

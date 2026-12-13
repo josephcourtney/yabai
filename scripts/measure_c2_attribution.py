@@ -18,7 +18,7 @@ import sys
 import time
 
 from measure_c0_baseline import count_reply, distribution, config_snapshot, write_private
-from qualify_runtime import find_scroot, yabai_pids, process_executable
+from qualify_runtime import qualification_environment, find_scroot, yabai_pids, process_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = {
@@ -258,7 +258,7 @@ def run_block(name, root, round_index, args, report, output):
         raise RuntimeError("binary changed since build")
     # Same inert startup configuration and quiet logging on every stage.
     child = subprocess.Popen([str(binary), "--config", str(ROOT/"scripts/qualification.yabairc")],
-                             cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=qualification_environment())
     block = {"variant": name, "round": round_index+1, "status": "incomplete", "rows": []}
     report["blocks"].append(block)
     try:

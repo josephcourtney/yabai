@@ -44,7 +44,7 @@ def digest(path):
 
 
 class Evidence:
-    def __init__(self, root, helper, policy="window", *, execute=subprocess.run):
+    def __init__(self, root, helper, policy="off", *, execute=subprocess.run):
         self.root, self.helper, self.policy = Path(root), Path(helper), policy
         self.execute = execute
         self.images = []
@@ -179,6 +179,23 @@ class Evidence:
         return result
 
     def finalize(self, report, *, archive=True):
+        try:
+            self._reports(report)
+            if archive:
+                return archive_directory(self.root)
+        except (Exception, KeyboardInterrupt) as exc:
+            # Publishing the archive can fail after the original manifest was written.
+            # Refresh its report hashes without trying to publish a second time.
+            report.update(result="failed", packaging_error=str(exc) or type(exc).__name__)
+            try:
+                self._reports(report)
+            except Exception:
+                # An unsafe file or a full disk can prevent even a local manifest.
+                # Preserve the original failure for the launcher's last checkpoint.
+                pass
+            raise
+
+    def _reports(self, report):
         report["visual_evidence"] = {"policy": self.policy, "captures": self.images,
                                      "bytes": self.bytes, "timeline_dropped": self.dropped_events, "captures_dropped": self.dropped_captures,
                                      "capture_disabled_reason": self.capture_disabled_reason,
@@ -193,9 +210,6 @@ class Evidence:
         json_write(self.root/"manifest.json", {"schema": 1, "result": report.get("result"),
                    "build": report.get("build"), "files": files,
                    "privacy": "local private evidence; inspect pixels before sharing"})
-        if archive:
-            return archive_directory(self.root)
-        return None
 
 
 def display_for_window(frame, displays):

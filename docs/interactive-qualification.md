@@ -1,5 +1,7 @@
 # Local interactive qualification
 
+For current prerequisites and launcher defaults use the [December 13 operator procedure](operator-session-2026-12-13.md). Screenshot capture now defaults to off. Earlier commands and outcomes below describe their original revisions.
+
 This is a candidate integration harness, not a qualified macOS GUI capability. The existing read-only staged Zen harness remains available. All tests execute locally; no GitHub Actions, service stopping, Dock injection, SIP modifications, or normal user browser-profile changes.
 
 ## Architecture

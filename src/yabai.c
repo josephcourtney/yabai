@@ -208,6 +208,7 @@ static void parse_arguments(int argc, char **argv)
                         "    --stop-service         Stops a running instance of the service.\n"
                         "    --message, -m <msg>    Send message to a running instance of yabai.\n"
                         "    --config, -c <config>  Use the specified configuration file.\n"
+                        "    --qualification-ax-check  Check Accessibility without prompting and exit.\n"
                         "    --diagnostic          Enable passive runtime diagnostics.\n"
                         "    --ipc-profile -m ...  Report client phase timing to stderr.\n"
                         "    --verbose, -V          Output debug information to stdout.\n"
@@ -301,8 +302,21 @@ static void startup_stage(const char *stage)
     }
 }
 
+static bool startup_accessibility(void)
+{
+    const char *quiet = getenv("YABAI_QUAL_NO_PROMPT");
+    if (quiet && string_equals(quiet,"1")) return AXIsProcessTrusted();
+    return ax_privilege();
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && string_equals(argv[1],"--qualification-ax-check")) {
+        if (argc != 2) return EXIT_FAILURE;
+        bool trusted = AXIsProcessTrusted();
+        puts(trusted ? "trusted" : "unavailable");
+        return trusted ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if(argc>3 && string_equals(argv[1],"--ipc-profile") && string_equals(argv[2],"-m")) {
         cli_profile_entry=diag_now(); cli_profile_enabled=true;
         return client_send_message(argc-2,argv+2);
@@ -317,7 +331,7 @@ int main(int argc, char **argv)
     }
 
     startup_stage("accessibility_check");
-    if (!ax_privilege()) {
+    if (!startup_accessibility()) {
         require("yabai: could not access accessibility features! abort..\n");
     }
 

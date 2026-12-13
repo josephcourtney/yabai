@@ -29,6 +29,19 @@ def command(*args: str, check: bool = True, timeout: int = 30) -> subprocess.Com
     )
 
 
+def qualification_environment(*, recovery=False, registration=False):
+    """Build a fresh child environment with at most one scoped fault injection."""
+    if type(recovery) is not bool or type(registration) is not bool or (recovery and registration):
+        raise ValueError("choose at most one qualification fixture")
+    env = {k:v for k,v in os.environ.items() if not k.startswith("YABAI_QUAL_")}
+    env["YABAI_QUAL_NO_PROMPT"] = "1"
+    if recovery:
+        env["YABAI_QUAL_RECOVERY"] = "1"
+    if registration:
+        env["YABAI_QUAL_REGISTRATION"] = "1"
+    return env
+
+
 def scroot_process(command_line: str) -> bool:
     """Detect live Scroot CLI, worker, menu-bar and launchagent invocations."""
     return bool(
@@ -72,7 +85,10 @@ def borders_pids() -> list[int]:
         return []
     if result.returncode != 0:
         raise RuntimeError(f"borders process inventory failed: {result.stderr.strip()}")
-    return sorted(int(item) for item in result.stdout.split())
+    pids = sorted(int(item) for item in result.stdout.split())
+    if not pids or pids[0] <= 0:
+        raise RuntimeError("invalid borders process inventory")
+    return pids
 
 
 def process_executable(pid: int) -> Path:
@@ -114,9 +130,6 @@ def main() -> int:
 
     if not CANDIDATE.is_file() or not os.access(CANDIDATE, os.X_OK):
         failures.append(f"candidate binary missing or not executable: {CANDIDATE}")
-    else:
-        print(f"Candidate: {CANDIDATE.resolve()}")
-        print(f"Version: {command(str(CANDIDATE), '--version').stdout.strip()}")
 
     sha = command("git", "-C", str(ROOT), "rev-parse", "HEAD").stdout.strip()
     print(f"HEAD: {sha}")
@@ -124,7 +137,7 @@ def main() -> int:
     # The executable path and yabai --version alone cannot establish that
     # a binary was compiled from this checkout. Verify the post-signing
     # build stamp before accepting either preflight or running evidence.
-    if CANDIDATE.is_file():
+    if not failures:
         provenance = command(
             sys.executable, str(ROOT / "scripts" / "qualification_build_stamp.py"),
             "verify", check=False
@@ -148,6 +161,21 @@ def main() -> int:
             if expected != sha:
                 failures.append(f"HEAD does not match {args.ref}: {expected}")
 
+    # Execute the candidate only after both provenance checks succeed.
+    if not failures:
+        print(f"Candidate: {CANDIDATE.resolve()}")
+        print(f"Version: {command(str(CANDIDATE), '--version').stdout.strip()}")
+        if args.mode == "preflight":
+            try:
+                trust = command(str(CANDIDATE), "--qualification-ax-check", timeout=5, check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                failures.append(f"candidate Accessibility check unavailable ({type(exc).__name__})")
+            else:
+                if trust.returncode or trust.stdout.strip() != "trusted":
+                    failures.append("candidate Accessibility trust unavailable (nonprompting check)")
+                else:
+                    print("Candidate Accessibility: trusted")
+
     scroot = find_scroot()
     if scroot:
         failures.append("Scroot appears to be running:\n  " + "\n  ".join(scroot))
@@ -156,13 +184,21 @@ def main() -> int:
 
     pids = yabai_pids()
     if args.mode == "preflight":
+        try:
+            borders = borders_pids()
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            failures.append(f"borders inventory unavailable ({type(exc).__name__})")
+        else:
+            if borders:
+                failures.append(f"borders PID(s) {borders} prevent isolated qualification")
+            else:
+                print("Borders: no matching process")
         if pids:
             failures.append(
-                f"existing yabai PID(s) {pids}; stop the installed service "
-                "before starting the test daemon"
+                f"existing yabai PID(s) {pids} prevent isolated qualification"
             )
         else:
-            print("Yabai: no running daemon (ready to start test binary)")
+            print("Yabai: no running daemon")
     else:
         if len(pids) != 1:
             failures.append(f"expected exactly one yabai daemon, found {pids}")

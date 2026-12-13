@@ -10,6 +10,7 @@ import time
 
 from diagnostic_capture import compare, invoke, private_write
 from startup_evidence import StartupEvidence
+from qualify_runtime import qualification_environment
 from measure_c2_attribution import (ROOT, DOMAINS, command, inspect_idle, verify,
     wait_ready, check_identity, stop_child, socket_query, cli_query)
 from measure_c0_baseline import config_snapshot, count_reply, distribution, write_private
@@ -78,7 +79,7 @@ def main():
     startup = report["startup"] = {}
     child = subprocess.Popen([str(binary),"--config",str(ROOT/"scripts/qualification.yabairc")],
                              cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
-                             env={**os.environ, "YABAI_QUAL_STARTUP_TRACE":"1"})
+                             env={**qualification_environment(), "YABAI_QUAL_STARTUP_TRACE":"1"})
     capture = StartupEvidence(child.stderr)
     try:
         wait_ready(child,binary,evidence=startup)
