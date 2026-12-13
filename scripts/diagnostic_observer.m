@@ -42,7 +42,7 @@ static bool number(CFDictionaryRef d, CFStringRef k, int *out)
     return n && CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(n, kCFNumberIntType, out);
 }
 
-static void observe_cg(NSMutableDictionary *report)
+static void observe_cg(NSMutableDictionary *report, bool strict)
 {
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
         kCGWindowListExcludeDesktopElements, kCGNullWindowID);
@@ -59,6 +59,12 @@ static void observe_cg(NSMutableDictionary *report)
         if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID() ||
             !number(d,kCGWindowNumber,&wid) || !number(d,kCGWindowOwnerPID,&pid) ||
             !number(d,kCGWindowLayer,&layer)) { partial = true; continue; }
+        // A floating-point CFNumber can convert exactly to an integer.
+        // Visibility mode requires the original integer type and positive IDs.
+        if (strict && (CFNumberIsFloatType(CFDictionaryGetValue(d,kCGWindowNumber)) ||
+            CFNumberIsFloatType(CFDictionaryGetValue(d,kCGWindowOwnerPID)) ||
+            CFNumberIsFloatType(CFDictionaryGetValue(d,kCGWindowLayer)) ||
+            (!layer && (wid <= 0 || pid <= 0)))) { partial = true; continue; }
         CGRect r;
         CFDictionaryRef bounds = CFDictionaryGetValue(d, kCGWindowBounds);
         if (!bounds || CFGetTypeID(bounds) != CFDictionaryGetTypeID() ||
@@ -72,6 +78,8 @@ static void observe_cg(NSMutableDictionary *report)
     report[@"cg_incomplete"] = @(partial);
     report[@"cg_windows"] = windows;
 }
+
+#include "diagnostic_visibility.h"
 
 static void failure(NSMutableArray *errors, CFIndex index, NSString *stage, AXError status)
 {
@@ -257,14 +265,16 @@ static void observe_ax(NSMutableDictionary *report, NSArray *apps, bool trusted,
 int main(int argc, char **argv)
 {
     bool cg_only = argc == 2 && !strcmp(argv[1],"--cg-only");
-    if (argc != 1 && !cg_only) return 2;
+    bool visibility = argc == 2 && !strcmp(argv[1],"--visibility");
+    if (argc != 1 && !cg_only && !visibility) return 2;
     @autoreleasepool {
         NSMutableDictionary *report = [NSMutableDictionary dictionary];
         report[@"schema"] = @1;
         report[@"start_ns"] = @(now_ns());
         bool trusted = AXIsProcessTrusted();
         report[@"screen_capture_allowed"] = @((bool)CGPreflightScreenCaptureAccess());
-        observe_cg(report);
+        observe_cg(report,visibility);
+        if (visibility) observe_visibility(report);
         uint64_t start = now_ns();
         window_id_fn get_id = (window_id_fn)dlsym(RTLD_DEFAULT,"_AXUIElementGetWindow");
         NSArray *apps = cg_only ? nil : [[NSWorkspace sharedWorkspace] runningApplications];

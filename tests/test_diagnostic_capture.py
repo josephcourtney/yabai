@@ -324,3 +324,147 @@ def test_quoted_structure_and_numeric_limits():
     assert reply(good) == good
     with pytest.raises(ValueError, match="oversized reply integer"):
         reply(dict(good,number=10**500))
+
+
+def observed_membership():
+    from copy import deepcopy
+    start, obs = snapshot(1),observation()
+    frame = [1,2,400,200]
+    hidden = (1<<32)+9
+    model = start["snapshot"]
+    model.update(gesture=False,mission_control=False,structural_violations=0,active_space=9)
+    model["windows"] = [dict(pid=6,id=5,eligible=True,generation=3,application_generation=4,
+                             flags=1,managed_space=hidden,layout_effect={"state":2},cached_frame=frame)]
+    model["views"] = [{"sid":hidden}]
+    obs.update(cg_end_ns=3,end_ns=6)
+    obs["cg_windows"][0]["frame"] = frame
+    obs["visibility"] = dict(outcome="complete",start_ns=4,end_ns=5,visible=[9,10],
+        user_spaces=[9,10,hidden],windows=[dict(pid=6,id=5,spaces=[hidden],bounds=frame,screen=frame[:])])
+    end = deepcopy(start)
+    end["snapshot"].update(revision=2,ns=7)
+    return start,obs,end
+
+
+def test_hidden_membership_is_only_a_candidate():
+    start,obs,end = observed_membership()
+    result = m.compare(start,obs,end)
+    assert result["candidates"] == [dict(kind="on_screen_only_hidden_membership",pid=6,id=5,
+                                         generation=3,application_generation=4,sid=(1<<32)+9)]
+    assert result["membership"]=="unobservable" and result["geometry_convergence"]=="unobservable"
+    # A non-focused display can still carry a visible membership.
+    obs["visibility"]["visible"].append((1<<32)+9)
+    result = m.compare(start,obs,end)
+    assert not result["candidates"] and result["visibility"]["windows"][0]["outcome"]=="visible_membership"
+
+
+@pytest.mark.parametrize("fault", [
+    "incomplete", "unsupported", "partial", "deadline", "missing", "moved", "postdating", "clock",
+    "duplicate", "bool", "pid", "bad_frame", "shrunk", "animated", "system", "another_display",
+    "omitted", "truncated", "epoch", "revision", "mission", "gesture", "focus", "sticky", "float",
+    "minimized", "fullscreen", "ineligible", "superseded", "reused", "missing_token", "missing_app",
+    "foreign", "pending", "zero", "ambiguous", "changed_model", "unmanaged", "empty", "duplicate_space"
+])
+def test_visibility_exemptions(fault):
+    start,obs,end = observed_membership()
+    data = obs["visibility"]
+    row = data["windows"][0]
+    for snap in (start["snapshot"],end["snapshot"]):
+        w = snap["windows"][0]
+        if fault=="truncated": snap["truncated"]=True
+        if fault=="mission": snap["mission_control"]=True
+        if fault=="gesture": snap["gesture"]=True
+        if fault=="focus": snap["active_space"]=7
+        if fault=="sticky": w["flags"]=16
+        if fault=="float": w["flags"]=8
+        if fault=="minimized": w["flags"]=4
+        if fault=="fullscreen": w["flags"]=2
+        if fault=="ineligible": w["eligible"]=False
+        if fault=="missing_token": w["generation"]=0
+        if fault=="missing_app": w.pop("application_generation")
+        if fault=="foreign": w["pid"]=33
+        if fault=="pending": w["layout_effect"]["state"]=1
+        if fault=="superseded": w["layout_effect"]["state"]=5
+        if fault=="unmanaged": w["managed_space"]=0
+        if fault=="changed_model": w["managed_space"]=9
+    if fault=="incomplete": obs["cg_incomplete"]=True
+    if fault in ("unsupported","partial","deadline"): data["outcome"]=fault
+    if fault=="missing": del obs["visibility"]
+    if fault=="moved": row["screen"][0]+=100
+    if fault=="postdating": data["end_ns"]=7
+    if fault=="clock": data["start_ns"]=True
+    if fault=="duplicate": data["windows"].append(row)
+    if fault=="bool": row["spaces"]=[True]
+    if fault=="pid": row["pid"]=60
+    if fault=="bad_frame": row["screen"][3]=float("nan")
+    if fault=="shrunk": row["screen"][3]-=1.01
+    if fault=="animated": row["screen"][3]+=5
+    if fault=="system": data["user_spaces"]=[9,10]
+    if fault=="another_display": data["visible"].append(17)
+    if fault=="omitted": data["windows"]=[]
+    if fault=="epoch": end["snapshot"]["epoch"]+=1
+    if fault=="revision": end["snapshot"]["revision"]+=1
+    if fault=="reused": end["snapshot"]["windows"][0]["generation"]+=1
+    if fault=="zero": row["spaces"]=[0]
+    if fault=="empty": row["spaces"]=[]
+    if fault=="ambiguous": row["spaces"].append(11)
+    if fault=="duplicate_space": data["visible"].append(9)
+    result = m.compare(start,obs,end)
+    assert not any(r["kind"]=="on_screen_only_hidden_membership" for r in result["candidates"])
+    if fault=="shrunk":
+        assert result["visibility"]["windows"][0]["outcome"]=="possible_pip_or_transform"
+
+
+@pytest.mark.parametrize("extra", [[],["--visibility"],["--visibility","--watch"]])
+def test_visibility_routing(monkeypatch, extra, tmp_path):
+    start,obs,end = observed_membership()
+    calls = []
+    replies = iter([start,obs,end,start,obs,end])
+    class Pin:
+        def __init__(self,path):
+            self.path = str(path)
+        def run(self,*args,**kwargs):
+            calls.append((self.path,args))
+            return next(replies)
+    monkeypatch.setattr(m, "PinnedExecutable",Pin)
+    saved=[]
+    monkeypatch.setattr(m,"private_write",lambda directory,row:saved.append(row))
+    monkeypatch.setattr(m.sys,"argv",["capture","--binary","client","--observer","probe",
+                                      "--directory",str(tmp_path),*extra])
+    def watch(status, observe, query, persist, state, full, allow_candidate):
+        assert full
+        observe(False)
+        observe(True)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(m,"watchdog_probe",lambda *_:({"state":"test"},{}))
+    monkeypatch.setattr(m,"watch_cycle",watch)
+    m.main()
+    read = ("client",("-m","diagnostics","--snapshot"))
+    expected = [read,("probe",("--visibility",) if extra else ()),read]
+    if "--watch" in extra:
+        expected.extend([read,("probe",("--cg-only",)),read])
+    assert calls==expected
+
+
+@pytest.mark.parametrize("flags",[[],["--observer","fake","--management"],["--observer","fake","--incident"]])
+def test_visibility_requires_observer(monkeypatch,tmp_path,flags):
+    monkeypatch.setattr(m.sys,"argv",["capture","--binary","client","--directory",str(tmp_path),
+                                      "--visibility",*flags])
+    monkeypatch.setattr(m,"PinnedExecutable",lambda *_:pytest.fail("should refuse before pinning"))
+    with pytest.raises(SystemExit):
+        m.main()
+
+
+@pytest.mark.parametrize("case", ["missing_view", "duplicate_view", "bool_flag", "bool_revision", "bool_epoch"])
+def test_visibility_requires_typed_stable_owner(case):
+    start, obs, end = observed_membership()
+    model = end["snapshot"]
+    if case == "bool_revision":
+        start["snapshot"]["revision"] = True
+    elif case == "bool_epoch":
+        model["epoch"] = True
+    elif case == "bool_flag":
+        model["windows"][0]["flags"] = True
+    else:
+        for side in (start, end):
+            side["snapshot"]["views"] *= 0 if case == "missing_view" else 2
+    assert not m.compare(start, obs, end)["candidates"]

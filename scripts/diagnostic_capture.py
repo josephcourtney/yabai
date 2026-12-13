@@ -248,6 +248,111 @@ def compare_ax(snapshot, observed, internal, visible, result):
     result["raw_geometry"] = evidence
 
 
+def visibility_evidence(before, observed, after, visible):
+    """Compare only stable, independently observed user-Space memberships."""
+    probe = observed["visibility"]
+    status = probe["outcome"]
+    if status in ("unsupported","partial","unobservable","deadline"):
+        return {"outcome":status}, []
+
+    def valid(value, limit=2**63):
+        return type(value) is int and 0 < value < limit
+
+    def ids(values, cap):
+        if not isinstance(values,list) or not 0<len(values)<=cap or not all(valid(x) for x in values):
+            raise ValueError("invalid Space observation")
+        items = set(values)
+        if len(items)!=len(values):
+            raise ValueError("duplicate Space")
+        return items
+
+    def unique(rows):
+        result = {}
+        for row in rows:
+            if not (valid(row["pid"],2**31) and valid(row["id"],2**32)) or row["id"] in result:
+                raise ValueError("invalid window identity")
+            result[row["id"]] = row
+        return result
+
+    times = (before["ns"],observed["start_ns"],observed["cg_end_ns"],probe["start_ns"],
+             probe["end_ns"],observed["end_ns"],after["ns"])
+    if (status!="complete" or not all(valid(n,2**64) for n in times)
+            or times!=tuple(sorted(times)) or probe["end_ns"]-probe["start_ns"]>=10**9
+            or observed["cg_available"] is not True or observed["cg_incomplete"] is not False):
+        raise ValueError("incomplete visibility bracket")
+    active = ids(probe["visible"],32)
+    user = ids(probe["user_spaces"],512)
+    if not active<=user:
+        return {"outcome":"transition_or_system_space"}, []
+    for snapshot in (before, after):
+        if any(type(snapshot[k]) is not int or not 0 <= snapshot[k] < 2**64
+               for k in ("revision", "epoch")):
+            raise ValueError("invalid owner revision")
+        if (snapshot.get("gesture") is not False or snapshot.get("mission_control") is not False
+                or snapshot.get("truncated") is not False or type(snapshot.get("structural_violations")) is not int
+                or snapshot["structural_violations"]!=0 or not valid(snapshot.get("active_space"))
+                or snapshot["active_space"] not in active or snapshot["active_space"]!=before["active_space"]):
+            return {"outcome":"unobservable"}, []
+
+    if not isinstance(probe["windows"],list) or len(probe["windows"])>64:
+        raise ValueError("invalid visibility inventory")
+    sampled = unique(probe["windows"])
+    model = unique(before["windows"])
+    # Python equality aliases True and 1. Validate both endpoints even
+    # after the enclosing comparison established equal values.
+    for snapshot in (before, after):
+        views = [view["sid"] for view in snapshot["views"]]
+        if not all(valid(sid) for sid in views) or len(set(views)) != len(views):
+            raise ValueError("invalid owner views")
+        for row in unique(snapshot["windows"]).values():
+            if row["id"] in sampled and (
+                    type(row.get("eligible")) is not bool
+                    or any(type(row.get(k)) is not int for k in
+                           ("generation", "application_generation", "managed_space", "flags"))
+                    or type(row.get("layout_effect", {}).get("state")) is not int):
+                raise ValueError("invalid owner window")
+    unique([row for row in observed["cg_windows"] if row["layer"]==0])
+    if {(row["pid"],row["id"]) for row in sampled.values()}!=set(visible):
+        raise ValueError("incomplete visible set")
+    witnesses, candidates = [], []
+    for wid, row in sampled.items():
+        pid = row["pid"]
+        spaces = ids(row["spaces"],512)
+        bounds, screen = row["bounds"],row["screen"]
+        cg = visible[pid,wid]
+        if type(cg["layer"]) is not int or not frame_valid(bounds) or not frame_valid(screen):
+            raise ValueError("invalid composition geometry")
+        w = model.get(wid)
+        # A smaller composed rectangle also occurs during animations. It
+        # exempts a row from the hidden-Space test, without proving PiP.
+        smaller = any(bounds[i]-screen[i]>1 for i in (2,3))
+        if not w or w["pid"]!=pid or not all(valid(w.get(k),2**64) for k in
+                                              ("application_generation","generation")):
+            outcome = "identity_unknown"
+        elif smaller:
+            outcome = "possible_pip_or_transform"
+        elif any(abs(a-b)>1.5 for a,b in zip(bounds,screen)) or any(
+                abs(a-b)>1.5 for a,b in zip(cg["frame"],screen)):
+            outcome = "geometry_changed"
+        elif spaces & active:
+            outcome = "visible_membership"
+        elif len(spaces)!=1 or not spaces<=user:
+            outcome = "multiple_or_system_spaces"
+        # window.h flags fullscreen, minimized, floating and sticky. Only
+        # NONE and MATCH in layout_effect.h exclude an outstanding transition.
+        elif (type(w.get("flags")) is not int or not 0<=w["flags"]<2**32 or w["flags"] & 0x1e
+              or w.get("eligible") is not True or not valid(w.get("managed_space"))
+              or w["managed_space"] not in spaces or w["managed_space"] not in views
+              or w["layout_effect"]["state"] not in (0,2)):
+            outcome = "exempt_or_unconfirmed"
+        else:
+            outcome = "on_screen_only_hidden_membership"
+            candidates.append({"kind":outcome,"id":wid,"pid":pid,"sid":w["managed_space"],
+                               "generation":w["generation"],"application_generation":w["application_generation"]})
+        witnesses.append({"id":wid,"pid":pid,"outcome":outcome})
+    return {"outcome":"sampled","windows":witnesses}, candidates
+
+
 def compare(before, observed, after):
     a, b = before["snapshot"], after["snapshot"]
     # Dispatch revisions include the snapshot requests themselves. Require
@@ -265,6 +370,8 @@ def compare(before, observed, after):
     result = {"comparable": comparable, "outcome": "unobservable",
               "membership": "unobservable", "eligibility": "unobservable",
               "geometry_convergence": "unobservable", "candidates": []}
+    if "visibility" in observed:
+        result["visibility"] = {"outcome":"unobservable"}
     if not comparable or not observed["cg_available"] or observed["cg_incomplete"]:
         return result
     internal = {(w["pid"], w["id"]): w for w in a["windows"]}
@@ -293,6 +400,13 @@ def compare(before, observed, after):
     result["coverage"] = {"visible_normal": len(visible), "registered": len(internal),
                           "ax_outcome": observed.get("ax_outcome", "unobservable")}
     compare_ax(a, observed, internal, visible, result)
+    if "visibility" in observed:
+        try:
+            summary, candidates = visibility_evidence(a, observed, b, visible)
+        except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
+            summary, candidates = {"outcome":"invalid"}, []
+        result["visibility"] = summary
+        result["candidates"].extend(candidates)
     # These are witnesses, not violations: CG does not establish AX
     # eligibility or independent Space membership, nor feasible target.
     result["outcome"] = "candidates" if result["candidates"] else "no_candidates_in_scope"
@@ -439,6 +553,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--binary", type=Path, required=True)
     p.add_argument("--observer", type=Path)
+    p.add_argument("--visibility", action="store_true",
+                   help="request extra read-only Space and transform evidence on full observer samples")
     p.add_argument("--directory", type=Path, required=True)
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--incident", action="store_true", help="export current retained incident only")
@@ -448,6 +564,8 @@ def main():
     args = p.parse_args()
     if not 5 <= args.interval <= 60 or (args.watch and not args.observer):
         p.error("watch needs an observer and an interval of 5–60 seconds")
+    if args.visibility and (not args.observer or args.incident or args.management):
+        p.error("--visibility requires a full observer sample")
     binary = PinnedExecutable(args.binary)
     observer = (PinnedExecutable(args.observer)
                 if args.observer and not args.incident and not args.management else None)
@@ -458,7 +576,9 @@ def main():
     def observe(cg_only):
         before = query("--snapshot")
         try:
-            flags = ("--cg-only",) if cg_only else ()
+            flags = ("--visibility",) if args.visibility else ()
+            if cg_only:
+                flags = ("--cg-only",)
             observed = observer.run(*flags, timeout=6) if observer else None
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             observed = None
