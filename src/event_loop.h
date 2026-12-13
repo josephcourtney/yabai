@@ -69,6 +69,7 @@ enum event_type
 };
 
 #include "misc/event_queue.h"
+#include "misc/event_overload.h"
 
 #define EVENT_QUEUE_CAPACITY 16384u
 #define EVENT_QUEUE_CRITICAL_RESERVE 1024u
@@ -86,6 +87,7 @@ struct event_loop
     uint64_t rejected_ipc;
     uint64_t coalesced_motion;
     uint64_t critical_overflow;
+    struct event_overload overload;
 };
 
 bool event_loop_begin(struct event_loop *event_loop);

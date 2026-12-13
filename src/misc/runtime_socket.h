@@ -2,7 +2,7 @@
 #define YABAI_RUNTIME_SOCKET_H
 
 #include "socket_io.h"
-#include <stdio.h>
+#include "runtime_directory.h"
 
 // A single listener. Bind and chmod behind the owner directory, then
 // publish the same socket inode for old clients with a no-replace link.
@@ -34,11 +34,7 @@ static inline int ipc_publish_daemon(struct ipc_endpoint *ep, const char *direct
     if (!ipc_address(legacy,&address)) return -1;
     int n=snprintf(ep->path,sizeof ep->path,"%s/daemon.sock",directory);
     if (n<0 || (size_t)n>=sizeof ep->path || !strcmp(ep->path,legacy)) return -1;
-    if (mkdir(directory,0700)<0 && errno!=EEXIST) return -1;
-    struct stat parent;
-    if (lstat(directory,&parent) || !S_ISDIR(parent.st_mode) ||
-        parent.st_uid!=geteuid() || (parent.st_mode&07777)!=0700) return -1;
-
+    if (!runtime_directory_prepare(directory)) return -1;
     struct stat old;
     bool stale = lstat(legacy,&old)==0;
     if (stale) {

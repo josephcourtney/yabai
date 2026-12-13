@@ -500,6 +500,8 @@ static void diag_status_capture(struct diag_status *s)
     s->rejected_motion = __atomic_load_n(&g_event_loop.rejected_motion,__ATOMIC_RELAXED);
     s->rejected_ipc = __atomic_load_n(&g_event_loop.rejected_ipc,__ATOMIC_RELAXED);
     s->coalesced_motion = __atomic_load_n(&g_event_loop.coalesced_motion,__ATOMIC_RELAXED);
+    s->overload_history_available = g_event_loop.overload.word != NULL;
+    s->overload_history = g_event_loop.overload.prior;
     s->critical_overflow = __atomic_load_n(&g_event_loop.critical_overflow,__ATOMIC_RELAXED);
     s->diagnostic_tick_skipped = __atomic_load_n(&diag_tick_skipped,__ATOMIC_RELAXED);
     s->reconciliation_submitted = g_reconcile_submitted;
@@ -598,6 +600,15 @@ static void diag_status_write(FILE *rsp, const struct diag_status *s)
             s->reconciliation_partial, s->reconciliation_registration_attempts, s->reconciliation_registration_prepared,
             s->reconciliation_registration_prepare_failed, s->reconciliation_registration_prepare_stale, s->reconciliation_registered,
             s->reconciliation_registration_failed, s->reconciliation_ordinary_deferred);
+    if (!s->overload_history_available) {
+        fputs(",\"prior_critical_overflow\":null",rsp);
+    } else {
+        uint64_t prior = s->overload_history;
+        fprintf(rsp,",\"prior_critical_overflow\":{\"count\":%u",event_overload_count(prior));
+        if (event_overload_count(prior))
+            fprintf(rsp,",\"event_ordinal\":%u,\"owner\":%s",(unsigned)(prior&255),(prior&256)?"true":"false");
+        fputc('}',rsp);
+    }
     fprintf(rsp,",\"title_observations\":{\"submitted\":%llu,\"completed\":%llu,\"applied\":%llu,\"superseded\":%llu"
                 ",\"expired\":%llu,\"failed\":%llu,\"gone\":%llu,\"allocation_failed\":%llu}",
             s->title_observations_submitted, s->title_observations_completed, s->title_observations_applied,

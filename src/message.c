@@ -4056,8 +4056,7 @@ static void *message_loop_run(void *context)
 bool message_loop_begin(char *socket_path)
 {
     char directory[64];
-    int n = snprintf(directory, sizeof directory, "/private/tmp/yabai-%lu", (unsigned long)geteuid());
-    if (n < 0 || (size_t)n >= sizeof directory) return false;
+    if (!runtime_directory_path(directory,sizeof directory)) return false;
     struct ipc_endpoint endpoint;
     g_message_loop.sockfd = ipc_publish_daemon(&endpoint, directory, socket_path, 16);
     if (g_message_loop.sockfd < 0) return false;

@@ -3619,6 +3619,8 @@ static bool event_loop_try_post(struct event_loop *event_loop, enum event_type t
         // gesture/lifecycle event. This is an explicit emergency exit, not a
         // production reconciliation mechanism; recovery is a later gate.
         __atomic_add_fetch(&event_loop->critical_overflow, 1, __ATOMIC_RELAXED);
+        _Static_assert(LAYOUT_EFFECT_WAKE < 256, "overload event ordinal must fit");
+        event_overload_mark(event_loop->overload, type, diag_owner);
         _exit(EVENT_QUEUE_OVERLOAD_EXIT);
     }
 

@@ -96,19 +96,26 @@ int main(void)
 
     static const char status[] = IPC_V2_TOKEN "\0diagnostics\0--status\0";
     static const char stats[] = IPC_V2_TOKEN "\0diagnostics\0--statistics\0";
-    for (int i=0; i<2; ++i) {
+    uint64_t marker = EVENT_OVERLOAD_TAG | (UINT64_C(41)<<16) | 0x107;
+    for (int i=0; i<3; ++i) {
+        g_event_loop.overload = (struct event_overload){i ? &marker : NULL, i==2 ? marker : EVENT_OVERLOAD_TAG};
         diag_revision = UINT64_C(4294967302);
         fd = submit(i ? status : stats,i ? sizeof status : sizeof stats);
         r = take();
         assert(r->status && !r->reply && !r->report);
         __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
         message_request_execute(r);
+        g_event_loop.overload = (struct event_overload){0};
         diag_revision = 5;
         response(fd, "\"revision\":4294967302,");
         @autoreleasepool {
             NSData *data = [NSData dataWithBytes:r->reply length:r->size];
             NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
             assert([parsed[@"schema"] intValue]==1 && [parsed[@"session"] isEqual:@"session-B"]);
+            id prior = parsed[@"prior_critical_overflow"];
+            if (i==0) assert(prior==[NSNull null]);
+            if (i==1) assert(([prior isEqual:@{@"count":@0}]));
+            if (i==2) assert(([prior isEqual:@{@"count":@41,@"owner":@YES,@"event_ordinal":@7}]));
             assert([parsed[@"mouse_tap"][@"state"] isEqual:@"stopped"]);
             assert([parsed[@"qualification_recovery"][@"retired_ns"] isEqual:@0]);
         }

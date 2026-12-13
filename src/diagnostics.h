@@ -91,6 +91,8 @@ struct diag_status {
     unsigned long long rejected_ipc;
     unsigned long long coalesced_motion;
     unsigned long long critical_overflow;
+    bool overload_history_available;
+    uint64_t overload_history;
     unsigned long long diagnostic_tick_skipped;
     unsigned long long reconciliation_submitted;
     unsigned long long reconciliation_completed;

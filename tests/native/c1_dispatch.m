@@ -275,7 +275,22 @@ static void wake(void)
 }
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
+    if (argc == 3) loop.overload = event_overload_open(argv[2]);
+    if (!strcmp(argv[1], "record")) {
+        assert(loop.overload.word);
+        uint64_t prior = loop.overload.prior;
+        printf("%u %u %u\n",event_overload_count(prior),(unsigned)(prior&255),
+               (unsigned)((prior>>8)&1));
+        return 0;
+    }
+    if (!strcmp(argv[1], "contend")) {
+        assert(loop.overload.word);
+        dispatch_apply(64,dispatch_get_global_queue(0,0),^(size_t i) {
+            event_overload_mark(loop.overload,(unsigned)i,i%2);
+        });
+        return 0;
+    }
     idle = dispatch_semaphore_create(0);
     step = dispatch_semaphore_create(0);
     reserved = dispatch_semaphore_create(0);

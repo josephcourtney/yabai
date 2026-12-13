@@ -354,6 +354,9 @@ int main(int argc, char **argv)
         error("yabai: could not acquire lock-file! abort..\n");
     }
 
+    char runtime_directory[64];
+    if (runtime_directory_path(runtime_directory,sizeof runtime_directory))
+        g_event_loop.overload = event_overload_open(runtime_directory);
     startup_stage("event_loop_init");
     if (!event_loop_begin(&g_event_loop)) {
         error("yabai: could not start event loop! abort..\n");
