@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[Tart qualification](docs/tart-qualification-2026-12-13.md) covers same-Space insertion and stack clearance at daf2edf, ordinary input and paired recovery with no creation replay at 7d4878c, and FQ1–6, 9 and 12 at 24c373a. Zen recovery at 1bb3ce1 required a controlled profile and only the larger layout fit. G1 limits were unpublished. RQ3/4 remain open. The private socket client at f9eecced passed functional IPC in Tart but exceeded two Q1 p99 limits. Earlier host and guest failures stand.
+[Tart qualification](docs/tart-qualification-2026-12-13.md) records the empty-guest Q1 pass, live stack cancellation, RQ1/2 and FQ1–5, 9 and 12 at fc684fba. FQ6 was separate at 24c373a and the fresh FQ7 retirement pair used an instrumented guest build. Earlier Q1 failures stand. Zen required a controlled profile and only the larger layout fit. G1 limits were unpublished. RQ3/4 and promotion remain open.
 
 [December 13 development evidence and decision coverage](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 
@@ -227,7 +227,7 @@ Implementation candidate: provenance, bounded asynchronous observation, owner re
 
 #### FQ live harness (2026-12-10)
 
-Added an owned AppKit fixture and scoped evidence-producing runner for FQ1–5, FQ9, FQ12 and partial FQ7. FQ6 passed in a private guest adapter on 24c373a. FQ8, FQ10, FQ11 and deterministic in-flight FQ7 remain separate gates. Build and execute on macOS; implementation alone does not qualify production.
+Added an owned AppKit fixture and scoped evidence-producing runner for FQ1–5, FQ9, FQ12 and partial FQ7. FQ6 passed in a private guest adapter on 24c373a. FQ8, FQ10, FQ11 and exact-candidate in-flight FQ7 remain separate gates. Build and execute on macOS; implementation alone does not qualify production.
 
 ### R1 — Registration reliability (2026-12-11)
 

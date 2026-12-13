@@ -253,3 +253,37 @@ On a fresh standard daemon the previous daf2edf and new f9eecced CLI ran in 100 
 Within the same block and domain the new client reduced profiled preparation in 300/300 pairs (median saving 1.665 ms) and unprofiled total time in 220/300 (median saving 1.570 ms). These controls support the discovery change. They cannot assign the two Q1 outliers to a phase. A future diagnostic run should retain correlated process, client and server timings for the same slow requests, separately from unchanged Q1.
 
 Candidate JSON SHA-256 `1bd866c1c529075e1ebc7005ff6c9615e606fe1ef5619bf250a36f665eb1d9da`. Attribution JSON `9ade648fd336138cd9093b822410028812088745dbf020fc3845714ad58fdfa0`. Private evidence-13.tgz `0096a38cfa0908be21c2087b8be43a98278a5dcabae5cf60b1ee9a3b5a84d5db`. Suite identity, empty desktop and idle preflight verified after cleanup.
+
+## In-flight FQ7 control in an isolated build
+
+Disposable guest-only commit `72886e53f26661ce71e257c4b704f11c1c926ba9` based on f9eecced, ad hoc binary SHA-256 `2c746bff6cdcb15c76126cbaaba169281fe3877624bd19e7791d89117ba37638`. The private patch logs window removal, result eligibility and a requested 720 ms worker pause after successful movable, resizable AX collection with known negative minimized and fullscreen values. The owner keeps processing. No change to the result predicate, one-second deadline or development binary. The guest local, native, sanitizer, dashboard, signed suite and live IPC gates passed with the same counts as f9eecced.
+
+Each run started with a new supervised daemon and small fixed AppKit fixture on the sole inset BSP Space. Both verified automatic exclusion before unlocking the same ID. Times below use the daemon monotonic clock from job submission.
+
+| Trial | ID / token | Read held | Removed | Released | Evaluated | Result |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Live | 524 / 4294967820 | 1.076 ms | after result | 826.149 ms | 826.223 ms | current and fresh, automatic → none, tiled |
+| Retire | 530 / 4294967826 | 0.877 ms | 206.263 ms | 806.477 ms | 806.524 ms | absent and fresh, no recovery |
+
+The owner removed the retired window before release. The result was rejected within budget. A normal successor 535 / 8589935127 opened **after** evaluation and stayed managed over ten observations spanning 6.343 s (maximum gap 0.795 s). This isolates an absent target. Same-ID reuse is covered separately in the synthetic fixture. Both runs restored padding and layout. Each eight-file archive verified with no timeline loss (31 and 41 events). Final trust, suite, idle and empty desktop checks passed. Private evidence-14.tgz includes the instrumentation patch and adapters, SHA-256 `e698b1528172af1abbdf3483add6bf83bd96df0bc9d5bf437338d878fa10f61b`. This test build is excluded from promotion.
+
+## Stack cancellation and sticky intent
+
+Two regression controls failed against f9eecced in a separate guest copy. With an off-front target, repeating stack insertion left the marker active. After a successful synthetic sticky request and singleton membership, a valid in-flight recovery cleared WINDOW_STICKY. The first run stopped at unexpected membership access. A more specific check demonstrated the flag loss after the insertion fix. At a833fa2a cancellation compares leaves, preserving both stack orders and clearing the feedback pointer. At fc684fba sticky intent survives singleton observations. An initial implementation reused the floating revision and failed four C3 transfer checks. The separate sticky revision preserved their original assertions. All 119 focused F1, K1 and C3 tests passed twice, including the final refused-unstick and transfer controls in the second run. Sticky acknowledgements here are simulated.
+
+### Combined guest at fc684fbad7dc9fc52178a0c697bb879f6ed81fca
+
+Ad hoc signed daemon SHA-256 `b447e27598fb07de97db9caf87a069f978170287825aef60bff8186a208573ab`. Clean suite matched. Local 1,292 Python passes, four skips, 56 native passes, portable and sanitizer checks passed. Dashboard 483 passed separately. Preflight, identity, smoke, 12 live IPC checks and visibility export passed. Single guest display, two-point temporary inset for UI runs, screenshot capture off.
+
+* RQ1 suppressed and recovered ID 542 in 1,008.264 ms. RQ2 recovered 552 in 1,232.008 ms with recording off. Each used one suppressed event. After RQ1 the pair 537/542 swapped and warped back, then stacked. The marker for front 537 had CG ID 544. The marker requested on 542 had CG ID 545 with 537 still front. Both matched the daemon PID and raw area and both repeated commands cleared the marker and insertion state. Both windows retained AX frame [2,33,1436,784]. Same-stack warp refused with exit 1 and preserved both frames.
+* FQ1–5, 9 and 12 passed. FQ7 destroy and recreate remained partial on this build. All three eight-file archives verified with 37, 36 and 160 events respectively, no losses, successful cleanup and zero padding restored.
+* Diagnostic foundation smoke measured 120 requests per profile for off, minimal, standard and trace. Workloads matched, no structural violations, configuration unchanged. This is preliminary Q2 screening.
+* Q1 guest comparison **passed** with the same pinned C0 JSON and unchanged budgets. The raw records reproduced zero violations including CPU and RSS. Query blocks lasted 30.187, 29.680 and 29.407 s. Requested cadence was not sustained. Standard recording in the same session verified before and after. One empty guest comparison cannot close host or populated-workspace performance. Neither fix targets timing, so this run cannot explain the earlier tails.
+
+| Repeat | Displays p50 / p95 / p99 ms | Spaces p50 / p95 / p99 ms | Windows p50 / p95 / p99 ms |
+| --- | --- | --- | --- |
+| 1 | 6.205 / 7.733 / 23.594 | 6.511 / 7.978 / 8.757 | 6.705 / 8.492 / 34.395 |
+| 2 | 6.807 / 8.630 / 10.179 | 7.200 / 8.546 / 11.759 | 7.273 / 9.172 / 12.845 |
+| 3 | 6.486 / 7.813 / 7.890 | 6.462 / 8.109 / 9.191 | 6.496 / 8.005 / 9.402 |
+
+Candidate JSON SHA-256 `b731d6dd0fe63bdd480f2432e3e5d7479cd68a3e5a30cb4cc8c2d25d31f4d2ee`. Private evidence-15.tgz `20aa6c266cd4ea34417cbedbcb76acb0d816508232f8258677d32610434f98f1` includes the failed and corrected focused controls.
