@@ -2917,12 +2917,16 @@ static EVENT_HANDLER(DOCK_DID_RESTART)
     event_signal_push(SIGNAL_DOCK_DID_RESTART, NULL);
 }
 
-// Menu notifications carry a retained observer identity and PID, not a
-// mutable application pointer. Closing a menu never restores stale settings.
-static void event_loop_menu_update(void *context, int pid, bool opened)
+// Menu subscriptions are optional. Counting opens without a working
+// close subscription would suppress focus-follows-mouse until app exit.
+static void event_loop_menu_update(void *context, bool opened)
 {
-    struct application *app = window_manager_find_application(&g_window_manager, pid);
-    if (app && app->observer_ref == (AXObserverRef)context) {
+    if (!context) return;
+    const unsigned pair = (1u << AX_APPLICATION_WINDOW_MENU_OPENED_INDEX) |
+                          (1u << AX_APPLICATION_WINDOW_MENU_CLOSED_INDEX);
+    table_for (struct application *app, g_window_manager.application, {
+        if (app->observer_ref != (AXObserverRef)context || !app->is_observing ||
+            (app->notification & pair) != pair) continue;
         if (opened && app->open_menus < UINT32_MAX) {
             ++app->open_menus;
             ++open_menu_count;
@@ -2930,18 +2934,18 @@ static void event_loop_menu_update(void *context, int pid, bool opened)
             --app->open_menus;
             --open_menu_count;
         }
-    }
-    if (context) CFRelease(context);
+    })
+    CFRelease(context);
 }
 
 static EVENT_HANDLER(MENU_OPENED)
 {
-    event_loop_menu_update(context, param1, true);
+    event_loop_menu_update(context, true);
 }
 
 static EVENT_HANDLER(MENU_CLOSED)
 {
-    event_loop_menu_update(context, param1, false);
+    event_loop_menu_update(context, false);
 }
 
 static EVENT_HANDLER(MENU_BAR_HIDDEN_CHANGED)

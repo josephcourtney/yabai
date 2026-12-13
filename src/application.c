@@ -23,13 +23,11 @@ static OBSERVER_CALLBACK(application_notification_handler)
         uint32_t wid=ax_window_id(element);
         if (wid) event_loop_post(&g_event_loop, WINDOW_TITLE_CHANGED, (void *)CFRetain(element), (int)wid);
     } else if (CFEqual(notification, kAXMenuOpenedNotification)) {
-        pid_t pid;
-        if (AXUIElementGetPid(element, &pid) == kAXErrorSuccess)
-            event_loop_post(&g_event_loop, MENU_OPENED, (void *)CFRetain(observer), pid);
+        event_loop_post(&g_event_loop, MENU_OPENED, (void *)CFRetain(observer), 0);
     } else if (CFEqual(notification, kAXMenuClosedNotification)) {
-        pid_t pid;
-        if (AXUIElementGetPid(element, &pid) == kAXErrorSuccess)
-            event_loop_post(&g_event_loop, MENU_CLOSED, (void *)CFRetain(observer), pid);
+        // The closing menu element may already be invalid. The retained
+        // observer identifies the application generation for both events.
+        event_loop_post(&g_event_loop, MENU_CLOSED, (void *)CFRetain(observer), 0);
     } else if (CFEqual(notification, kAXWindowMiniaturizedNotification)) {
         event_loop_post(&g_event_loop, WINDOW_MINIMIZED, context, 0);
     } else if (CFEqual(notification, kAXWindowDeminiaturizedNotification)) {
