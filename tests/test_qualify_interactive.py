@@ -270,7 +270,13 @@ def test_drag_and_mouse_fallback_require_independent_system_wide_ax_hit():
     assert "depth<24" in ax
     assert "ax_hit_matches(b,pid,wid,win_element)" in drag
     assert drag.count("ax_hit_matches(a,pid,wid,tab_element)") == 2
-    assert drag.rindex("ax_hit_matches(a,pid,wid,tab_element)")<drag.index("mouse(kCGEventLeftMouseDown,a)")
+    assert drag.rindex("ax_hit_matches(a,pid,wid,tab_element)")<drag.index("press_left(a)")
+    press=c.split("static CGEventRef press_left(",1)[1].split("static bool release_left(",1)[0]
+    assert press.index("kCGEventLeftMouseUp")<press.index("mouse(kCGEventLeftMouseDown,p)")
+    assert drag.index("pointer_at(a)")<drag.index("press_left(a)")
+    assert drag.index("pointer_at(b)")<drag.index("release_left(up,last)")
+    assert "return " not in drag.split("if(!up) return false;",1)[1].split("release_left(up,last)",1)[0]
+    assert "up&&release_left(up,p)" in select
     assert select.count("ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)") == 2
 
 def test_recovery_witness_matches_exact_fixture_and_periodic_path():

@@ -706,6 +706,33 @@ static bool mouse(CGEventType type,CGPoint p) {
     CGEventRef e=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
     if(!e) return false; CGEventPost(kCGHIDEventTap,e); CFRelease(e); return true;
 }
+// Reserve a release before pressing. No early exit from an active drag
+// may leave the button down, including allocation failure or interruption.
+static CGEventRef press_left(CGPoint p) {
+    CGEventRef up=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseUp,p,kCGMouseButtonLeft);
+    if(!up) return NULL;
+    if(interrupted||!mouse(kCGEventLeftMouseDown,p)) { CFRelease(up); return NULL; }
+    return up;
+}
+static bool release_left(CGEventRef reserved,CGPoint p) {
+    bool fresh=mouse(kCGEventLeftMouseUp,p);
+    if(!fresh) {
+        CGEventSetLocation(reserved,p);
+        CGEventPost(kCGHIDEventTap,reserved);
+        fprintf(stderr,"mouse: emergency release posted; trial invalid\n");
+    }
+    CFRelease(reserved);
+    return fresh;
+}
+static bool pointer_at(CGPoint target) {
+    CGEventRef ev=CGEventCreate(NULL);
+    if(!ev) return false;
+    CGPoint actual=CGEventGetLocation(ev);
+    CFRelease(ev);
+    bool ok=hypot(actual.x-target.x,actual.y-target.y)<=1.0;
+    fprintf(stderr,"drag: pointer=(%.2f,%.2f) matched=%d\n",actual.x,actual.y,(int)ok);
+    return ok;
+}
 static bool drag(pid_t pid,uint32_t wid,AXUIElementRef app,AXUIElementRef tab_element,AXUIElementRef win_element,CGRect tab,CGRect win) {
     CGPoint a=CGPointMake(CGRectGetMidX(tab),CGRectGetMidY(tab));
     // Leave the tab strip, but stay in the verified fixture's own window.
@@ -721,20 +748,28 @@ static bool drag(pid_t pid,uint32_t wid,AXUIElementRef app,AXUIElementRef tab_el
     if(!point_owned(a,pid,wid)||!point_owned(b,pid,wid) ||
        !ax_hit_matches(a,pid,wid,tab_element)||!ax_hit_matches(b,pid,wid,win_element)) return false;
     if(!mouse(kCGEventMouseMoved,a)) return false;
+    usleep(100000);
     // Hover may reveal a different overlay or change the focused element.
-    if(interrupted || !front(pid) || focused(app)!=wid ||
+    if(interrupted || !pointer_at(a) || !front(pid) || focused(app)!=wid ||
        !point_owned(a,pid,wid)||!ax_hit_matches(a,pid,wid,tab_element)) return false;
-    if(!mouse(kCGEventLeftMouseDown,a)) return false;
+    CGEventRef up=press_left(a);
+    if(!up) return false;
+    usleep(120000);
     CGPoint last=a; bool ok=true;
     for(int i=1;i<=32;++i) {
         if(interrupted||!front(pid)) { ok=false; break; }
+        // Begin within the tab before crossing into the page. A linear
+        // first step previously jumped almost 30 points on the guest.
         double t=(double)i/32;
+        t=t*t*(3-2*t);
         CGPoint p=CGPointMake(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
         if(!mouse(kCGEventLeftMouseDragged,p)) { ok=false; break; }
         last=p; usleep(18000);
     }
-    bool released=mouse(kCGEventLeftMouseUp,last);
-    return ok&&released;
+    if(ok&&!interrupted) usleep(100000);
+    bool reached=ok&&!interrupted&&front(pid)&&pointer_at(b);
+    bool released=release_left(up,last);
+    return reached&&released&&!interrupted;
 }
 // Independent navigation stimulus: one standard macOS Mission Control shortcut.
 // Do not use the candidate's private gesture path or post multiple transitions.
@@ -908,9 +943,9 @@ int main(int argc,char **argv) {
                             fprintf(stderr,"select: guarded mouse fallback\n");
                             ok=point_owned(p,pid,wid)&&ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)&&
                                mouse(kCGEventMouseMoved,p)&&!interrupted&&front(pid)&&focused(app)==wid&&
-                               point_owned(p,pid,wid)&&ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab)&&
-                               mouse(kCGEventLeftMouseDown,p);
-                            if(ok) ok=mouse(kCGEventLeftMouseUp,p);
+                               point_owned(p,pid,wid)&&ax_hit_matches(p,pid,wid,(__bridge AXUIElementRef)tab);
+                            CGEventRef up=ok?press_left(p):NULL;
+                            ok=up&&release_left(up,p)&&!interrupted;
                         }
                     }
                 }
