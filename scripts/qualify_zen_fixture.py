@@ -15,7 +15,7 @@ import time
 import uuid
 
 from qualify_interactive import (DRIVER, CAPTURE, Refused, Pending, converge, json_run,
-                                 create_profile, validate_executable, dock_pid, write_json)
+                                 add_zen_options, create_profile, validate_executable, dock_pid, write_json)
 from qualify_runtime import yabai_pids, find_scroot, process_executable, borders_pids
 from qualification_guidance import permission, Guide, Requirement, State, add_options, requirement
 from qualification_evidence import Evidence, digest, valid_rect
@@ -233,7 +233,8 @@ class Fixture:
         self.target=prepared["display_id"]
         self.topology=prepared["topology"]
         self.root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-only-"))
-        profile,self.pages=create_profile(self.root,uuid.uuid4().hex[:12])
+        profile,self.pages=create_profile(
+            self.root,uuid.uuid4().hex[:12],disable_split_drop=self.args.disable_split_drop,report=self.report)
         if not all(r.ready for r in self.ready()) or self.report["last_preparation"]["topology"]!=self.topology:
             raise Refused("desktop changed before fixture launch")
         self.guide.emit("launch","Launching isolated Zen. Leave keyboard and mouse untouched.",status="running")
@@ -314,7 +315,7 @@ class Fixture:
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
+    add_zen_options(p)
     p.add_argument("--display-id",type=int,help="exact CG display ID; required when multiple displays are active")
     p.add_argument("--tab-backend",choices=("menu","keyboard"),default="menu")
     p.add_argument("--allow-ui",action="store_true")

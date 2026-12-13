@@ -428,3 +428,24 @@ def test_navigation_refusal_records_predicates_without_raw_value_or_return():
     for runner in ("qualify_interactive.py","qualify_zen_fixture.py"):
         assert "navigation_witnesses" in (ROOT/"scripts"/runner).read_text()
     assert "ordinary_admission_before_navigation" in (ROOT/"scripts/qualify_interactive.py").read_text()
+
+
+@pytest.mark.parametrize("flags", [[], ["--disable-split-drop"]])
+def test_zen_split_drop_is_profile_only_and_recorded(tmp_path, flags):
+    import argparse
+    import json
+
+    parser=argparse.ArgumentParser()
+    q.add_zen_options(parser)
+    args=parser.parse_args(flags)
+    report={}
+    profile,_=q.create_profile(tmp_path,"nonce",disable_split_drop=args.disable_split_drop,report=report)
+    policy=report["fixture_profile_policy"]
+    key="zen.splitView.enable-tab-drop"
+    if flags:
+        assert policy[key] is False
+    else:
+        assert key not in policy
+    assert "browser.tabs.allowTabDetach" not in policy
+    assert (profile/"user.js").read_text().splitlines()==[
+        f"user_pref({json.dumps(k)}, {json.dumps(v)});" for k,v in policy.items()]

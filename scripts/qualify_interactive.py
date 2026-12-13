@@ -312,7 +312,13 @@ def validate_executable(bundle):
     return binary
 
 
-def create_profile(root, nonce):
+def add_zen_options(parser):
+    parser.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
+    parser.add_argument("--disable-split-drop",action="store_true",
+                        help="disable Zen split-view tab drops only in the disposable test profile")
+
+
+def create_profile(root, nonce, *, disable_split_drop=False, report=None):
     profile=root/"profile"
     profile.mkdir(mode=0o700)
     # A disposable profile; never copy or modify the user's normal browser profile.
@@ -331,8 +337,12 @@ def create_profile(root, nonce):
         "datareporting.policy.dataSubmissionEnabled":False,
         "toolkit.telemetry.enabled":False,
     }
+    if disable_split_drop:
+        prefs["zen.splitView.enable-tab-drop"]=False
     (profile/"user.js").write_text("".join(
         f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k,v in prefs.items()))
+    if report is not None:
+        report["fixture_profile_policy"]=prefs
     pages={}
     for name in ("base","ordinary","detach1","detach2","title-final"):
         title=f"yabai-qual-{nonce}-{name}"
@@ -599,7 +609,8 @@ class Session:
         self.focus_space(source["index"],source["id"],SOURCE_LABEL)
         self.capture("pre-launch")
         self.fixture_root=Path(tempfile.mkdtemp(prefix="yabai-zen-fixture-"))
-        profile,self.pages=create_profile(self.fixture_root,uuid.uuid4().hex[:12])
+        profile,self.pages=create_profile(
+            self.fixture_root,uuid.uuid4().hex[:12],disable_split_drop=self.args.disable_split_drop,report=self.report)
         # No remote forwarding, no existing profile, no killall or name-based cleanup.
         self.identity()
         source=self.source(self.spaces())
@@ -612,8 +623,6 @@ class Session:
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.report["fixture_pid"]=self.browser.pid
         self.report["fixture_root"]=str(self.fixture_root)
-        self.report["fixture_profile_policy"]={"zen.welcome-screen.seen":True,
-                                               "browser.aboutwelcome.enabled":False}
         self.checkpoint()
 
     def focus_space(self,index,sid,label,*,cleanup=False):
@@ -1136,7 +1145,7 @@ def main():
     p.add_argument("--space-id",type=int,required=True)
     p.add_argument("--return-index",type=int)
     p.add_argument("--return-id",type=int)
-    p.add_argument("--zen-app",type=Path,default=Path("/Applications/Zen.app"))
+    add_zen_options(p)
     p.add_argument("--output",type=Path,required=True,help="fresh private report directory")
     p.add_argument("--focus-backend",choices=("keyboard","yabai","preselected"),default="keyboard",
                    help="keyboard: adjacent Ctrl-arrow shortcuts on one display; yabai: explicit candidate focus test; preselected: no navigation")
