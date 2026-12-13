@@ -3743,6 +3743,7 @@ struct message_request {
     unsigned references;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
+    struct diag_report *report;
     char *body;
     char *reply;
     size_t size, capacity;
@@ -3794,6 +3795,7 @@ static void message_request_release(struct message_request *r)
     if (r->completed) dispatch_release(r->completed);
     free(r->snapshot);
     free(r->history);
+    free(r->report);
     free(r->reply);
     free(r->body);
     free(r);
@@ -3812,6 +3814,7 @@ static void message_format_reply(struct message_request *r)
     if (!rsp) { r->failure = FAILURE_MESSAGE "reply allocation failed\n"; return; }
     if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
+    else if (r->report) diag_report_write(rsp,r->report);
     else handle_message(rsp, r->body + r->prefix);
     if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
     if (fclose(rsp) != 0) r->overflow = true;
@@ -3832,6 +3835,9 @@ void message_request_execute(void *context)
     if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else if (r->report) {
+        diag_own_request = true;
+        diag_report_capture(r->report);
     } else if (r->history) {
         diag_own_request = true;
         diag_history_capture(r->history);
@@ -3904,6 +3910,18 @@ static void message_serve(int fd)
                 message_send_failure(fd, FAILURE_MESSAGE "snapshot allocation failed\n", framed);
                 goto done;
             }
+        } else if ((token_equals(command,"--check") && (!token_is_valid(arg) ||
+                    ((token_equals(arg,"all") || token_equals(arg,"structural")) &&
+                     !token_is_valid(get_token(&parser))))) ||
+                   (!token_is_valid(arg) && (token_equals(command,"--incident") ||
+                                             token_equals(command,"--registration-history")))) {
+            enum diag_report_kind kind = token_equals(command,"--incident") ? DIAG_REPORT_INCIDENT :
+                token_equals(command,"--check") ? DIAG_REPORT_CHECK : DIAG_REPORT_REGISTRATION;
+            r->report = diag_report_allocate(kind);
+            if (!r->report) {
+                message_send_failure(fd, FAILURE_MESSAGE "diagnostic allocation failed\n", framed);
+                goto done;
+            }
         } else if (management || token_equals(command, "--history")) {
             bool resume = token_is_valid(arg);
             uint64_t after = 0;
@@ -3936,7 +3954,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->snapshot || r->history) && !r->failure) message_format_reply(r);
+    if ((r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

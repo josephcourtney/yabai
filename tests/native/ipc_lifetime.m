@@ -99,7 +99,9 @@ int main(void)
         diag_set_level(i ? DIAG_STANDARD : DIAG_OFF);
         uint64_t before = diag_history.sequence;
         fd = submit(check, sizeof check);
-        message_request_execute(take());
+        r = take();
+        assert(r->report && r->report->kind==DIAG_REPORT_CHECK);
+        message_request_execute(r);
         response(fd, "\"structural\":\"pass\"");
         assert(diag_history.sequence == before + i);
     }
@@ -126,9 +128,39 @@ int main(void)
     response(fd, "event queue overloaded");
     assert(!message_outstanding);
 
+    static const char registration[] = IPC_V2_TOKEN "\0diagnostics\0--registration-history\0";
+    static const char incident[] = IPC_V2_TOKEN "\0diagnostics\0--incident\0";
+    static const char malformed[] = IPC_V2_TOKEN "\0diagnostics\0--check\0all\0extra\0";
+    fd = submit(malformed,sizeof malformed);
+    r = take();
+    assert(!r->report);
+    message_request_execute(r);
+    response(fd,"too many diagnostic arguments");
+    fd = submit(incident,sizeof incident);
+    r = take();
+    assert(r->report && r->report->kind==DIAG_REPORT_INCIDENT);
+    message_request_execute(r);
+    response(fd,"no incident");
+    assert(diag_mark());
+    fd = submit(incident,sizeof incident);
+    r = take();
+    assert(r->report && r->report->kind==DIAG_REPORT_INCIDENT);
+    message_request_execute(r);
+    memset(&diag_incident,0,sizeof diag_incident);
+    memset(&diag_mark_snapshot,0,sizeof diag_mark_snapshot);
+    response(fd,"\"id\":2,\"complete\":false");
+    r1_note(&registration_recovery,(struct r1_key){42,99,7},11,12,R1_MISSING,0,13);
+    fd = submit(registration,sizeof registration);
+    r = take();
+    assert(r->report && r->report->kind==DIAG_REPORT_REGISTRATION);
+    message_request_execute(r);
+    memset(&registration_recovery,0,sizeof registration_recovery);
+    response(fd,"\"pid\":42,\"id\":99");
+    assert(!message_outstanding);
     struct message_request *late[4];
     for (int i = 0; i < 4; ++i) {
-        fd = submit(snapshot, sizeof snapshot);
+        fd = i == 0 ? submit(check,sizeof check) : i == 1 ? submit(incident,sizeof incident) :
+             i == 2 ? submit(registration,sizeof registration) : submit(snapshot,sizeof snapshot);
         late[i] = take();
         response(fd, "request timed out");
     }

@@ -339,27 +339,75 @@ static void diag_init(void)
     });
     dispatch_resume(timer);
 }
-// Cached inventory only: no AX calls or operational scheduling.
-static void r1_print(FILE *rsp,bool history)
+// Report storage is request-owned. Resolve live registrations on the owner.
+// Workers only read copied values, including freshness and incident completion.
+struct diag_report {
+    enum diag_report_kind kind;
+    char session[sizeof diag_session];
+    bool enabled, fresh;
+    struct diag_snapshot snapshot;
+    union { struct r1_state registration; struct diag_incident incident; };
+};
+
+static struct diag_report *diag_report_allocate(enum diag_report_kind kind)
 {
-    struct r1_state *s=&registration_recovery;
-    unsigned missing=0,confirmed=0;
+    struct diag_report *r=malloc(sizeof *r);
+    if (r) r->kind=kind;
+    return r;
+}
+
+static void diag_report_capture(struct diag_report *r)
+{
+    memcpy(r->session,diag_session,sizeof r->session);
+    if (r->kind == DIAG_REPORT_INCIDENT) {
+        diag_incident_tick(&diag_incident,diag_now());
+        r->incident=diag_incident;
+        if (r->incident.id) r->snapshot=diag_mark_snapshot;
+        return;
+    }
+    if (r->kind == DIAG_REPORT_CHECK) {
+        diag_capture(&r->snapshot);
+        diag_record(DIAG_CHECK,1,0,0,0,0,r->snapshot.violations?1:r->snapshot.truncated?-1:0);
+        if (r->snapshot.violations && diag_level()) diag_mark();
+    }
+    struct r1_state *s=&r->registration;
+    const struct r1_state *live=&registration_recovery;
+    s->complete=live->complete;
+    s->scan=live->scan;
+    s->scan_ns=live->scan_ns;
+    s->dropped=live->dropped;
+    s->unadmitted=live->unadmitted;
+    s->seq=live->seq;
+    s->overwritten=live->overwritten;
+    if (r->kind==DIAG_REPORT_REGISTRATION) memcpy(s->events,live->events,sizeof s->events);
     uint64_t now=diag_now();
-    bool fresh=g_window_reconciliation_enabled && s->complete && s->scan_ns && s->scan_epoch==diag_epoch &&
-        !g_mission_control_mode &&
-        now>=s->scan_ns && now-s->scan_ns <
+    r->enabled=g_window_reconciliation_enabled;
+    r->fresh=r->enabled && s->complete && s->scan_ns && live->scan_epoch==diag_epoch &&
+        !g_mission_control_mode && now>=s->scan_ns && now-s->scan_ns <
         (uint64_t)g_window_reconciliation_interval_ms*NSEC_PER_MSEC+2*R1_SECOND;
+    for (unsigned j=0;j<R1_CAP;++j) {
+        const struct r1_candidate *c=&live->candidates[j];
+        s->candidates[j].seen=0;
+        if (!c->seen || c->seen!=s->scan || window_manager_find_window(&g_window_manager,c->key.wid)) continue;
+        struct application *app=window_manager_find_application(&g_window_manager,c->key.pid);
+        if (app && app->reconcile_generation==c->key.generation) s->candidates[j]=*c;
+    }
+}
+
+static void r1_print(FILE *rsp,const struct diag_report *r)
+{
+    const struct r1_state *s=&r->registration;
+    bool fresh=r->fresh;
+    unsigned missing=0,confirmed=0;
     fprintf(rsp,"{\"scope\":\"visible_normal_root_admitted\",\"enabled\":%s,\"fresh\":%s,"
         "\"scan_complete\":%s,\"scan\":%llu,\"scan_ns\":%llu,\"dropped\":%llu,"
         "\"unadmitted_cg_windows\":%u,\"candidates\":[",
-        g_window_reconciliation_enabled?"true":"false",fresh?"true":"false",s->complete?"true":"false",
+        r->enabled?"true":"false",fresh?"true":"false",s->complete?"true":"false",
         (unsigned long long)s->scan,(unsigned long long)s->scan_ns,
         (unsigned long long)s->dropped,s->unadmitted);
     for(unsigned j=0;j<R1_CAP;++j) {
-        struct r1_candidate *c=&s->candidates[j];
-        if(!c->seen || c->seen!=s->scan || window_manager_find_window(&g_window_manager,c->key.wid)) continue;
-        struct application *app=window_manager_find_application(&g_window_manager,c->key.pid);
-        if(!app || app->reconcile_generation!=c->key.generation) continue;
+        const struct r1_candidate *c=&s->candidates[j];
+        if (!c->seen) continue;
         if(c->ax_found) ++confirmed;
         fprintf(rsp,"%s{\"pid\":%d,\"id\":%u,\"application_generation\":%llu,"
             "\"sid\":%llu,\"first_ns\":%llu,\"retry_after_ns\":%llu,\"failures\":%u,"
@@ -372,11 +420,11 @@ static void r1_print(FILE *rsp,bool history)
         "\"history_sequence\":%llu,\"history_overwritten\":%llu",missing,confirmed,
         !fresh?"unobservable":confirmed?"ax_inventory_gap":missing?"candidate_gap":"no_candidate_gap",
         (unsigned long long)s->seq,(unsigned long long)s->overwritten);
-    if(history) {
+    if(r->kind==DIAG_REPORT_REGISTRATION) {
         fputs(",\"events\":[",rsp);
         uint64_t first=s->seq>R1_HISTORY?s->seq-R1_HISTORY+1:1;
-        for(uint64_t n=first;n<=s->seq;++n) {
-            struct r1_event *e=&s->events[(n-1)%R1_HISTORY];
+        for(uint64_t n=first;n && n<=s->seq;++n) {
+            const struct r1_event *e=&s->events[(n-1)%R1_HISTORY];
             fprintf(rsp,"%s{\"seq\":%llu,\"ns\":%llu,\"pid\":%d,\"id\":%u,"
                 "\"application_generation\":%llu,\"sid\":%llu,\"reason\":\"%s\","
                 "\"ax_status\":%d,\"detail\":%u}",n==first?"":",",
@@ -387,6 +435,40 @@ static void r1_print(FILE *rsp,bool history)
         fputc(']',rsp);
     }
     fputc('}',rsp);
+}
+
+static void diag_report_write(FILE *rsp, const struct diag_report *r)
+{
+    if (r->kind==DIAG_REPORT_CHECK) {
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"structural\":\"%s\",\"independent\":\"unobservable\",\"snapshot\":",r->session,
+            r->snapshot.violations?"structural_violation":r->snapshot.truncated?"unobservable":"pass");
+        diag_print_snapshot(rsp,&r->snapshot);
+        fputs(",\"registration\":",rsp); r1_print(rsp,r);
+        fputs("}\n",rsp); return;
+    } else if (r->kind==DIAG_REPORT_INCIDENT) {
+        if(!r->incident.id) { daemon_fail(rsp,"no incident\n"); return; }
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"id\":%llu,\"complete\":%s,\"pre_lost\":%llu,\"post_lost\":%llu,\"snapshot\":",
+            r->session,(unsigned long long)r->incident.id,r->incident.complete?"true":"false",
+            (unsigned long long)r->incident.pre_lost,(unsigned long long)r->incident.post_lost);
+        diag_print_snapshot(rsp,&r->snapshot);
+        fputs(",\"pre\":[",rsp);
+        for(unsigned i=0;i<r->incident.pre_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&r->incident.pre[i]); }
+        fputs("],\"post\":[",rsp);
+        for(unsigned i=0;i<r->incident.post_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&r->incident.post[i]); }
+        fputs("]}\n",rsp); return;
+    } else {
+        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"registration\":",r->session);
+        r1_print(rsp,r); fputs("}\n",rsp); return;
+    }
+}
+
+static void diag_report_direct(FILE *rsp, enum diag_report_kind kind)
+{
+    struct diag_report *r=diag_report_allocate(kind);
+    if (!r) { daemon_fail(rsp,"diagnostic allocation failed\n"); return; }
+    diag_report_capture(r);
+    diag_report_write(rsp,r);
+    free(r);
 }
 
 static void diag_command(FILE *rsp,char *message)
@@ -472,14 +554,7 @@ static void diag_command(FILE *rsp,char *message)
         if(token_is_valid(arg)&&!token_equals(arg,"all")&&!token_equals(arg,"structural")) {
             daemon_fail(rsp,"only structural checks implemented\n"); return;
         }
-        diag_capture(&diag_snapshot);
-        diag_record(DIAG_CHECK,1,0,0,0,0,diag_snapshot.violations?1:diag_snapshot.truncated?-1:0);
-        if(diag_snapshot.violations && diag_level()) diag_mark();
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"structural\":\"%s\",\"independent\":\"unobservable\",\"snapshot\":",diag_session,
-            diag_snapshot.violations?"structural_violation":diag_snapshot.truncated?"unobservable":"pass");
-        diag_print_snapshot(rsp,&diag_snapshot);
-        fputs(",\"registration\":",rsp); r1_print(rsp,false);
-        fputs("}\n",rsp); return;
+        diag_report_direct(rsp,DIAG_REPORT_CHECK); return;
     } else if(token_is_valid(arg)) { daemon_fail(rsp,"unexpected diagnostic argument\n"); return; }
     else if(token_equals(cmd,"--snapshot")) {
         diag_capture(&diag_snapshot);
@@ -493,20 +568,9 @@ static void diag_command(FILE *rsp,char *message)
         if(diag_incident.active) { daemon_fail(rsp,"incident still collecting\n"); return; }
         memset(&diag_incident,0,sizeof diag_incident); memset(&diag_mark_snapshot,0,sizeof diag_mark_snapshot);
     } else if(token_equals(cmd,"--incident")) {
-        diag_incident_tick(&diag_incident,diag_now());
-        if(!diag_incident.id) { daemon_fail(rsp,"no incident\n"); return; }
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"id\":%llu,\"complete\":%s,\"pre_lost\":%llu,\"post_lost\":%llu,\"snapshot\":",
-            diag_session,(unsigned long long)diag_incident.id,diag_incident.complete?"true":"false",
-            (unsigned long long)diag_incident.pre_lost,(unsigned long long)diag_incident.post_lost);
-        diag_print_snapshot(rsp,&diag_mark_snapshot);
-        fputs(",\"pre\":[",rsp);
-        for(unsigned i=0;i<diag_incident.pre_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&diag_incident.pre[i]); }
-        fputs("],\"post\":[",rsp);
-        for(unsigned i=0;i<diag_incident.post_count;++i) { if(i) fputc(',',rsp); diag_print_record(rsp,&diag_incident.post[i]); }
-        fputs("]}\n",rsp); return;
+        diag_report_direct(rsp,DIAG_REPORT_INCIDENT); return;
     } else if(token_equals(cmd,"--registration-history")) {
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"registration\":",diag_session);
-        r1_print(rsp,true); fputs("}\n",rsp); return;
+        diag_report_direct(rsp,DIAG_REPORT_REGISTRATION); return;
     } else if(!token_equals(cmd,"--status")&&!token_equals(cmd,"--statistics")) {
         daemon_fail(rsp,"unknown diagnostics command\n"); return;
     }

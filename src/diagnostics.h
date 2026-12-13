@@ -71,6 +71,11 @@ struct diag_history_reply {
 };
 static void diag_history_capture(struct diag_history_reply *reply);
 static void diag_history_write(FILE *rsp, const struct diag_history_reply *reply);
+enum diag_report_kind { DIAG_REPORT_CHECK, DIAG_REPORT_REGISTRATION, DIAG_REPORT_INCIDENT };
+struct diag_report;
+static struct diag_report *diag_report_allocate(enum diag_report_kind kind);
+static void diag_report_capture(struct diag_report *report);
+static void diag_report_write(FILE *rsp, const struct diag_report *report);
 struct diag_snapshot;
 static struct diag_snapshot *diag_snapshot_allocate(void);
 static void diag_capture(struct diag_snapshot *s);
