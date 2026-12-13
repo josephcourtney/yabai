@@ -108,6 +108,10 @@ class Dashboard(App):
         if mode == "buffered" and not self.paused and not self.busy and not self.stale:
             images.submit("sample")
         kept = " ".join(f"{row['serial']} {row['tier']} {row['phase']} #{row['incident']}" for row in state["timeline"])
+        if state.get("review"):
+            prompt += f"   Private review {state['review']}"
+        if state.get("saved"):
+            prompt += f"   Saved {state['saved']}"
         self.query_one("#images", Static).update(
             f"Images {mode} {state['seconds_left']}s   PID {scope.pid}   Window {scope.wid}   Display {scope.display}   {prompt}\n"
             f"Non-atomic   {kept or 'No retained stills'}   {state['metrics']}   {state['drops']}")
@@ -252,7 +256,10 @@ class Dashboard(App):
         prompt.placeholder = ("Profile: off, minimal, standard or trace. Enter applies."
                               if mode == "profile" else "Literal terms. Enter applies, empty clears.")
         if mode == "images" and self.images:
-            prompt.placeholder = ("pin ID or delete ID" if self.images.started else
+            options = "pin ID or delete ID"
+            if self.directory:
+                options += " or review ID (writes private HTML with sensitive pixels)"
+            prompt.placeholder = (options if self.images.started else
                 f"Sensitive pixels. Type allow {self.images.mode} {self.images.scope.wid} for this window")
         elif mode == "revision":
             prompt.placeholder = "Exact revision number. Enter selects and clears comparison."
@@ -280,8 +287,9 @@ class Dashboard(App):
                     images.start(self.current, consent=True)
                     self.notice("Window permission will be checked on each attempt. x stops and discards stills.")
                 else:
-                    action, serial = value.split()
-                    if action not in ("pin","delete") or not images.submit(action,int(serial)):
+                    action, serial, *args = value.split()
+                    if (action not in ("pin","delete","review","export") or len(args) != int(action=="export")
+                            or not images.submit(action,int(serial),*args)):
                         raise ValueError
                     self.notice("Image operation queued. Check the timeline for confirmation.")
             except ERRORS:

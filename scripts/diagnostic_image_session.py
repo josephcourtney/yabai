@@ -9,10 +9,11 @@ import time
 from diagnostic_console import require, unsigned
 from diagnostic_history import load, schema, encoded, MAX_CAPTURE
 from diagnostic_image_worker import WindowObserver
+from diagnostic_image_review import Review
 from diagnostic_images import MODES, Scope, target, FREQUENCY, SECOND
 
 
-def configured(binary, path):
+def configured(binary, path, directory=None):
     settings = load(path)
     schema(settings)
     require(settings.keys() == {"schema","mode","scope","observer","helper","sha256"}
@@ -20,15 +21,16 @@ def configured(binary, path):
     scope = Scope(**settings["scope"])
     owner = WindowObserver(binary, settings["observer"], settings["helper"],
                            expected_sha256=settings["sha256"])
-    return ImageSession(owner, settings["mode"], scope)
+    return ImageSession(owner, settings["mode"], scope, directory=directory)
 
 
 class ImageSession:
     """One active job plus one replaceable slot. No autonomous polling of the desktop."""
 
-    def __init__(self, owner, mode, scope, *, clock=time.monotonic):
+    def __init__(self, owner, mode, scope, *, clock=time.monotonic, directory=None):
         require(mode in MODES and mode != "off" and type(scope) is Scope, "invalid policy")
         self.owner, self.mode, self.scope, self.clock = owner, mode, scope, clock
+        self.review = Review(directory)
         self.condition = threading.Condition()
         self.worker = threading.Thread(target=self._run, name="scoped-images", daemon=True)
         self.started = self.closed = False
@@ -65,7 +67,7 @@ class ImageSession:
                     "seconds_left":max(0,int(self.expires-self.clock())),
                     "scope":asdict(self.scope), "queued":self.slot is not None}
 
-    def submit(self, action, value=None):
+    def submit(self, action, value=None, code=None):
         if action == "incident":
             if not self.started or self.closed or self.mode == "manual":
                 return False
@@ -78,7 +80,11 @@ class ImageSession:
             if self.closed or not self.started:
                 return False
             now = self.clock()
-            if action in ("delete","pin"):
+            if action in ("review","export") and self.review.directory is None:
+                return False
+            if action == "export" and (type(code) is not str or len(code) != 8):
+                return False
+            if action in ("delete","pin","review","export"):
                 if not unsigned(value) or not value:
                     return False
             elif action not in MODES[self.mode]:
@@ -104,7 +110,7 @@ class ImageSession:
                 self.next_sample = now + FREQUENCY["sample"]/SECOND
             elif action == "incident":
                 self.last_incident = value["id"]
-            self.slot = (action, value, now)
+            self.slot = (action, value, now, code)
             self.condition.notify()
             return True
 
@@ -114,7 +120,11 @@ class ImageSession:
             recorder.enable(self.mode, self.scope, consent=True)
             while True:
                 self.owner.tick()
-                state = {**recorder.status(), "timeline":recorder.timeline()}
+                timeline = recorder.timeline()
+                if self.review.name and not any(r["serial"] == self.review.serial for r in timeline):
+                    self.review.clear()
+                state = {**recorder.status(), "timeline":timeline,
+                         "review":self.review.name, "saved":self.review.saved}
                 with self.condition:
                     self.state = state
                     if self.clock() >= self.expires:
@@ -125,15 +135,20 @@ class ImageSession:
                     if not self.slot:
                         self.condition.wait(timeout=0.5)
                         continue
-                    action, value, queued = self.slot
+                    action, value, queued, code = self.slot
                     self.slot = None
                     if not 0 <= self.clock()-queued <= (4 if action == "incident" else 1):
                         self.drops["expired"] += 1
                         continue
-                if action in ("delete","pin"):
+                if action in ("delete","pin","review","export"):
                     try:
-                        (recorder.delete if action == "delete" else recorder.pin)(value)
-                    except ValueError:
+                        if action == "review":
+                            self.review.show(recorder, value)
+                        elif action == "export":
+                            self.review.export(recorder, value, code)
+                        else:
+                            (recorder.delete if action == "delete" else recorder.pin)(value)
+                    except (ValueError, OSError):
                         with self.condition:
                             self.drops["operation_refused"] += 1
                 else:
@@ -143,9 +158,14 @@ class ImageSession:
                 self.drops["worker_error"] += 1
         finally:
             self.close()
+            try:
+                self.review.clear()
+            except (ValueError, OSError):
+                with self.condition:
+                    self.drops["cleanup_failed"] += 1
             recorder.disable()
             for bucket in recorder.buckets.values():
                 bucket.clear()
             recorder.reviewed.clear()
             with self.condition:
-                self.state = {**recorder.status(), "timeline":[]}
+                self.state = {**recorder.status(), "timeline":[], "saved":self.review.saved}

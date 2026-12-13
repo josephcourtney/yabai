@@ -616,3 +616,73 @@ def test_image_policy_requires_live_snapshot_ui(images,args):
     with pytest.raises(SystemExit) as error:
         diagnostic_console.main([*args,"--window-images","fake.json"])
     assert error.value.code==2
+
+
+def test_private_pixel_review(images, tmp_path):
+    import re
+    f, owner, current, session = session_fixture(images, "manual")
+    session.review.directory = tmp_path/"images"
+    folder = session.review.directory
+    owner.release.set()
+    session.start(current,consent=True)
+    try:
+        assert session.submit("manual")
+        wait_until(lambda:session.status()["timeline"])
+        assert session.submit("review",1)
+        wait_until(lambda:session.status().get("review"))
+        path = folder/session.status()["review"]
+        page = path.read_text()
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert "confidential-fixture" not in page and "default-src 'none'" in page
+        assert base64.b64encode(sample_png()).decode() in page
+        code = re.search(r"export 1 ([a-f0-9]{8})",page).group(1)
+        assert code not in json.dumps(session.status())
+        assert session.submit("export",1,"invalid!")
+        wait_until(lambda:session.status()["drops"].get("operation_refused"))
+        assert not list(folder.glob("*.json"))
+        assert session.submit("export",1,code)
+        wait_until(lambda:session.status().get("saved"))
+        assert not path.exists()
+        saved = folder/session.status()["saved"]
+        assert base64.b64decode(json.loads(saved.read_bytes())["images"][0]["png_base64"]) == sample_png()
+        assert session.submit("export",1,code)
+        wait_until(lambda:session.status()["drops"]["operation_refused"]==2)
+        assert session.submit("review",1)
+        wait_until(lambda:session.status().get("review"))
+    finally:
+        session.close()
+        session.worker.join(2)
+    assert list(folder.glob("*.json")) == [saved] and not list(folder.glob("*.html"))
+
+
+@pytest.mark.parametrize("case", ["unconfigured","quota","replacement","deleted","unsafe"])
+def test_review_refusal(images, tmp_path, monkeypatch, case):
+    from diagnostic_image_review import Review
+    f = Fake(images)
+    serial = f.run()
+    folder = tmp_path/"review"
+    folder.mkdir(mode=0o700)
+    review = Review(None if case=="unconfigured" else folder)
+    if case=="unsafe":
+        folder.chmod(0o755)
+    if case=="quota":
+        monkeypatch.setattr(images.capture,"MAX_TOTAL",32)
+    if case in ("unconfigured","quota","unsafe"):
+        with pytest.raises((ValueError, PermissionError)):
+            review.show(f.rec,serial)
+        assert not list(folder.glob("*.html"))
+    else:
+        review.show(f.rec,serial)
+        path = folder/review.name
+        code = review.code
+        if case=="replacement":
+            other = folder/"different"
+            other.write_text("preserve")
+            other.replace(path)
+        else:
+            path.unlink()
+        with pytest.raises((ValueError,FileNotFoundError)):
+            review.export(f.rec,serial,code)
+        if case=="replacement":
+            assert path.read_text()=="preserve"
+        assert not list(folder.glob("*.json"))

@@ -533,7 +533,7 @@ def main(argv=None):
         images = None
         if args.window_images:
             from diagnostic_image_session import configured
-            images = configured(args.binary, args.window_images)
+            images = configured(args.binary, args.window_images, args.directory)
             args.binary = images.owner.binary
         client = Client(args.binary) if args.binary else None
         if control:

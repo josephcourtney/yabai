@@ -4,6 +4,7 @@ The external process is the bounded observer/writer. It never calls a
 management command or automatically clears an incident.
 """
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -295,7 +296,8 @@ def compare(before, observed, after):
     return result
 
 
-def private_write(directory, record):
+@contextmanager
+def private_directory(directory):
     directory = Path(directory).expanduser()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -311,37 +313,50 @@ def private_write(directory, record):
                     or stat.S_IMODE(lock_info.st_mode) != 0o600 or lock_info.st_nlink != 1):
                 raise PermissionError('unsafe capture lock')
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return _write_locked(directory, fd, record)
+            yield directory, fd, _private_budget(fd)
         finally:
             os.close(lock)
     finally:
         os.close(fd)
 
 
-def _write_locked(directory, fd, record):
+def _private_budget(fd):
     entries = []
     with os.scandir(fd) as directory_entries:
         for i, entry in enumerate(directory_entries):
             if i >= MAX_FILES * 2:
                 raise ValueError("capture directory scan limit reached")
-            if entry.name.endswith(('.json', '.tmp')):
+            if entry.name.endswith(('.json', '.tmp', '.html')):
                 info = entry.stat(follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode):
                     entries.append(info.st_size)
     budget = min(MAX_CAPTURE, MAX_TOTAL - sum(entries))
     if len(entries) >= MAX_FILES or budget <= 0:
         raise ValueError("capture retention cap reached; archive files explicitly")
-    raw = bytearray()
-    try:
-        for fragment in json.JSONEncoder(indent=2, allow_nan=False).iterencode(record):
-            # The default encoder escapes non-ASCII, so lengths here are bytes.
-            if len(raw) + len(fragment) + 1 > budget:
-                raise ValueError("capture retention cap reached; archive files explicitly")
-            raw.extend(fragment.encode("ascii"))
-    except RecursionError as exc:
-        raise ValueError("capture too deeply nested") from exc
-    raw.extend(b"\n")
-    name = f"capture-{uuid.uuid4().hex}.json"
+    return budget
+
+
+def private_write(directory, record):
+    with private_directory(directory) as (directory, fd, budget):
+        raw = bytearray()
+        try:
+            for fragment in json.JSONEncoder(indent=2, allow_nan=False).iterencode(record):
+                # The default encoder escapes non-ASCII, so lengths here are bytes.
+                if len(raw) + len(fragment) + 1 > budget:
+                    raise ValueError("capture retention cap reached; archive files explicitly")
+                raw.extend(fragment.encode("ascii"))
+        except RecursionError as exc:
+            raise ValueError("capture too deeply nested") from exc
+        raw.extend(b"\n")
+        name = f"capture-{uuid.uuid4().hex}.json"
+        publish_private(fd, name, raw)
+        return directory / name
+
+
+def publish_private(fd, name, raw):
+    require_name = re.fullmatch(r"(?:capture-[a-f0-9]{32}\.json|review-[a-f0-9]{32}\.html)", name)
+    if not require_name or len(raw) > MAX_CAPTURE:
+        raise ValueError("invalid private output")
     tmp = "." + name + ".tmp"
     handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=fd)
@@ -350,11 +365,12 @@ def _write_locked(directory, fd, record):
             file.write(raw)
             file.flush()
             os.fsync(file.fileno())
+            identity = os.fstat(file.fileno())
         os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         os.fsync(fd)
     finally:
         os.unlink(tmp, dir_fd=fd)
-    return directory / name
+    return identity
 
 
 def daemon_identity(binary):
