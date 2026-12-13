@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 static uint64_t clock_ns, locations[4], source_sid = 23;
+static int drift, unsafe_writes, multi;
 static uint32_t display = 1;
 static int unreadable, reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
@@ -407,6 +408,33 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "mission")) mission();
     else if (!strcmp(argv[1], "resize")) resize();
     else if (!strcmp(argv[1], "preview")) preview();
+    else if (!strncmp(argv[1], "preview-", 8)) {
+        setup();
+        g_mouse_state.bsp_resize_preview = true;
+        down(500,400);
+        drag(530,420);
+        assert(g_mouse_state.preview_resize_active && renders==1 && !writes);
+        if (!strcmp(argv[1],"preview-source")) locations[1] += UINT64_C(1)<<32;
+        else if (!strcmp(argv[1],"preview-peer")) locations[3] += UINT64_C(1)<<32;
+        else if (!strcmp(argv[1],"preview-token")) windows[3].event_token += UINT64_C(1)<<32;
+        else if (!strcmp(argv[1],"preview-multi")) multi=3;
+        else if (!strcmp(argv[1],"preview-retired")) ++view.retirement_token;
+        else if (!strcmp(argv[1],"preview-invalid")) windows[3].id_ptr=NULL;
+        else if (!strcmp(argv[1],"preview-nan")) actual[3].origin.x=NAN;
+        else if (!strcmp(argv[1],"preview-ax")) drift=1;
+        else if (!strcmp(argv[1],"preview-wait")) drift=2;
+        else if (!strcmp(argv[1],"preview-final")) drift=3;
+        else if (!strcmp(argv[1],"preview-expired")) drift=4;
+        else assert(false);
+        up(530,420);
+        assert(!g_mouse_state.window && !g_bsp_resize_preview.active && !animations);
+        assert(!unsafe_writes && root.ratio==0.5f && left.ratio==0.5f);
+        if (drift==2 || drift==3) {
+            assert(writes && waits >= (drift==2 ? 1 : 4) && view_is_dirty(&view));
+            assert(locations[3]==0 && CGRectGetHeight(actual[2])==395);
+        }
+        else assert(!writes);
+    }
     else if (!strcmp(argv[1], "transfer")) transfer();
     else if (!strcmp(argv[1], "release-live")) release_sample(false, false, false);
     else if (!strcmp(argv[1], "release-classic")) release_sample(false, true, false);

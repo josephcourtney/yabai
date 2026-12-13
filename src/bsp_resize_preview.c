@@ -4,6 +4,9 @@ extern int g_connection;
 
 struct bsp_resize_preview_session {
     struct view shadow;
+    uint64_t tokens[1024];
+    int token_count;
+    uint64_t release_ns;
     struct window_node *baseline;
     uint64_t sid;
     uint32_t source_wid;
@@ -201,6 +204,17 @@ bool bsp_resize_preview_begin(struct view *view, uint32_t source_wid)
         !space_is_visible(view->sid) || view_is_invalid(view) ||
         bsp_preview_contains_zoom(view->root)) return false;
     struct bsp_resize_preview_session *preview = &g_bsp_resize_preview;
+    // The tree copy contains numeric IDs only. Bind every leaf to the
+    // incarnation selected at mouse-down before accepting later AX writes.
+    for (struct window_node *node=window_node_find_first_leaf(view->root); node;
+         node=window_node_find_next_leaf(node)) {
+        if (node->window_count < 1 || node->window_count > NODE_MAX_WINDOW_COUNT) goto fail;
+        for (int i=0; i<node->window_count; ++i) {
+            struct window *w = window_manager_find_window(&g_window_manager,node->window_list[i]);
+            if (!w || !w->event_token || preview->token_count >= (int)array_count(preview->tokens)) goto fail;
+            preview->tokens[preview->token_count++] = w->event_token;
+        }
+    }
     preview->baseline = bsp_preview_clone_tree(view->root, NULL);
     preview->shadow = *view;
     preview->shadow.root = bsp_preview_clone_tree(view->root, NULL);
@@ -275,9 +289,30 @@ struct bsp_preview_window_snapshot {
     bool shrink_requested;
 };
 
+static bool bsp_preview_fresh(void)
+{
+    return reconcile_before(diag_now(),g_bsp_resize_preview.release_ns,LAYOUT_EFFECT_DEADLINE_NS);
+}
+
+static bool bsp_preview_current(struct window *w, int index)
+{
+    struct bsp_resize_preview_session *p = &g_bsp_resize_preview;
+    return bsp_preview_fresh() && index < p->token_count && w->event_token == p->tokens[index] &&
+           space_is_visible(p->sid) && space_manager_confirm_window_on_space(p->sid,w->id) &&
+           __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE) == &w->id && bsp_preview_fresh();
+}
+
+static bool bsp_preview_valid_frame(CGRect frame)
+{
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) &&
+           isfinite(frame.size.width) && isfinite(frame.size.height) &&
+           frame.size.width > 0 && frame.size.height > 0;
+}
+
 static bool bsp_preview_geometry_matches(CGRect actual, CGRect target)
 {
-    return !AX_DIFF(actual.origin.x, target.origin.x) &&
+    return bsp_preview_valid_frame(actual) && bsp_preview_valid_frame(target) &&
+           !AX_DIFF(actual.origin.x, target.origin.x) &&
            !AX_DIFF(actual.origin.y, target.origin.y) &&
            !AX_DIFF(actual.size.width, target.size.width) &&
            !AX_DIFF(actual.size.height, target.size.height);
@@ -309,20 +344,31 @@ static bool bsp_preview_capture_snapshots(struct view *view,
     struct window_capture *windows = NULL;
     window_node_capture_windows(view->root, &windows);
     int count = ts_buf_len(windows);
-    if (!count) return false;
+    if (!count || count != g_bsp_resize_preview.token_count) return false;
 
     struct bsp_preview_window_snapshot *snapshots = calloc(count, sizeof(*snapshots));
     if (!snapshots) return false;
 
     for (int i = 0; i < count; ++i) {
         struct window *window = windows[i].window;
+        if (!bsp_preview_fresh() || window->event_token != g_bsp_resize_preview.tokens[i]) {
+            free(snapshots);
+            return false;
+        }
         CGRect frame = window_ax_frame(window);
-        if (frame.size.width <= 0.0f || frame.size.height <= 0.0f) {
+        if (!bsp_preview_valid_frame(frame)) {
             free(snapshots);
             return false;
         }
         snapshots[i].window = window;
         snapshots[i].original = frame;
+    }
+    // AX reads may span a Space transition. Check the whole set again
+    // before the first write, including members that do not need to shrink.
+    if (!bsp_preview_fresh() ||
+        !window_manager_bsp_write_ready(&g_window_manager,view,g_bsp_resize_preview.release_ns)) {
+        free(snapshots);
+        return false;
     }
     *out = snapshots;
     *out_count = count;
@@ -330,7 +376,7 @@ static bool bsp_preview_capture_snapshots(struct view *view,
 }
 
 // Preflight may change real sizes. Its caller MUST either apply and verify
-// the final geometry, or explicitly restore every original AX frame.
+// the final geometry, or attempt restoration for each still-confirmed member.
 static bool bsp_preview_preflight_sizes(struct view *shadow,
                                         struct bsp_preview_window_snapshot *snapshots,
                                         int count)
@@ -344,13 +390,14 @@ static bool bsp_preview_preflight_sizes(struct view *shadow,
         struct bsp_preview_window_snapshot *probe = &snapshots[i];
         if (targets[i].window != probe->window) return false;
         CGSize target = CGSizeMake(targets[i].w, targets[i].h);
-        if (target.width <= 0.0f || target.height <= 0.0f) return false;
+        if (!isfinite(target.width) || !isfinite(target.height) || target.width <= 0 || target.height <= 0) return false;
         probe->requested = bsp_preview_probe_size(probe->original.size, target);
         probe->observed = probe->original.size;
         probe->shrink_requested =
             probe->requested.width < probe->original.size.width - 1.5f ||
             probe->requested.height < probe->original.size.height - 1.5f;
         if (probe->shrink_requested) {
+            if (!bsp_preview_current(probe->window,i)) return false;
             has_shrink = true;
             window_manager_resize_window(probe->window, probe->requested.width,
                                           probe->requested.height);
@@ -368,8 +415,9 @@ static bool bsp_preview_preflight_sizes(struct view *shadow,
             for (int i = 0; i < count; ++i) {
                 struct bsp_preview_window_snapshot *probe = &snapshots[i];
                 if (!probe->shrink_requested) continue;
+                if (!bsp_preview_fresh()) return false;
                 CGRect frame = window_ax_frame(probe->window);
-                if (frame.size.width <= 0.0f || frame.size.height <= 0.0f) return false;
+                if (!bsp_preview_valid_frame(frame)) return false;
                 if (fabs(frame.size.width - probe->observed.width) < 1.5f &&
                     fabs(frame.size.height - probe->observed.height) < 1.5f) {
                     probe->stable++;
@@ -385,7 +433,7 @@ static bool bsp_preview_preflight_sizes(struct view *shadow,
 
     for (int i = 0; i < count; ++i) {
         struct bsp_preview_window_snapshot *probe = &snapshots[i];
-        if (probe->stable < 2) return false;
+        if (probe->stable < 2 || !bsp_preview_current(probe->window,i)) return false;
     }
 
     for (int i = 0; i < count; ++i) {
@@ -415,15 +463,18 @@ static bool bsp_preview_restore_snapshots(struct bsp_preview_window_snapshot *sn
         restored = true;
         for (int i = 0; i < count; ++i) {
             struct bsp_preview_window_snapshot *snapshot = &snapshots[i];
+            if (!bsp_preview_current(snapshot->window,i)) { restored = false; continue; }
             CGRect actual = window_ax_frame(snapshot->window);
             if (!bsp_preview_geometry_matches(actual, snapshot->original)) {
                 restored = false;
+                if (!bsp_preview_valid_frame(actual) || !bsp_preview_current(snapshot->window,i)) continue;
                 window_manager_set_window_frame(snapshot->window,
                     snapshot->original.origin.x, snapshot->original.origin.y,
                     snapshot->original.size.width, snapshot->original.size.height);
             }
         }
         if (restored) break;
+        if (!bsp_preview_fresh()) return false;
         usleep(50000);
     }
     // A final write may have settled during the last wait even if the
@@ -431,7 +482,12 @@ static bool bsp_preview_restore_snapshots(struct bsp_preview_window_snapshot *sn
     restored = true;
     for (int i = 0; i < count; ++i) {
         struct bsp_preview_window_snapshot *snapshot = &snapshots[i];
+        if (!bsp_preview_fresh()) return false;
         CGRect actual = window_ax_frame(snapshot->window);
+        if (!bsp_preview_valid_frame(actual) || !bsp_preview_current(snapshot->window,i)) {
+            restored = false;
+            continue;
+        }
         snapshot->window->frame = actual;
         if (!bsp_preview_geometry_matches(actual, snapshot->original)) restored = false;
     }
@@ -452,7 +508,7 @@ static bool bsp_preview_apply_frames(struct view *view,
 
     for (int i = 0; i < count; ++i) {
         if (targets[i].window != snapshots[i].window ||
-            targets[i].w <= 0.0f || targets[i].h <= 0.0f) return false;
+            !bsp_preview_valid_frame(CGRectMake(targets[i].x, targets[i].y, targets[i].w, targets[i].h))) return false;
     }
 
     bool applied = false;
@@ -462,12 +518,14 @@ static bool bsp_preview_apply_frames(struct view *view,
             struct window *window = snapshots[i].window;
             CGRect target = CGRectMake(targets[i].x, targets[i].y,
                                        targets[i].w, targets[i].h);
+            if (!bsp_preview_fresh()) return false;
             CGRect actual = window_ax_frame(window);
             if (!bsp_preview_geometry_matches(actual, target)) {
                 applied = false;
                 // The generic setter writes size-position-size, and does not
                 // skip the move based on an optimistic live-resize frame cache.
                 if (attempt == 0 || attempt == 2) {
+                    if (!bsp_preview_valid_frame(actual) || !bsp_preview_current(window,i)) return false;
                     window_manager_set_window_frame(window, target.origin.x,
                         target.origin.y, target.size.width, target.size.height);
                 }
@@ -484,7 +542,9 @@ static bool bsp_preview_apply_frames(struct view *view,
         struct window *window = snapshots[i].window;
         CGRect target = CGRectMake(targets[i].x, targets[i].y,
                                    targets[i].w, targets[i].h);
+        if (!bsp_preview_fresh()) return false;
         CGRect actual = window_ax_frame(window);
+        if (!bsp_preview_valid_frame(actual) || !bsp_preview_current(window,i)) return false;
         window->frame = actual;
         if (!bsp_preview_geometry_matches(actual, target)) {
             debug("bsp_resize_preview: AX final mismatch wid=%u target=(%.0f %.0f %.0f %.0f) actual=(%.0f %.0f %.0f %.0f)\n",
@@ -531,6 +591,7 @@ bool bsp_resize_preview_commit(struct view *view)
 {
     struct bsp_resize_preview_session *preview = &g_bsp_resize_preview;
     bool committed = false;
+    preview->release_ns = diag_now();
     if (preview->active && preview->changed && view &&
         view->layout == VIEW_BSP && view->sid == preview->sid &&
         space_is_visible(view->sid) && !view_is_invalid(view) &&
@@ -541,7 +602,9 @@ bool bsp_resize_preview_commit(struct view *view)
         bsp_preview_tree_matches(view->root, preview->baseline)) {
         struct bsp_preview_window_snapshot *snapshots = NULL;
         int count = 0;
-        if (bsp_preview_capture_snapshots(view, &snapshots, &count)) {
+        if (!view->retirement_token && bsp_preview_fresh() &&
+            window_manager_bsp_write_ready(&g_window_manager,view,preview->release_ns) &&
+            bsp_preview_capture_snapshots(view, &snapshots, &count)) {
             // Probe the *shadow* layout first. Do not modify authoritative
             // BSP ratios until the observed minimum sizes can be satisfied.
             if (bsp_preview_preflight_sizes(&preview->shadow, snapshots, count)) {

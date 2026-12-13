@@ -3590,12 +3590,13 @@ void window_manager_reconcile_visible_spaces_after_mission_control(struct space_
 
 // A root flush writes every leaf. The first undersized member alone cannot
 // establish that the rest of the tree is still safe to write.
-static bool stale_bsp_repair_ready(struct window_manager *wm, struct view *view)
+bool window_manager_bsp_write_ready(struct window_manager *wm, struct view *view, uint64_t started)
 {
     for (struct window_node *node=window_node_find_first_leaf(view->root); node;
          node=window_node_find_next_leaf(node)) {
         if (!managed_stack_valid(wm,view,node)) return false;
         for (int i=0; i<node->window_count; ++i) {
+            if (started && !reconcile_before(diag_now(),started,LAYOUT_EFFECT_DEADLINE_NS)) return false;
             struct window *w=window_manager_find_window(wm,node->window_list[i]);
             if (!w || !w->application || w->application->is_hidden ||
                 __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id ||
@@ -3603,7 +3604,7 @@ static bool stale_bsp_repair_ready(struct window_manager *wm, struct view *view)
                 !space_manager_confirm_window_on_space(view->sid,w->id)) return false;
         }
     }
-    return true;
+    return !started || reconcile_before(diag_now(),started,LAYOUT_EFFECT_DEADLINE_NS);
 }
 
 // Membership can already be correct while an unaffected source tile retains
@@ -3662,7 +3663,7 @@ void window_manager_reconcile_stale_bsp_geometry(struct space_manager *sm, struc
                     }
                 }
             }
-            if (undersized && stale_bsp_repair_ready(wm,view)) {
+            if (undersized && window_manager_bsp_write_ready(wm,view,0)) {
                 if (!space_is_visible(sid)) {
                     view_set_flag(view, VIEW_IS_DIRTY);
                     continue;

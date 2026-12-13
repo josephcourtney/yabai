@@ -18,9 +18,15 @@ def test_resize_gestures(tmp_path):
             "display_space_list": "*count = 1; return &source_sid;",
         },
         "window.c": {
-            "window_ax_frame": "++reads; return unreadable ? CGRectZero : actual[window->id];",
+            "window_ax_frame": """
+                ++reads;
+                if (drift==4) clock_ns+=LAYOUT_EFFECT_DEADLINE_NS;
+                if (drift==1 && reads==3) locations[3]=0;
+                return unreadable ? CGRectZero : actual[window->id];
+            """,
             "window_space": "return locations[wid];",
             "window_read_spaces": """
+                if (multi==wid) return 2;
                 if (first) *first = locations[wid];
                 if (all) *all = &locations[wid];
                 return 1;
@@ -31,13 +37,16 @@ def test_resize_gestures(tmp_path):
             "window_manager_find_window_at_point": "return window_manager_find_window(wm, grabbed);",
             "window_manager_move_window": """
                 actual[window->id].origin = CGPointMake(x,y);
+                if (locations[window->id]!=source_sid) ++unsafe_writes;
                 ++writes;
             """,
             "window_manager_resize_window": """
                 actual[window->id].size = CGSizeMake(width,height);
+                if (locations[window->id]!=source_sid) ++unsafe_writes;
                 ++writes;
             """,
             "window_manager_set_window_frame": """
+                if (locations[window->id]!=source_sid) ++unsafe_writes;
                 ++writes;
                 if (!reject_position) actual[window->id].origin = CGPointMake(x,y);
                 actual[window->id].size = CGSizeMake(width,height);
@@ -61,8 +70,13 @@ def test_resize_gestures(tmp_path):
             content, count = re.subn(pattern, rf"\1 {body} }}", content, flags=re.M | re.S)
             assert count == 1, function
         if name == "bsp_resize_preview.c":
-            content = content.replace("usleep(50000);", "++waits;")
+            content = content.replace("usleep(50000);", """do {
+                ++waits;
+                if ((drift==2 && waits==1) || (drift==3 && waits==4)) locations[3]=0;
+            } while(0);""")
         (tmp_path / name).write_text(content)
+    manifest = manifest.replace('#include "bsp_resize_preview.c"',
+        '#define diag_now() clock_ns\n#include "bsp_resize_preview.c"\n#undef diag_now')
     owner = '#include "event_loop.c"'
     manager = '#include "window_manager.c"'
     assert manifest.count(owner) == manifest.count(manager) == 1
@@ -78,9 +92,11 @@ static CGPoint sample;
 #undef CGEventGetIntegerValueField
 #undef CGEventGetLocation
 """).replace(manager, """
+#define diag_now() clock_ns
 #define ax_enhanced_userinterface(ref) false
 #include "window_manager.c"
 #undef ax_enhanced_userinterface
+#undef diag_now
 #undef read_os_timer
 """)
     (tmp_path / "manifest.m").write_text(manifest)
@@ -96,5 +112,7 @@ static CGPoint sample;
     ], check=True, timeout=90)
     for mode in ["spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
                  "release-live", "release-preview", "release-classic", "release-floating", "release-guards",
-                 "release-classic-guards"]:
+                 "release-classic-guards", "preview-source", "preview-peer", "preview-token",
+                 "preview-multi", "preview-retired", "preview-invalid", "preview-nan", "preview-ax",
+                 "preview-wait", "preview-final", "preview-expired"]:
         subprocess.run([binary, mode], check=True, timeout=20)
