@@ -2481,8 +2481,8 @@ static void r1_scan(uint64_t now)
     s->scan_epoch=diag_epoch;
     CFArrayRef list=CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
         kCGWindowListExcludeDesktopElements,kCGNullWindowID);
-    if(!list) { s->complete=false; return; }
-    CFIndex n=CFArrayGetCount(list);
+    if(!list || CFGetTypeID(list)!=CFArrayGetTypeID()) s->complete=false;
+    CFIndex n=s->complete ? CFArrayGetCount(list) : 0;
     if(n>4096) { n=4096; s->complete=false; }
     struct qualification_recovery_state *q=&qualification_recovery;
     bool trace_target=qualification_recovery_env("YABAI_QUAL_REGISTRATION") &&
@@ -2497,6 +2497,7 @@ static void r1_scan(uint64_t now)
            !r1_number(row,kCGWindowLayer,&layer)) { s->complete=false; continue; }
         bool target=trace_target && id>0 && (uint32_t)id==q->suppressed_id && pid==q->pid;
         if(target) target_seen=true;
+        if(layer==0 && (id<=0 || pid<=0)) s->complete=false;
         if(id<=0 || pid<=0 || layer!=0 || window_manager_find_window(&g_window_manager,(uint32_t)id)) {
             if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
                 R1_QUAL_SCAN_REJECTED,0,1u);
@@ -2506,8 +2507,10 @@ static void r1_scan(uint64_t now)
         CGRect frame;
         if(!bounds || CFGetTypeID(bounds)!=CFDictionaryGetTypeID() ||
            !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)bounds,&frame) ||
+           !isfinite(frame.origin.x) || !isfinite(frame.origin.y) ||
            !isfinite(frame.size.width) || !isfinite(frame.size.height) ||
            frame.size.width<=0 || frame.size.height<=0) {
+            s->complete=false;
             if(target) r1_note(s,(struct r1_key){pid,(uint32_t)id,q->generation},q->sid,now,
                 R1_QUAL_SCAN_REJECTED,0,2u);
             continue;
@@ -2538,8 +2541,9 @@ static void r1_scan(uint64_t now)
         }
     }
     if(trace_target && !target_seen)
-        r1_note(s,(struct r1_key){q->pid,q->suppressed_id,q->generation},q->sid,now,R1_QUAL_SCAN_ABSENT,0,0);
-    CFRelease(list);
+        r1_note(s,(struct r1_key){q->pid,q->suppressed_id,q->generation},q->sid,now,
+            s->complete ? R1_QUAL_SCAN_ABSENT : R1_QUAL_SCAN_INCOMPLETE,0,0);
+    if(list) CFRelease(list);
 }
 void window_reconciliation_tick(void)
 {

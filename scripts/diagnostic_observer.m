@@ -47,9 +47,10 @@ static void observe_cg(NSMutableDictionary *report)
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
         kCGWindowListExcludeDesktopElements, kCGNullWindowID);
     report[@"cg_end_ns"] = @(now_ns());
-    CFIndex n = list ? CFArrayGetCount(list) : 0;
-    bool partial = n > 1024;
-    report[@"cg_available"] = @((bool)(list != NULL));
+    bool available = list && CFGetTypeID(list) == CFArrayGetTypeID();
+    CFIndex n = available ? CFArrayGetCount(list) : 0;
+    bool partial = !available || n > 1024;
+    report[@"cg_available"] = @(available);
     report[@"cg_partial"] = @(partial);
     NSMutableArray *windows = [NSMutableArray array];
     for (CFIndex i = 0; i < n && i < 1024; ++i) {

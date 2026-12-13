@@ -108,6 +108,8 @@ static AXError fake_attributes(AXUIElementRef ref, CFArrayRef attrs,
 static CFArrayRef fake_cg(CGWindowListOption options, CGWindowID wid)
 {
     assert(options == (kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements) && !wid);
+    if (mode(@"unavailable_cg")) return NULL;
+    if (mode(@"wrong_list")) return (CFArrayRef)CFRetain(CFSTR("bad"));
     CFDictionaryRef bounds = CGRectCreateDictionaryRepresentation(CGRectMake(5,17,700,350));
     NSDictionary *row = @{(NSString *)kCGWindowNumber:@10100, (NSString *)kCGWindowOwnerPID:@101,
         (NSString *)kCGWindowLayer:@0, (NSString *)kCGWindowBounds:(NSDictionary *)bounds,

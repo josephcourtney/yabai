@@ -1888,6 +1888,7 @@ static bool space_membership_probe_dock_overlay(void)
     // provisional. Defer all AX writes until the Dock overlay disappears.
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0);
     if (!list) return true; // fail closed
+    if (CFGetTypeID(list) != CFArrayGetTypeID()) { CFRelease(list); return true; }
     CFIndex count = CFArrayGetCount(list);
     bool found = count <= 0 || count > 4096;
     for (CFIndex i = 0; !found && i < count; ++i) {
@@ -1902,10 +1903,15 @@ static bool space_membership_probe_dock_overlay(void)
             found = true;
             break;
         }
-        if (!name && layer == 18 && (!owner || CFEqual(owner, CFSTR("Dock")))) {
+        if (layer != 18) continue;
+        if ((name && CFGetTypeID(name) != CFStringGetTypeID()) ||
+            (owner && CFGetTypeID(owner) != CFStringGetTypeID())) {
             found = true;
             break;
         }
+        bool unnamed = !name || !CFStringGetLength(name);
+        bool possible_dock = !owner || !CFStringGetLength(owner) || CFEqual(owner,CFSTR("Dock"));
+        found = unnamed && possible_dock;
     }
     CFRelease(list);
     return found;

@@ -27,6 +27,10 @@ def observe(tmp_path_factory):
         assert "private" not in result.stdout
         row = json.loads(result.stdout)
         assert row["ax_scope"] == "regular_running_applications"
+        if mode in ("unavailable_cg","wrong_list"):
+            assert row["cg_available"] is False and row["cg_incomplete"] is True
+            assert not row["cg_windows"]
+            return row
         assert row["cg_available"] is True
         assert row["cg_windows"] == [dict(pid=101, id=10100, layer=0, frame=[5,17,700,350])]
         for w in row["ax_windows"]:
@@ -97,3 +101,8 @@ def test_application_and_window_budgets_and_malformed_cg(observe):
     assert row["calls"] == [4,8,16,128,256]
     assert all(a["sampled"] == 32 and a["outcome"] == "limit" for a in row["ax_apps"])
     assert observe("bad_cg")["cg_incomplete"] is True
+
+
+@pytest.mark.parametrize("case", ["unavailable_cg","wrong_list"])
+def test_bad_inventory_cannot_imply_empty_desktop(observe, case):
+    assert observe(case)["ax_windows"]

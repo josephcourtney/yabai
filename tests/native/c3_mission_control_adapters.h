@@ -14,9 +14,11 @@ static CFStringRef test_copy_name(void)
     return test_space_name ? CFRetain(test_space_name) : NULL;
 }
 
+static id test_cg_override;
 static CFArrayRef test_windows(void)
 {
     ++test_overlay_reads;
+    if (test_cg_override) return (CFArrayRef)CFRetain((CFTypeRef)test_cg_override);
     if (test_cg_failure) return NULL;
     if (test_cg_visible) {
         @autoreleasepool {

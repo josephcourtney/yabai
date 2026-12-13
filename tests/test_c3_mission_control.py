@@ -13,9 +13,12 @@ def test_mission_control_lifecycle(tmp_path):
     manifest = (src / "manifest.m").read_text()
     owner = '#include "event_loop.c"'
     assert manifest.count(owner) == 1
+    assert manifest.count('#include "message.c"') == 1
     # Interpose only external observations and effects in the owner handlers.
     (tmp_path / "manifest.m").write_text(
-        manifest.replace(owner, '#include "c3_mission_control_adapters.h"')
+        manifest.replace(owner, '#include "c3_mission_control_adapters.h"').replace(
+            '#include "message.c"', '#define CGWindowListCopyWindowInfo(options,wid) test_windows()\n'
+            '#include "message.c"\n#undef CGWindowListCopyWindowInfo')
     )
     binary = tmp_path / "mission-control"
     subprocess.run([
