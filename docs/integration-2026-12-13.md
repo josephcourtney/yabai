@@ -180,3 +180,27 @@ ebfdb3e50ca29849849bac1e5e38c2f78aba790f88557604aaa7235cd5d8dfaa  bin/qualificat
 Temporary logs in /private/tmp/yabai-gate.2spcQB. Accessibility trusted, Scroot and borders absent. PID 25784 from the other R1 checkout prevented isolation. Ten invalid-window messages preceded any candidate daemon launch. Attribution unknown. No interactive pass, service change or deployment. Retain the seven Q1 failures and the [operator gates](operator-session-2026-12-13.md).
 
 Post-build f5256463 [G1 supervisor](g1-probe.md) passed 328 combined diagnostic and constraint checks. Its symbols-only helper on 26A434 had SHA-256 e00a58e7a31b70c506b8227cb5ff13779fd5e76dc319dab309031850bfc115dc. No invocation of the private ABI. Subsequent 332619f3 [K2](k2-disabled.md) requires checked ownership on the inline and fallback paths. Repeat the combined gates before any operator trial.
+
+## Signed checkout af1b04fcd4819683eb3723bc79b772d6ffd0d9c3
+
+This supersedes 7a7337a0 for source testing. It includes f5256463 G1 supervision and 332619f3 K2 owner checks above. No live gate advanced.
+
+| Change | Evidence and limits |
+| --- | --- |
+| 00b24156 | [R1](r1-target.md) requires a matching, complete row for normal root recovery. Seven previous false positives. 60 focused tests. |
+| a14171a3 | [C1](c1-membership.md) bounds CF number construction and cleans partial allocations. 45 focused cases plus the separate process reader. |
+| af1b04fc | [K1](k1-tree.md) matches every iterator ID before trusting inventory completeness. Duplicate and substituted rows previously passed. Five focused tests. Added owner cost unmeasured. |
+
+Clean arm64 macOS 27.0.1 (26A434) local gate passed 1036 Python tests with three optional skips, 56 native tests, all portable recipes and separate IPC ASan/UBSan and TSan runs. The Textual-enabled diagnostic suite passed 301 cases. Five existing CVDisplayLink warnings in native tests. Signed suite SHA-256 follows.
+
+```text
+540c4a60c0b3f236f93264f4562db1454af2a10fac622c5121c51f2d25ae75da  bin/yabai
+19a8964ed2f930e6f4c2e83110ddcdb5a0f47003da52d2fefd3975dd29c4eee3  bin/diagnostic-observer
+74b3ef1645b59663955f7bf299c63b5f938f842f05603b8eb7b8d13fa42fcd47  bin/qualification-ui-driver
+248a34cb7061f9ebb06e96f11a70016fc58851bab40fa95a8d569238e614038a  bin/qualification-capture
+b89265b0d5d31cceac8a7f69b0fa54903e503a9d1f132efbeb59f765a7f8aa67  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Temporary logs in /private/tmp/yabai-gate.oM6zlD. Preflight verified provenance, nonprompting Accessibility and absence of Scroot and borders. No invalid-window messages in its 30-second interval. The same separate daemon (PID 25784) prevented isolation. No live launch, production replacement, UI effects, service change, private ABI trial or promotion. All seven prior Q1 failures stand.
+
+After signing, c8f5b869 [offline tree capture](g2-geometry.md) passed the native model fixture with K1 and tab checks plus the separate optimized and sanitized geometry gate. It is excluded from the daemon. Repeat all gates on the exact checkout for the [controlled operator session](operator-session-2026-12-13.md).

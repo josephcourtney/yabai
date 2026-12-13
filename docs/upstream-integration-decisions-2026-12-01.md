@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[December 13 development evidence](integration-2026-12-13.md) records signed 7a7337a0, guarded Space transfers, passive notification reporting, matched profile screening and offline tab succession. Preflight refused isolation. Later G1 supervision and K2 identity guards require a new build. No live or performance gate advanced.
+[December 13 development evidence](integration-2026-12-13.md) records signed af1b04fc, verified inventory and admission guards, passive notification reporting and supervised G1 tooling. The subsequent c8f5b869 G2 tree adapter remains offline. Preflight refused isolation. No live, comparative or promotion gate advanced.
 
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
 
