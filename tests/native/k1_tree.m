@@ -151,6 +151,18 @@ int main(void)
     assert(window_manager_warp_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);
     assert(left.insertion_point == 0 && left.root->window_count == 2);
     check_tree(true);
+    struct window_node prior = *left.root;
+    struct window *back = window_manager_find_window(wm, prior.window_order[1]);
+    assert(back && back->id != prior.window_order[0]);
+    assert(window_manager_set_window_insertion(sm, back, STACK) == WINDOW_OP_ERROR_SUCCESS);
+    assert(left.insertion_point == prior.window_order[0] && left.root->insert_dir == STACK);
+    g_mouse_state.feedback_node = left.root;
+    assert(window_manager_set_window_insertion(sm, back, STACK) == WINDOW_OP_ERROR_SUCCESS);
+    assert(!left.insertion_point && !left.root->insert_dir && !g_mouse_state.feedback_node);
+    assert(left.root->window_count == 2);
+    assert(!memcmp(left.root->window_order, prior.window_order, sizeof prior.window_order));
+    assert(!memcmp(left.root->window_list, prior.window_list, sizeof prior.window_list));
+    check_tree(true);
     for (unsigned i=0; i<diag_snapshot.views; ++i) assert(!diag_snapshot.v[i].insertion_point);
     for (unsigned i=0; i<diag_snapshot.nodes; ++i)
         assert(!diag_snapshot.n[i].feedback_id && !diag_snapshot.n[i].insert_dir);
