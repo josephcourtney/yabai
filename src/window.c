@@ -1187,9 +1187,11 @@ static bool window_ax_observation_collect_with_api(const struct window_observati
     out->parent_is_application=value && CFEqual(value,app);
     if (value) CFRelease(value); value=NULL;
     if (!observation_copy(api,ref,kAXMinimizedAttribute,CFBooleanGetTypeID(),started,true,&value)) goto failed;
+    out->minimized_known=value!=NULL;
     out->minimized=value && CFBooleanGetValue(value);
     if (value) CFRelease(value); value=NULL;
     if (!observation_copy(api,ref,kAXFullscreenAttribute,CFBooleanGetTypeID(),started,true,&value)) goto failed;
+    out->fullscreen_known=value!=NULL;
     out->fullscreen=value && CFBooleanGetValue(value);
     if (value) CFRelease(value); value=NULL;
     if (!observation_settable(api,ref,kAXPositionAttribute,started,&out->movable) ||

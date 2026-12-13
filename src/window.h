@@ -223,6 +223,7 @@ struct window_ax_observation {
     CGRect frame;
     CFStringRef role, subrole, title;
     bool parent_is_application, minimized, movable, resizable, fullscreen;
+    bool minimized_known, fullscreen_known;
 };
 bool window_ax_observation_collect(AXUIElementRef ref, AXUIElementRef app,
     uint32_t id, pid_t pid, uint64_t started, struct window_ax_observation *out);

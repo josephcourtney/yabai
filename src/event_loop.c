@@ -3280,9 +3280,10 @@ static bool float_recovery_candidate(struct window *w)
 }
 static uint64_t float_recovery_space(struct window *w)
 {
-    uint64_t sid=window_space(w->id);
+    // One positive singleton also excludes sticky membership. Never fall
+    // back to a display's active Space for a missing or malformed list.
+    uint64_t sid=window_single_space(w->id);
     if (!sid || !space_is_user(sid) || !space_is_visible(sid) ||
-        !qualification_window_in_space(w->id,sid) || window_is_sticky(w->id) ||
         !creation_server_owner(w->id,w->application->pid)) return 0;
     struct view *v=space_manager_query_view(&g_space_manager,sid);
     return v && v->layout != VIEW_FLOAT && !view_find_window_node(v,w->id) ? sid : 0;
@@ -3336,13 +3337,16 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
         job->epoch==diag_epoch && job->mission==g_mission_control_reconcile_generation &&
         job->gesture==float_recovery_gesture_revision &&
         reconcile_before(diag_now(),job->started,RECONCILE_RESULT_AGE_NS);
-    if (!current || !job->observed || !float_recovery_settled() ||
-        float_recovery_space(w)!=job->sid) goto done;
+    if (!current || !job->observed || !job->sid) goto done;
     struct window_ax_observation *o=&job->observation;
+    // Ordinary creation tolerates omitted AX booleans. Reversing an existing
+    // float decision requires fresh evidence for both exclusions.
+    if (!o->minimized_known || !o->fullscreen_known) goto done;
+    if (!float_recovery_settled() || float_recovery_space(w)!=job->sid) goto done;
     bool standard=o->role && o->subrole && CFEqual(o->role,kAXWindowRole) &&
         CFEqual(o->subrole,kAXStandardWindowSubrole);
     bool root=!window_parent(w->id) || o->parent_is_application;
-    unsigned reasons=float_policy_reasons(g_window_manager.manage,window_is_sticky(w->id),
+    unsigned reasons=float_policy_reasons(g_window_manager.manage,false,
         o->movable,standard,window_level_is_standard(w),o->resizable,
         o->frame.size.width<=500 || o->frame.size.height<=500,
         o->frame.size.width>0 && o->frame.size.height>0);
@@ -3373,11 +3377,11 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
     enum float_origin prior=w->float_origin;
     unsigned prior_reasons=w->float_reasons;
     window_manager_set_float_state(w,FLOAT_NONE,0,FLOAT_RECOVERY);
-    if (window_manager_should_manage_window(w)) {
-        struct view *v=space_manager_tile_window_on_space(&g_space_manager,w,job->sid);
-        window_manager_add_managed_window(&g_window_manager,w,v);
-    }
-    if (!window_manager_find_managed_window(&g_window_manager,w)) {
+    // A window first seen at launch may since have moved to another display.
+    // Use the verified Space and the same whole-view repair as missed admission.
+    // candidate + policy already checked management, root, visibility,
+    // singleton membership, size, role, level and mobility before any write.
+    if (!admission_insert(w,job->sid,0,false,true)) {
         window_manager_set_float_state(w,prior,prior_reasons|FLOAT_REASON_INSERTION,FLOAT_RECOVERY);
         w->float_probe_after_ns=diag_now()+UINT64_C(5000000000);
     }
