@@ -3,7 +3,7 @@
 #include <string.h>
 static uint64_t clock_ns, locations[4], source_sid = 23;
 static uint32_t display = 1;
-static int reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
+static int unreadable, reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
@@ -18,7 +18,7 @@ static void leaf(struct window_node *node, struct window_node *parent, int id)
     *node = (struct window_node){.parent = parent, .window_count = 1,
         .window_list = {id}, .window_order = {id}};
     windows[id] = (struct window){.id = id, .id_ptr = &windows[id].id, .application = &app,
-                                  .flags = WINDOW_RESIZABLE | WINDOW_MOVABLE};
+                                  .flags = WINDOW_RESIZABLE | WINDOW_MOVABLE, .event_token = (UINT64_C(1) << 32) | id};
     table_add(&g_window_manager.window, &windows[id].id, &windows[id]);
     table_add(&g_window_manager.managed_window, &windows[id].id, &view);
 }
@@ -30,7 +30,7 @@ static void setup(void)
     mouse_state_init(&g_mouse_state);
     g_mission_control_mode = MISSION_CONTROL_MODE_INACTIVE;
     visible = overlay_available = grabbed = 1;
-    reads = writes = animations = renders = waits = reject_position = 0;
+    unreadable = reads = writes = animations = renders = waits = reject_position = 0;
     root = (struct window_node){.left=&left, .right=&right, .ratio=0.5f, .split=SPLIT_Y};
     left = (struct window_node){.parent=&root, .left=&upper, .right=&lower, .ratio=0.5f, .split=SPLIT_X};
     leaf(&upper, &left, 1);
@@ -204,6 +204,102 @@ static void preview(void)
     }
 }
 
+static void release_sample(bool previewing, bool classic, bool floating)
+{
+    setup();
+    if (floating) table_remove(&g_window_manager.managed_window, &windows[1].id);
+    g_mouse_state.bsp_resize_preview = previewing;
+    g_mouse_state.bsp_live_resize = !classic;
+    down(500,400);
+    drag(510,410);
+    int first = writes;
+    assert(previewing ? !first && renders == 1 : first > 0);
+    ++clock_ns;
+    drag(520,415);
+    drag(525,418);
+    assert(writes == first); // coalesced or multiple throttled samples
+    up(530,420); // release is authoritative for the withheld displacement
+    if (floating || classic) {
+        // The synthetic client never posts a frame notification.
+        assert(actual[1].size.width == 525 && actual[1].size.height == 415);
+        assert(writes == first + 2);
+        if (floating) assert(!animations && !reads && root.ratio == 0.5f);
+        else assert(animations && reads && root.ratio > 0.52f);
+    } else {
+        assert(fabsf(root.ratio - 0.53f) < 0.0001f);
+        assert(fabsf(left.ratio - 0.525f) < 0.0001f);
+        assert(writes > first && !animations);
+        assert(CGRectGetMaxX(actual[3]) == 1010 && CGRectGetMaxY(actual[2]) == 810);
+    }
+    first = writes;
+    up(550,440);
+    assert(writes == first && !g_mouse_state.window);
+}
+
+static void release_guards(void)
+{
+    for (int which = 0; which < 14; ++which) {
+        setup();
+        down(500,400);
+        drag(510,410);
+        ++clock_ns;
+        drag(525,420);
+        int x = 525, y = 420;
+        switch (which) {
+        case 0: x = 510; y = 410; break;  // no remaining delta
+        case 1: x = 511; y = 411; break;  // threshold
+        case 2: ++diag_epoch; break;
+        case 3: ++windows[1].event_token; break;
+        case 4: view.sid++; break;
+        case 5: view.layout = VIEW_STACK; break;
+        case 6: g_mouse_state.bsp_live_resize = false; break;
+        case 7: table_remove(&g_window_manager.managed_window, &windows[1].id); break;
+        case 8: visible = false; break;
+        case 9: assert(mission_control_begin(MISSION_CONTROL_MODE_SHOW)); break;
+        case 10: clock_ns += 33000000; drag(525,420); break; // later accepted sample consumed it
+        case 11: locations[1] += UINT64_C(1) << 32; break;
+        case 12: view_clear_flag(&view, VIEW_IS_VALID); break;
+        case 13: windows[1].id_ptr = NULL; break;
+        }
+        int first = writes;
+        float ratio = root.ratio;
+        up(x,y);
+        assert(!g_mouse_state.window && writes == first && !animations && root.ratio == ratio);
+    }
+    setup();
+    down(500,400);
+    drag(530,420);
+    ++clock_ns;
+    drag(500,400);
+    up(500,400);
+    assert(fabsf(root.ratio - 0.5f) < 0.0001f && fabsf(left.ratio - 0.5f) < 0.0001f);
+    assert(!animations);
+}
+
+static void release_classic_guards(void)
+{
+    setup();
+    g_mouse_state.bsp_live_resize = false;
+    down(500,400);
+    drag(510,410);
+    windows[1].frame = actual[1];
+    ++clock_ns;
+    drag(530,420);
+    unreadable = 1;
+    up(530,420);
+    assert(reads && !animations && root.ratio == 0.5f && left.ratio == 0.5f);
+    setup();
+    g_mouse_state.bsp_live_resize = false;
+    down(500,400);
+    drag(510,410);
+    windows[1].frame = actual[1];
+    int first = writes;
+    ++clock_ns;
+    drag(530,420);
+    up(510,410);
+    assert(writes == first && !reads && animations == 1);
+}
+
 static void transfer(void)
 {
     setup();
@@ -269,6 +365,12 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "resize")) resize();
     else if (!strcmp(argv[1], "preview")) preview();
     else if (!strcmp(argv[1], "transfer")) transfer();
+    else if (!strcmp(argv[1], "release-live")) release_sample(false, false, false);
+    else if (!strcmp(argv[1], "release-classic")) release_sample(false, true, false);
+    else if (!strcmp(argv[1], "release-preview")) release_sample(true, false, false);
+    else if (!strcmp(argv[1], "release-floating")) release_sample(false, false, true);
+    else if (!strcmp(argv[1], "release-guards")) release_guards();
+    else if (!strcmp(argv[1], "release-classic-guards")) release_classic_guards();
     else assert(false);
     return 0;
 }

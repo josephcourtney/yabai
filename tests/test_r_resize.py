@@ -18,7 +18,7 @@ def test_resize_gestures(tmp_path):
             "display_space_list": "*count = 1; return &source_sid;",
         },
         "window.c": {
-            "window_ax_frame": "++reads; return actual[window->id];",
+            "window_ax_frame": "++reads; return unreadable ? CGRectZero : actual[window->id];",
             "window_space": "return locations[wid];",
             "window_space_list": "*count = 1; return &locations[wid];",
             "window_is_fullscreen": "return false;",
@@ -90,5 +90,7 @@ static CGPoint sample;
         "-framework", "Cocoa", "-framework", "CoreServices", "-framework",
         "CoreVideo", "-framework", "SkyLight",
     ], check=True, timeout=90)
-    for mode in ["cadence", "restart", "mission", "resize", "preview", "transfer"]:
+    for mode in ["cadence", "restart", "mission", "resize", "preview", "transfer",
+                 "release-live", "release-preview", "release-classic", "release-floating", "release-guards",
+                 "release-classic-guards"]:
         subprocess.run([binary, mode], check=True, timeout=20)

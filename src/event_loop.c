@@ -2189,6 +2189,99 @@ static EVENT_HANDLER(MOUSE_TAP_RETRY)
     mouse_handler_retry(&g_mouse_state);
 }
 
+// Owner only. A throttled drag authorizes one terminal sample, never a
+// callback after release or a resize of another registration or layout.
+static struct mouse_resize_session {
+    uintptr_t token;
+    uint64_t epoch, sid;
+    enum view_type layout;
+    bool live, preview, deferred;
+} resize_session;
+
+static bool mouse_resize_current(struct view *view)
+{
+    struct window *window = g_mouse_state.window;
+    return window->event_token == resize_session.token && resize_session.token &&
+           window_manager_find_window(&g_window_manager, window->id) == window &&
+           diag_epoch == resize_session.epoch &&
+           (view ? view->sid : 0) == resize_session.sid &&
+           (view ? view->layout : VIEW_DEFAULT) == resize_session.layout &&
+           g_mouse_state.bsp_live_resize == resize_session.live &&
+           g_mouse_state.bsp_resize_preview == resize_session.preview;
+}
+
+static bool mouse_resize_step(struct view *view, CGPoint point, bool release)
+{
+    bool is_bsp_preview = g_mouse_state.preview_resize_active;
+    bool is_bsp_live = !is_bsp_preview && g_mouse_state.bsp_live_resize &&
+                       view && view->layout == VIEW_BSP;
+
+    uint64_t event_time = read_os_timer();
+    // Subtract nanoseconds before any conversion. Absolute uptime loses
+    // an entire resize interval when rounded to a float on long sessions.
+    uint64_t last = g_mouse_state.last_moved_time;
+    uint64_t interval = (is_bsp_live ? 33 : 16) * NSEC_PER_MSEC;
+    resize_session.deferred = false;
+    if (last && event_time < last) return false;
+    if (!release && last && event_time - last < interval) {
+        resize_session.deferred = true;
+        return false;
+    }
+
+    int dx = point.x - g_mouse_state.down_location.x;
+    int dy = point.y - g_mouse_state.down_location.y;
+    if (abs(dx) < 2 && abs(dy) < 2) return false;
+
+    bool step_applied = false;
+    if (is_bsp_live || is_bsp_preview) {
+        uint8_t direction = 0;
+        if (dx != 0) {
+            if (g_mouse_state.direction & HANDLE_LEFT) direction |= HANDLE_LEFT;
+            if (g_mouse_state.direction & HANDLE_RIGHT) direction |= HANDLE_RIGHT;
+        }
+        if (dy != 0) {
+            if (g_mouse_state.direction & HANDLE_TOP) direction |= HANDLE_TOP;
+            if (g_mouse_state.direction & HANDLE_BOTTOM) direction |= HANDLE_BOTTOM;
+        }
+
+        if (direction != 0) {
+            if (is_bsp_preview) {
+                step_applied = bsp_resize_preview_adjust(view, direction, dx, dy);
+                if (step_applied) g_mouse_state.live_resized = true;
+            } else {
+                enum window_op_error err = window_manager_resize_window_relative(&g_window_manager, g_mouse_state.window, direction, dx, dy, false);
+                if (err == WINDOW_OP_ERROR_SUCCESS) {
+                    g_mouse_state.live_resized = true;
+                    step_applied = true;
+                }
+            }
+            // Never freely resize a managed BSP tile on an unsupported axis.
+        }
+    } else {
+        // Classic mode resizes only the grabbed client until mouse-up.
+        struct window *window = g_mouse_state.window;
+        CGRect frame = window->frame;
+        if (release) {
+            // AX notifications can lag the last accepted step. Resolve the
+            // terminal request from the original frame and total travel.
+            frame = g_mouse_state.window_frame;
+            dx = point.x - g_mouse_state.origin_location.x;
+            dy = point.y - g_mouse_state.origin_location.y;
+        }
+        window_manager_resize_window_relative_internal(window, frame, g_mouse_state.direction, dx, dy, false);
+        step_applied = true;
+    }
+
+    g_mouse_state.last_moved_time = event_time;
+    if (step_applied) {
+        // Preserve unconsumed pointer displacement after an AX rejection
+        // so a subsequent sample can cross a size-quantization threshold.
+        g_mouse_state.down_location = point;
+        g_mouse_state.resize_applied = true;
+    }
+    return step_applied;
+}
+
 static EVENT_HANDLER(MOUSE_DOWN)
 {
     if (mission_control_is_active())                     goto out;
@@ -2221,6 +2314,12 @@ static EVENT_HANDLER(MOUSE_DOWN)
         g_mouse_state.last_moved_time = 0;
         g_mouse_state.live_resized = false;
         struct view *resize_view = window_manager_find_managed_window(&g_window_manager, window);
+        resize_session = (struct mouse_resize_session) {
+            .token = window->event_token, .epoch = diag_epoch,
+            .sid = resize_view ? resize_view->sid : 0,
+            .layout = resize_view ? resize_view->layout : VIEW_DEFAULT,
+            .live = g_mouse_state.bsp_live_resize, .preview = g_mouse_state.bsp_resize_preview
+        };
         if (resize_view && resize_view->layout == VIEW_BSP) {
             if (g_mouse_state.bsp_resize_preview) {
                 g_mouse_state.preview_resize_active = bsp_resize_preview_begin(resize_view, window->id);
@@ -2265,6 +2364,28 @@ static EVENT_HANDLER(MOUSE_UP)
     debug("%s: %.2f, %.2f\n", __FUNCTION__, point.x, point.y);
 
     struct view *src_view = window_manager_find_managed_window(&g_window_manager, g_mouse_state.window);
+    bool resizing = g_mouse_state.current_action == MOUSE_MODE_RESIZE;
+    if (resizing) {
+        if (!mouse_resize_current(src_view) ||
+            (resize_session.deferred && src_view &&
+             (view_is_invalid(src_view) || !space_is_visible(src_view->sid) ||
+              !space_manager_confirm_window_on_space(src_view->sid, g_mouse_state.window->id)))) {
+            mouse_cancel_gesture(&g_mouse_state);
+            goto out;
+        }
+        // Use the newest release point only if a real drag was throttled.
+        // An accepted drag, stationary click or synthetic up needs no replay.
+        if (resize_session.deferred && mouse_gesture_moved(&g_mouse_state, point)) {
+            bool applied = mouse_resize_step(src_view, point, true);
+            if (applied && src_view && !g_mouse_state.live_resized) {
+                // Classic grid reconciliation needs observed geometry. A
+                // cached pre-release frame cannot confirm the final write.
+                CGRect actual = window_ax_frame(g_mouse_state.window);
+                if (!(actual.size.width > 0 && actual.size.height > 0)) goto err;
+                g_mouse_state.window->frame = actual;
+            }
+        }
+    }
     if (!src_view) goto err;
 
     if (g_mouse_state.preview_resize_active) {
@@ -2297,7 +2418,7 @@ static EVENT_HANDLER(MOUSE_UP)
     // previously dragged window again, even though its pointer remains set.
     g_mouse_state.current_action = MOUSE_MODE_NONE;
 
-    if (cursor_moved && info.changed_position && !info.changed_size) {
+    if (!resizing && cursor_moved && info.changed_position && !info.changed_size) {
         uint64_t cursor_sid = display_space_id(display_manager_point_display_id(point));
         struct view *dst_view = space_manager_find_view(&g_space_manager, cursor_sid);
 
@@ -2406,59 +2527,8 @@ static EVENT_HANDLER(MOUSE_DRAGGED)
         }
     } else if (g_mouse_state.current_action == MOUSE_MODE_RESIZE) {
         struct view *view = window_manager_find_managed_window(&g_window_manager, g_mouse_state.window);
-        bool is_bsp_preview = g_mouse_state.preview_resize_active;
-        bool is_bsp_live = !is_bsp_preview && g_mouse_state.bsp_live_resize &&
-                           view && view->layout == VIEW_BSP;
-
-        uint64_t event_time = read_os_timer();
-        // Subtract nanoseconds before any conversion. Absolute uptime loses
-        // an entire resize interval when rounded to a float on long sessions.
-        uint64_t last = g_mouse_state.last_moved_time;
-        uint64_t interval = (is_bsp_live ? 33 : 16) * NSEC_PER_MSEC;
-        if (last && (event_time < last || event_time - last < interval)) goto out;
-
-        int dx = point.x - g_mouse_state.down_location.x;
-        int dy = point.y - g_mouse_state.down_location.y;
-        if (abs(dx) < 2 && abs(dy) < 2) goto out;
-
-        bool step_applied = false;
-        if (is_bsp_live || is_bsp_preview) {
-            uint8_t direction = 0;
-            if (dx != 0) {
-                if (g_mouse_state.direction & HANDLE_LEFT) direction |= HANDLE_LEFT;
-                if (g_mouse_state.direction & HANDLE_RIGHT) direction |= HANDLE_RIGHT;
-            }
-            if (dy != 0) {
-                if (g_mouse_state.direction & HANDLE_TOP) direction |= HANDLE_TOP;
-                if (g_mouse_state.direction & HANDLE_BOTTOM) direction |= HANDLE_BOTTOM;
-            }
-
-            if (direction != 0) {
-                if (is_bsp_preview) {
-                    step_applied = bsp_resize_preview_adjust(view, direction, dx, dy);
-                    if (step_applied) g_mouse_state.live_resized = true;
-                } else {
-                    enum window_op_error err = window_manager_resize_window_relative(&g_window_manager, g_mouse_state.window, direction, dx, dy, false);
-                    if (err == WINDOW_OP_ERROR_SUCCESS) {
-                        g_mouse_state.live_resized = true;
-                        step_applied = true;
-                    }
-                }
-                // Never freely resize a managed BSP tile on an unsupported axis.
-            }
-        } else {
-            // Classic mode resizes only the grabbed client until mouse-up.
-            window_manager_resize_window_relative_internal(g_mouse_state.window, g_mouse_state.window->frame, g_mouse_state.direction, dx, dy, false);
-            step_applied = true;
-        }
-
-        g_mouse_state.last_moved_time = event_time;
-        if (step_applied) {
-            // Preserve unconsumed pointer displacement after an AX rejection
-            // so a subsequent sample can cross a size-quantization threshold.
-            g_mouse_state.down_location = point;
-            g_mouse_state.resize_applied = true;
-        }
+        if (mouse_resize_current(view)) mouse_resize_step(view, point, false);
+        else mouse_cancel_gesture(&g_mouse_state);
         goto out;
     }
 
