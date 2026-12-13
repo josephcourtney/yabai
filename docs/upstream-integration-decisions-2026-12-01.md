@@ -1,5 +1,7 @@
 # Upstream integration decision ledger — 2026-12-01
 
+> **2026-12-12 update:** See the [follow-up decision ledger](upstream-integration-decisions-2026-12-12.md) for the 78-commit Christian delta, original-upstream Mission Control correction, candidate implementation status, remaining work and revised sequence. Historical decisions below are retained.
+
 **Baseline:** [local ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d) (design-only on the previously inspected implementation). **Status:** decisions for implementation, not proof of incorporation or runtime qualification. Companion: [PLAN.md](../PLAN.md), [DESIGN.md](../DESIGN.md), [runtime diagnostics](runtime-diagnostics-design.md).
 
 This is the durable record of the 2026-12-01 architectural review and its earlier relevant inventory. The unit of decision is a coherent change or dependency series, not a raw commit: merge commits, reverts, documentation, tests and version bumps are accounted for without double-porting the same feature. PORT/ADAPT and RETAIN/QUALIFY are approved work; REFERENCE means only explicitly scoped tests/design evidence, not a production port; DEFER, REJECT and AUDIT ONLY are not implementation tasks. Conditional adaptations require evidence and fail closed. Approval here records the adopted planning decisions from the user's request; it does not authorize automatic Dock/SIP/service changes or imply tested behavior.
