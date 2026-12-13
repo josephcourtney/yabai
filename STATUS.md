@@ -6,4 +6,4 @@
 
 **Earlier controls** cover live stack cancellation, RQ1/2 and FQ1–5, 9 and 12 at fc684fba, FQ6 at 24c373a and in-flight retirement in a separate test build. Controlled Zen recovered both times, with only the larger layout fitting. Default tear-off failed. Obsidian followed ordinary admission.
 
-**Open gates** include K1/K2 lifecycle, RQ3–4, FQ, managed P0.5 and GQ. [G1](docs/g1-probe.md) stopped on unpublished limits. N and G2 remain offline. The earlier seven Q1 latency failures, concurrent dashboard timeout, Q2–Q6, architecture stages and optional policies remain open. No promotion or deployment.
+**Open gates** include K1/K2 lifecycle, RQ3–4, FQ, managed P0.5 and GQ. [G1](docs/g1-probe.md) stopped on unpublished limits. The [4f47977f reader](docs/n1-observation.md) recognized an AppKit pair after both selections. Native grouping and G2 remain disconnected. The earlier seven Q1 latency failures, concurrent dashboard timeout, Q2–Q6, architecture stages and optional policies remain open. No promotion or deployment.

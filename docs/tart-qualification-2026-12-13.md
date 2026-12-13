@@ -351,3 +351,29 @@ The unchanged comparison against the original C0 guest result failed. Recomputed
 A separate diagnostic alternated the previous 70e4d156 and current 1ac836e4 clients against one fresh 1ac836e4 daemon with the same inert configuration. Each client ran 90 queries, 90 profiled queries and 90 version controls. Order alternated within each pair, rotating the three domains and command order. Verified binary hashes, identity and empty fixture replies. Unprofiled query medians were 4.786 and 4.789 ms respectively, maxima 7.799 and 8.405 ms. Version medians were 4.432 and 4.442 ms. Median client wall time within the profiled queries was 0.315 and 0.309 ms. These observations show no sustained difference between clients in that separate workload. They cannot attribute the earlier spike or exclude daemon, launch or scheduling effects. The failed gate stands.
 
 Private evidence-17.tgz SHA-256 `8f90b0cd061d1c89e0d163bc8770a4c459731290f6298c969499aa7418a4b298` contains focused controls, build receipts, GUI trials and Q1. Evidence-18.tgz SHA-256 `c853404e890978e4c6d7929bbe5804d3855551c3a8460482bb037aea637e5c8f` contains the paired diagnostic.
+
+### Diagnostic profiles and separate timing screen at 1ac836e4
+
+The stock native diagnostic harness matched all 480 identity responses on the empty guest. No structural violations or configuration changes. Manual incident finalized and exported privately. CG and full observer comparisons had no candidates. Reconciliation and title activity were unobservable. Each cell is the maximum of 20 observations in ms.
+
+| Profile | Spaces CLI | Spaces framed | Windows CLI | Windows framed |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 7.783 | 2.343 | 6.165 | 1.631 |
+| Minimal | 6.175 | 1.561 | 5.839 | 1.895 |
+| Standard | 6.108 | 1.419 | 6.356 | 2.479 |
+| Trace | 51.698 | 1.208 | 8.480 | 1.591 |
+
+The trace Spaces outlier matched its expected identity. Its row records only elapsed time. A separate screen rotated query, version and profiled query commands in 240 triplets with a 150 ms sleep **between triplets**. Profile 2 and session checked at both endpoints. Median / nearest-rank p99 / maximum in ms from samples.jsonl were 6.543 / 9.264 / 9.810 for ordinary queries, 6.004 / 8.762 / 9.820 for version controls and 6.466 / 9.293 / 9.677 for profiled queries. The child client interval from preparation through output had median 0.399 ms and maximum 0.830 ms. The slowest profiled query spent 0.656 ms inside that interval. The balance includes launch, exit and parent scheduling. The separate screen did not reproduce the Q1 or trace spikes. No attribution of those spikes or Q2 acceptance follows.
+
+Private evidence-20.tgz SHA-256 `de16f91af1f6f71481c5e729af13bbeadf9bef5e8befbd0e9266e51e73ce81cd` and evidence-21.tgz SHA-256 `31c69b169945e937535dd15604df94f0f2ed9d576635f1067edcbc9a49571f6b` retain the native report and separate command samples.
+
+## AppKit native tab observation
+
+Guest-only accessory fixture on 26B123 with two owned windows and no running daemon. Separate observer process. No personal apps, input posting or pixels. The first control stopped after merging. AppKit kept 647 selected despite ordering 648 above it. The blocking input wait also coincided with AX error −25204. The revised control pumped the main loop and explicitly selected each member. The first failed trial remains archived.
+
+* IDs 649/650, 651/652 and 653/654 each merged, switched and separated. Only the selected host appeared in AXWindows and on screen while merged. The hidden peer was ordered out with a positively empty Space list. Each tab's AXWindow was the visible host. AXTabs paging succeeded. AXSelectedChildren and the tab AXSelected attributes were unsupported. The strip AXValue pointed at the selected control and the per-tab numeric values changed correspondingly.
+* The [4f47977f reader](n1-observation.md#appkit-strip-selection-on-26b123--4f47977f) was compiled as an isolated overlay on 1ac836e4. Reader helper SHA-256 `9f6d7652fad61b2b863ae1c86d1a3dddc6a6fa9eb21b7238c43f455d53790faf`. The strip reader returned indices 1 then 0 for 656 then 655. A persistent observer on 657/658 retained both original handles, WIDs and standard roles across grouping. Control arrays compared equal across selection.
+* The full read-only adapter probe SHA-256 `244f48f5c2c4c3d40334e50cb2ac69fb609b67885402bc2aa211131925d2b57c` observed 659 and 660 in fixture PID 85756. First selection 660 gave two tabs but only one binding. NT_UNKNOWN, zero candidate members, 15 calls, 1.095 ms. Selection 659 gave two independent bindings. NT_SELECTED, two members, 35 calls, 2.112 ms. Exact single-row parent and level, PID, order and Space observations agreed for the visible host and retained hidden peer. After detachment both windows were ordered in on Space 1 at the same frame without a strip. Observer and fixture exited cleanly. Empty inventory verified.
+* The fixture supplies identity generations and group continuity. No daemon integration or tab management occurred. A post-run checksum invocation from the parent directory compared the original helper with the full helper digest and failed. Running in each artifact's own directory verified all seven digests and signatures.
+
+Private evidence-22.tgz SHA-256 `1a2e60dd0b28b75cb92031734854364ea23815e8148ab030864592db874b3fee` and evidence-23.tgz SHA-256 `2a0025f79b56b296d29659e7429efb0ff543d3b3aac48324ed9a239cc4f0def7` preserve source, controller, logs, test deltas and receipts.
