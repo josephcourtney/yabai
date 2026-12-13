@@ -532,7 +532,7 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
         if (did_output) fprintf(rsp, ",\n");
 
         char *role = window_role_ts(window);
-        fprintf(rsp, "\t\"role\":\"%s\"", role);
+        fprintf(rsp, "\t\"role\":\"%s\"", ts_json_text(role));
         did_output = true;
     }
 
@@ -540,7 +540,7 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
         if (did_output) fprintf(rsp, ",\n");
 
         char *subrole = window_subrole_ts(window);
-        fprintf(rsp, "\t\"subrole\":\"%s\"", subrole);
+        fprintf(rsp, "\t\"subrole\":\"%s\"", ts_json_text(subrole));
         did_output = true;
     }
 

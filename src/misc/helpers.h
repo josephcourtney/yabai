@@ -258,66 +258,104 @@ static inline bool string_equals(const char *a, const char *b)
     return a && b && strcmp(a, b) == 0;
 }
 
+// Parse the complete mode:number[:number...] token. Publish neither the
+// numbers nor the mode on failure. Preserve signed decimal input for rel.
+static inline bool parse_integer_fields(const char *text, char *mode, size_t mode_size,
+                                        int *values, size_t count)
+{
+    int parsed[4];
+    if (!text || !mode || !mode_size || !values || !count || count > 4) return false;
+    const char *colon = strchr(text, ':');
+    if (!colon || colon == text || (size_t)(colon - text) >= mode_size) return false;
+    const char *p = colon;
+    for (size_t i = 0; i < count; ++i) {
+        if (*p != ':') return false;
+        char *end;
+        errno = 0;
+        long n = strtol(++p, &end, 10);
+        if (end == p || errno == ERANGE || n < INT_MIN || n > INT_MAX) return false;
+        parsed[i] = (int)n;
+        p = end;
+    }
+    if (*p) return false;
+    memcpy(mode, text, colon - text);
+    mode[colon - text] = 0;
+    memcpy(values, parsed, count * sizeof(*values));
+    return true;
+}
+
+// The reply formatter rejects the complete reply on invalid encoding or
+// insufficient scratch. NULL continues to mean "use the original bytes".
+static _Thread_local bool ts_json_failed;
+
+static inline unsigned json_utf8_width(const unsigned char *s)
+{
+    // Check each continuation before looking beyond it, including at NUL.
+    if (s[0] < 0xc2 || s[0] > 0xf4 || (s[1] & 0xc0) != 0x80) return 0;
+    if (s[0] < 0xe0) return 2;
+    if ((s[0] == 0xe0 && s[1] < 0xa0) || (s[0] == 0xed && s[1] >= 0xa0) ||
+        (s[2] & 0xc0) != 0x80) return 0;
+    if (s[0] < 0xf0) return 3;
+    if ((s[0] == 0xf0 && s[1] < 0x90) || (s[0] == 0xf4 && s[1] >= 0x90) ||
+        (s[3] & 0xc0) != 0x80) return 0;
+    return 4;
+}
+
 static inline char *ts_string_escape(char *s)
 {
-    char *cursor = s;
-    int num_replacements = 0;
+    static const char short_escape[128] = {
+        ['"'] = '"', ['\\'] = '\\', ['\b'] = 'b', ['\f'] = 'f',
+        ['\n'] = 'n', ['\r'] = 'r', ['\t'] = 't',
+    };
+    static const char hex[] = "0123456789abcdef";
+    if (!s || ts_json_failed) return "";
 
-    while (*cursor) {
-        if ((*cursor == '"') ||
-            (*cursor == '\\') ||
-            (*cursor == '\b') ||
-            (*cursor == '\f') ||
-            (*cursor == '\n') ||
-            (*cursor == '\r') ||
-            (*cursor == '\t')) {
-            ++num_replacements;
-        } else if (*cursor >= 0x00 && *cursor <= 0x1f) {
-            num_replacements += 5;
-        }
-
-        ++cursor;
-    }
-
-    if (num_replacements == 0) return NULL;
-
-    int size_in_bytes = (int)(cursor - s) + num_replacements;
-    char *result = ts_alloc_unaligned(sizeof(char) * (size_in_bytes+1));
-    result[size_in_bytes] = '\0';
-
-    for (char *dst = result, *cursor = s; *cursor; ++cursor) {
-        if (*cursor == '"') {
-            *dst++ = '\\';
-            *dst++ = '"';
-        } else if (*cursor == '\\') {
-            *dst++ = '\\';
-            *dst++ = '\\';
-        } else if (*cursor == '\b') {
-            *dst++ = '\\';
-            *dst++ = 'b';
-        } else if (*cursor == '\f') {
-            *dst++ = '\\';
-            *dst++ = 'f';
-        } else if (*cursor == '\n') {
-            *dst++ = '\\';
-            *dst++ = 'n';
-        } else if (*cursor == '\r') {
-            *dst++ = '\\';
-            *dst++ = 'r';
-        } else if (*cursor == '\t') {
-            *dst++ = '\\';
-            *dst++ = 't';
-        } else if (*cursor >= 0x00 && *cursor <= 0x1f) {
-            *dst++ = '\\';
-            *dst++ = 'u';
-            sprintf(dst, "%04x", (int)*cursor);
-            dst += 4;
+    const unsigned char *start = (const unsigned char *)s, *p = start;
+    size_t extra = 0;
+    while (*p) {
+        if (*p >= 0x80) {
+            unsigned width = json_utf8_width(p);
+            if (!width) goto failed;
+            p += width;
         } else {
-            *dst++ = *cursor;
+            if (extra > SIZE_MAX - 5) goto failed;
+            extra += short_escape[*p] ? 1 : *p < 0x20 ? 5 : 0;
+            ++p;
         }
     }
+    if (!extra) return NULL;
+    size_t length = p - start;
+    if (extra >= SIZE_MAX - length) goto failed;
+    size_t size = length + extra + 1;
 
+    // The general temporary allocator aborts on exhaustion. Claim this
+    // variable-sized expansion only if the full string and terminator fit.
+    uint64_t used = __atomic_load_n(&g_temp_storage.used, __ATOMIC_RELAXED);
+    do {
+        if (used > g_temp_storage.size || size > g_temp_storage.size - used) goto failed;
+    } while (!__atomic_compare_exchange_n(&g_temp_storage.used, &used, used + size,
+                                          false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    char *result = (char *)g_temp_storage.memory + used;
+    char *dst = result;
+    for (p = start; *p; ++p) {
+        unsigned char c = *p;
+        if (c < 128 && short_escape[c]) {
+            *dst++ = '\\';
+            *dst++ = short_escape[c];
+        } else if (c < 0x20) {
+            memcpy(dst, "\\u00", 4);
+            dst += 4;
+            *dst++ = hex[c >> 4];
+            *dst++ = hex[c & 15];
+        } else {
+            *dst++ = (char)c;
+        }
+    }
+    *dst = 0;
     return result;
+failed:
+    ts_json_failed = true;
+    return "";
 }
 
 static inline const char *ts_json_text(char *text)

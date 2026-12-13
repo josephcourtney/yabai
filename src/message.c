@@ -96,7 +96,6 @@ extern bool g_verbose;
 #define ARGUMENT_CONFIG_MOUSE_ACTION_STACK    "stack"
 #define ARGUMENT_CONFIG_EXTERNAL_BAR_MAIN     "main"
 #define ARGUMENT_CONFIG_EXTERNAL_BAR_ALL      "all"
-#define ARGUMENT_CONFIG_EXTERNAL_BAR          "%5[^:]:%d:%d"
 /* ----------------------------------------------------------------------------- */
 
 /* --------------------------------DOMAIN DISPLAY------------------------------- */
@@ -132,8 +131,6 @@ extern bool g_verbose;
 #define ARGUMENT_SPACE_ROTATE_90    "90"
 #define ARGUMENT_SPACE_ROTATE_180   "180"
 #define ARGUMENT_SPACE_ROTATE_270   "270"
-#define ARGUMENT_SPACE_PADDING      "%255[^:]:%d:%d:%d:%d"
-#define ARGUMENT_SPACE_GAP          "%255[^:]:%d"
 #define ARGUMENT_SPACE_TGL_PADDING  "padding"
 #define ARGUMENT_SPACE_TGL_GAP      "gap"
 #define ARGUMENT_SPACE_TGL_MC       "mission-control"
@@ -175,9 +172,6 @@ extern bool g_verbose;
 #define ARGUMENT_WINDOW_SEL_FCOUSIN     "first_cousin"
 #define ARGUMENT_WINDOW_SEL_SCOUSIN     "second_cousin"
 #define ARGUMENT_WINDOW_GRID            "%d:%d:%d:%d:%d:%d"
-#define ARGUMENT_WINDOW_MOVE            "%255[^:]:%f:%f"
-#define ARGUMENT_WINDOW_RESIZE          "%255[^:]:%f:%f"
-#define ARGUMENT_WINDOW_RATIO           "%255[^:]:%f"
 #define ARGUMENT_WINDOW_LAYER_BELOW     "below"
 #define ARGUMENT_WINDOW_LAYER_NORMAL    "normal"
 #define ARGUMENT_WINDOW_LAYER_ABOVE     "above"
@@ -403,19 +397,41 @@ static bool token_is_hexadecimal(struct token token, uint32_t *value)
     return true;
 }
 
+// Check each field independently so a later successful conversion cannot
+// hide a range error in an earlier field.
+static const char *parse_finite_float(const char *text, float *value)
+{
+    if (!text) return NULL;
+    char *end;
+    errno = 0;
+    float v = strtof(text, &end);
+    if (end == text || errno == ERANGE || !isfinite(v)) return NULL;
+    *value = v;
+    return end;
+}
+
 static bool token_is_float(struct token token, float *value)
 {
-    char *end = NULL;
-    errno = 0;
-    float v = strtof(token.text, &end);
+    const char *end = parse_finite_float(token.text, value);
+    if (end && !*end) return true;
+    *value = 0;
+    return false;
+}
 
-    if (!end || end == token.text || *end || errno == ERANGE || !isfinite(v)) {
-        *value = 0.0f;
-        return false;
-    } else {
-        *value = v;
-        return true;
-    }
+static bool parse_float_fields(const char *text, char *mode, size_t mode_size, float *x, float *y)
+{
+    const char *colon = text ? strchr(text, ':') : NULL;
+    if (!colon || colon == text || (size_t)(colon - text) >= mode_size) return false;
+    float first, second;
+    const char *end = parse_finite_float(colon + 1, &first);
+    if (y && end && *end == ':') end = parse_finite_float(end + 1, &second);
+    else if (y) return false;
+    if (!end || *end) return false;
+    memcpy(mode, text, colon - text);
+    mode[colon - text] = 0;
+    *x = first;
+    if (y) *y = second;
+    return true;
 }
 
 static struct token_value token_to_value(struct token token)
@@ -1830,10 +1846,13 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
         } else if (token_equals(command, COMMAND_CONFIG_EXTERNAL_BAR)) {
-            int t, b;
+            int bars[2];
             char mode[6];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_CONFIG_EXTERNAL_BAR, mode, &t, &b) == 3)) {
+            if (!token_is_valid(value)) {
+                fprintf(rsp, "%s:%d:%d\n", external_bar_mode_str[g_display_manager.mode], g_display_manager.top_padding, g_display_manager.bottom_padding);
+            } else if (parse_integer_fields(value.text, mode, sizeof mode, bars, 2)) {
+                int t = bars[0], b = bars[1];
                 if (string_equals(mode, ARGUMENT_CONFIG_EXTERNAL_BAR_MAIN)) {
                     g_display_manager.mode = EXTERNAL_BAR_MAIN;
                     g_display_manager.top_padding = t;
@@ -1853,7 +1872,7 @@ static void handle_domain_config(FILE *rsp, struct token domain, char *message)
                     daemon_fail(rsp, "unknown mode '%s' specified in value '%.*s' given to command '%.*s' for domain '%.*s'\n", mode, value.length, value.text, command.length, command.text, domain.length, domain.text);
                 }
             } else {
-                fprintf(rsp, "%s:%d:%d\n", external_bar_mode_str[g_display_manager.mode], g_display_manager.top_padding, g_display_manager.bottom_padding);
+                daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
         } else {
             daemon_fail(rsp, "unknown command '%.*s' for domain '%.*s'\n", command.length, command.text, domain.length, domain.text);
@@ -2172,23 +2191,24 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
         } else if (token_equals(command, COMMAND_SPACE_PADDING)) {
-            int t, b, l, r;
-            char type[MAXLEN];
+            int padding[4];
+            char type[256];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_SPACE_PADDING, type, &t, &b, &l, &r) == 5)) {
-                if (!space_manager_set_padding_for_space(&g_space_manager, acting_sid, parse_value_type(type), t, b, l, r)) {
-                    daemon_fail(rsp, "cannot set padding for a non-managed space.\n");
+            if (parse_integer_fields(value.text, type, sizeof type, padding, 4) && parse_value_type(type)) {
+                if (!space_manager_set_padding_for_space(&g_space_manager, acting_sid, parse_value_type(type),
+                                                         padding[0], padding[1], padding[2], padding[3])) {
+                    daemon_fail(rsp, "cannot set padding on an unmanaged space or outside the integer range.\n");
                 }
             } else {
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
         } else if (token_equals(command, COMMAND_SPACE_GAP)) {
             int gap;
-            char type[MAXLEN];
+            char type[256];
             struct token value = get_token(&message);
-            if ((sscanf(value.text, ARGUMENT_SPACE_GAP, type, &gap) == 2)) {
+            if (parse_integer_fields(value.text, type, sizeof type, &gap, 1) && parse_value_type(type)) {
                 if (!space_manager_set_gap_for_space(&g_space_manager, acting_sid, parse_value_type(type), gap)) {
-                    daemon_fail(rsp, "cannot set gap for a non-managed space.\n");
+                    daemon_fail(rsp, "cannot set gap on an unmanaged space or outside the integer range.\n");
                 }
             } else {
                 daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
@@ -2883,10 +2903,9 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             }
         } else if (token_equals(command, COMMAND_WINDOW_MOVE)) {
             float x, y;
-            char type[MAXLEN];
+            char type[256];
             struct token value = get_token(&message);
-            int consumed = 0;
-            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_MOVE "%n", type, &x, &y, &consumed) == 3 && !value.text[consumed] && isfinite(x) && isfinite(y) && parse_value_type(type)) {
+            if (parse_float_fields(value.text, type, sizeof type, &x, &y) && parse_value_type(type)) {
                 enum window_op_error result = window_manager_move_window_relative(&g_window_manager, acting_window, parse_value_type(type), x, y);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "cannot move a managed window.\n");
@@ -2896,10 +2915,9 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             }
         } else if (token_equals(command, COMMAND_WINDOW_RESIZE)) {
             float w, h;
-            char handle[MAXLEN];
+            char handle[256];
             struct token value = get_token(&message);
-            int consumed = 0;
-            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_RESIZE "%n", handle, &w, &h, &consumed) == 3 && !value.text[consumed] && isfinite(w) && isfinite(h) && parse_resize_handle(handle)) {
+            if (parse_float_fields(value.text, handle, sizeof handle, &w, &h) && parse_resize_handle(handle)) {
                 enum window_op_error result = window_manager_resize_window_relative(&g_window_manager, acting_window, parse_resize_handle(handle), w, h, true);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_NODE) {
                     daemon_fail(rsp, "cannot locate bsp node for the managed window.\n");
@@ -2913,10 +2931,9 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             }
         } else if (token_equals(command, COMMAND_WINDOW_RATIO)) {
             float r;
-            char type[MAXLEN];
+            char type[256];
             struct token value = get_token(&message);
-            int consumed = 0;
-            if (value.text && sscanf(value.text, ARGUMENT_WINDOW_RATIO "%n", type, &r, &consumed) == 2 && !value.text[consumed] && isfinite(r) && parse_value_type(type)) {
+            if (parse_float_fields(value.text, type, sizeof type, &r, NULL) && parse_value_type(type)) {
                 enum window_op_error result = window_manager_adjust_window_ratio(&g_window_manager, acting_window, parse_value_type(type), r);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "cannot adjust ratio of a non-managed window.\n");
@@ -3413,8 +3430,10 @@ static bool parse_rule(FILE *rsp, char **message, struct rule *rule, struct toke
         } else if (string_equals(key, ARGUMENT_RULE_KEY_OPACITY)) {
             if (exclusion) unsupported_exclusion = key;
 
-            int consumed = 0;
-            if (sscanf(value, "%f%n", &rule->effects.opacity, &consumed) == 1 && !value[consumed] && isfinite(rule->effects.opacity) && in_range_ii(rule->effects.opacity, 0.0f, 1.0f)) {
+            float opacity;
+            const char *end = parse_finite_float(value, &opacity);
+            if (end && !*end && in_range_ii(opacity, 0.0f, 1.0f)) {
+                rule->effects.opacity = opacity;
                 rule_effects_set_flag(&rule->effects, RULE_OPACITY);
             } else {
                 daemon_fail(rsp, "invalid value '%s' for key '%s'\n", value, key);
@@ -3831,7 +3850,11 @@ static void message_format_reply(struct message_request *r)
     else if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
     else if (r->report) diag_report_write(rsp,r->report);
-    else handle_message(rsp, r->body + r->prefix);
+    else {
+        ts_json_failed = false;
+        handle_message(rsp, r->body + r->prefix);
+        if (ts_json_failed) r->failure = FAILURE_MESSAGE "JSON reply unavailable\n";
+    }
     if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
     if (fclose(rsp) != 0) r->overflow = true;
     if (r->overflow)
