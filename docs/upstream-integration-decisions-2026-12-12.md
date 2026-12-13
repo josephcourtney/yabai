@@ -1,5 +1,7 @@
 # Upstream integration decision update — 2026-12-12
 
+[December 13 development evidence](integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 and the isolated G1 probe through 4ebadef2. Live and comparative gates remain open.
+
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 
 ## Review baselines and source activity

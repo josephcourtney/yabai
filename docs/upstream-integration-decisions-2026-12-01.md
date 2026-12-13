@@ -1,5 +1,7 @@
 # Upstream integration decision ledger — 2026-12-01
 
+[December 13 development evidence](integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 and the isolated G1 probe through 4ebadef2. Live and comparative gates remain open.
+
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
 
 > **2026-12-12 update:** See the [follow-up decision ledger](upstream-integration-decisions-2026-12-12.md) for the 78-commit Christian delta, original-upstream Mission Control correction, candidate implementation status, remaining work and revised sequence. Historical decisions below are retained.

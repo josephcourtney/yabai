@@ -1,5 +1,7 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
+[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 and the isolated G1 probe through 4ebadef2. Live and comparative gates remain open.
+
 **Status:** Proposed architecture; not implemented.  
 **Date:** 2026-11-06  
 **Scope:** Interactive organization, authoritative window management, and passive runtime diagnostics.  

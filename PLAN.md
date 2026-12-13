@@ -1,5 +1,7 @@
 # PLAN — Approved development sequence
 
+[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 and the isolated G1 probe through 4ebadef2. Live and comparative gates remain open.
+
 **Updated:** 2026-12-12. **Status:** implementation plan, not a claim of completion. Baseline: [ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d). Design authority: [DESIGN.md](DESIGN.md), [runtime diagnostics](docs/runtime-diagnostics-design.md). Source traceability and all considered/deferred/rejected changes: [December 1 ledger](docs/upstream-integration-decisions-2026-12-01.md), [December 12 update](docs/upstream-integration-decisions-2026-12-12.md). Previous plan and historical progress ledger are preserved [at the baseline](https://github.com/josephcourtney/yabai/blob/ad5f1901225940c2766310d273187c018281430d/PLAN.md).
 
 Only approved implementation, adaptation, retained-feature qualification and explicit reference-based test work appear here. A conditional port is approved only when its stated applicability and acceptance criteria are met; otherwise record no-op/blocked. No speculative feature expansion. C0–C3 denote foundational integration, O0–O8 diagnostics, N native tabs, R BSP/resize, I combined acceptance, D0–D5 interaction redesign. O9 is not scheduled. Candidate source implementation, exact native evidence and promotion are distinct; see current status and remaining obligations.
