@@ -10,6 +10,35 @@ from diagnostic_console import require
 from diagnostic_images import WARNING
 
 
+def comparison(image):
+    """Draw in image-local pixels only when the four checkpoints agree on intent."""
+    intent = image.after.intent
+    if not intent or intent != image.request.witness.intent:
+        return "<p>Stable intended frame unavailable. No comparison.</p>"
+    serial, _, frame = intent
+    x,y,w,h = image.after.bounds
+    if (image.content != (0,0,w,h) or max(abs(x),abs(y)) > 2**24):
+        return "<p>Uncertain content transform. No comparison.</p>"
+    if frame == image.after.bounds:
+        return f"<p>Recorded target {serial} matches independent CG bounds exactly.</p>"
+    a,b,c,d = frame
+    scale = image.scale
+    left,top,width,height = (a-x)*scale,(b-y)*scale,c*scale,d*scale
+    if min(width,height) <= 0:
+        return "<p>Uncertain content transform. No comparison.</p>"
+    right,bottom = max(image.width,left+width),max(image.height,top+height)
+    vx,vy = min(0,left),min(0,top)
+    return f"""<p>Frame mismatch. Blue solid shows independent CG bounds.
+Orange dashed shows recorded target {serial} at {html.escape(str(frame))} points.
+Diagram in local pixels at {scale} pixels per point, rounded at image edges.</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"
+viewBox="{vx} {vy} {right-vx} {bottom-vy}" role="img" aria-label="Observed and intended frames">
+<rect width="{image.width}" height="{image.height}" fill="#c7e6ff" stroke="#145490"
+stroke-width="4" vector-effect="non-scaling-stroke"/>
+<rect x="{left}" y="{top}" width="{width}" height="{height}" fill="none" stroke="#c24e00"
+stroke-width="3" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/></svg>"""
+
+
 class Review:
     def __init__(self, directory):
         self.directory = directory
@@ -51,7 +80,8 @@ class Review:
 <p>PID {scope.pid}, window {scope.wid}, display {scope.display}. Incident {image.incident}.
 Non-atomic interval {image.request.start_ns} to {image.end_ns} ns.</p>
 <p>Observed CG bounds {bounds}. Image {image.width} by {image.height} pixels.
-This observation cannot establish the intended layout or prove settlement.</p>
+These observations cannot prove settlement.</p>
+{comparison(image)}
 <img alt="Original window image" src="data:image/png;base64,{encoded}">
 <p>To include these pixels in a separate private JSON file, enter
 <code>export {serial} {token}</code> in the image prompt after review.</p></html>""".encode()

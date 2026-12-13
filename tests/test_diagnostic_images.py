@@ -806,3 +806,42 @@ def test_still_dispatch(images,monkeypatch,tmp_path):
     assert console.main(["--binary","fake","--still","--window-images","settings",
                          "--directory",str(session.review.directory)])==1
     assert session.closed and not owner.calls
+
+
+@pytest.mark.parametrize("case", ["mismatch","equal","superseded","stale","early","late","unattempted",
+                                  "absent","offset","invalid","future","withdrawn","unknown","never"])
+def test_review_comparison(images,case):
+    from diagnostic_image_review import comparison
+    f=Fake(images)
+    first=f.evidence()
+    ticket_time=f.now
+    f.now+=20
+    last=f.evidence()
+    for i,point in enumerate((first["before"],first["after"],last["before"],last["after"])):
+        window=point["snapshot"]["windows"][0]
+        window["cached_frame"]=[1,2,3,4]
+        if case=="absent":
+            continue
+        window["layout_effect"]={
+            "state":{"withdrawn":5,"unknown":6,"never":0}.get(case,1 if i<2 else 3),
+            "started_ns":f.now+1 if case=="future" else ticket_time-40,
+            "epoch":2 if case=="stale" else 3,
+            "attempted":0 if case=="unattempted" else 7,
+            "serial":2 if ((case=="early" and i==0) or (case=="late" and i==3)
+                           or (case=="superseded" and i>=2)) else 1,
+            "target":{"equal":[-100,10,20,10],"invalid":[True,10,20,10]}.get(case,[-103,12,22,11])}
+    f.now=ticket_time
+    ticket=f.rec.request("manual",first)
+    data=metadata()
+    if case=="offset":
+        data["filter_content_rect"][0]=1
+    serial=f.finish(ticket,evidence=last,metadata=data)
+    image=f.rec._selected(serial)
+    text=comparison(image)
+    assert image.png==sample_png()
+    if case=="mismatch":
+        assert 'viewBox="-6 0 46 26"' in text and 'x="-6" y="4" width="44" height="22"' in text
+    elif case=="equal":
+        assert "matches independent CG" in text
+    else:
+        assert "No comparison" in text and "<svg" not in text

@@ -102,3 +102,11 @@ python3 scripts/diagnostic_console.py --binary ./bin/yabai --still \
 Check PID, window and display before typing the displayed phrase. Enter cancels. The command checks the selected identity again, requests one capture and writes the temporary review page described above. Inspect the local page in the chosen directory. Enter discards the review, or type its export command for a separate private JSON copy. Each prompt waits up to 90 seconds for line input. Input from a pipe or raw terminal is refused. A terminal can be automated and does not authenticate a person. Check for leftover files on interruption, especially after requesting export. The same worker, trust and privacy limits apply. No incident or buffered capture in this command.
 
 318 Textual-enabled diagnostic tests passed, including synthetic single requests, attachment changes before capture and export, cancellation, review cleanup, invalid confirmation and pseudo-terminal line handling. No live pixels or permission changes. GQ5 remains open.
+
+## Review diagram
+
+The private review page keeps the PNG intact and draws a separate local-pixel diagram for mismatches. The blue rectangle covers the independent CG window at the captured pixel dimensions. The dashed orange rectangle uses the recorded layout target relative to that window's global point origin, scaled by the helper's pixel scale. The diagram can extend beyond the image. Exact matches display text instead. These are exact comparisons of serialized frames, independent of daemon settlement tolerance.
+
+All four model checkpoints must identify the same attempted effect, start time, target and epoch. Invalidation keeps the old serial in the daemon, so superseded effects are explicitly excluded. Missing intent, ambiguous mapping, shifted content origin or incompatible dimensions suppress the diagram. Cached frames never substitute for a target. The diagram cannot establish write success, current intent between checkpoints, settlement or the contents of any pixel.
+
+332 Textual-enabled diagnostic tests passed, including 14 synthetic diagram cases covering negative origins, 2× scale, target replacement on either side of capture, withdrawal, mismatches, invalid metadata and exact equality. Native visual alignment and overhead remain unverified.

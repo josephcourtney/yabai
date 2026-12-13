@@ -52,6 +52,7 @@ class Witness:
     ns: int
     bounds: tuple
     display_bounds: tuple
+    intent: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,24 @@ def target(point, scope):
     return snap
 
 
+def recorded_intent(snapshot, scope):
+    """Only an attempted layout effect can label intent. Cached frames are observations."""
+    window = next(w for w in snapshot["windows"] if w["id"] == scope.wid)
+    effect = window.get("layout_effect")
+    if not isinstance(effect, dict):
+        return None
+    serial, started, attempted, epoch = (effect.get(k) for k in ("serial","started_ns","attempted","epoch"))
+    frame = effect.get("target")
+    # layout_effect.h retains serial and target after invalidation.
+    state = effect.get("state")
+    if (unsigned(state) and 1 <= state <= 4
+            and unsigned(serial) and serial and unsigned(started) and 0 < started <= snapshot["ns"]
+            and unsigned(attempted) and 0 < attempted < 32 and unsigned(epoch) and epoch == scope.epoch
+            and capture.frame_valid(frame) and all(abs(v) <= 2**24 for v in frame)):
+        return serial, started, tuple(frame)
+    return None
+
+
 def witness(scope, evidence, now_ns, earliest=0):
     """Correlate O1 checkpoints, independent CG and a timestamped nonprompting GQ2 probe."""
     probe = evidence["probe"]
@@ -125,8 +144,9 @@ def witness(scope, evidence, now_ns, earliest=0):
         if a <= x and b <= y and x+w <= a+c and y+h <= b+d:
             containing.append(display)
     require(len(containing) == 1 and containing[0]["id"] == scope.display, "uncertain display")
+    intent = recorded_intent(before,scope)
     return Witness(after["revision"],after["sequence"],after["ns"],tuple(row["frame"]),
-                   tuple(containing[0]["bounds"]))
+                   tuple(containing[0]["bounds"]), intent if intent == recorded_intent(after,scope) else None)
 
 
 def verify_png(png, width, height):
