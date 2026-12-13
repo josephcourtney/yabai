@@ -1,0 +1,46 @@
+"""No AX connection or daemon. Exercise existing-app admission and activation."""
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+
+@pytest.fixture(scope="module")
+def disabled(tmp_path_factory):
+    if sys.platform != "darwin":
+        pytest.skip("requires macOS CoreFoundation")
+    out = tmp_path_factory.mktemp("disabled")
+    src = Path(__file__).resolve().parents[1] / "src"
+    owner = (src / "event_loop.c").read_text()
+    wm = (src / "window_manager.c").read_text()
+    msg = (src / "message.c").read_text()
+    space = (src / "space_manager.c").read_text()
+    body = owner[owner.index("static struct view *admission_insert("):owner.index(
+        "static void application_admit(", owner.index("static struct view *admission_insert("))]
+    body += wm[wm.index("static uint32_t *window_manager_existing_application_inventory("):
+               wm.index("enum window_op_error window_manager_set_window_insertion(")]
+    body += space[space.index("bool space_manager_refresh_application_windows("):
+                  space.index('#include "misc/topology_identity.h"')]
+    body += msg[msg.index("static bool window_reconciliation_activate("):
+                msg.index("static void window_reconciliation_update_timer(")]
+    # Stop before the unrelated application key-window query.
+    body += owner[owner.index("static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)"):
+                  owner.index("    uint32_t application_focused_window_id =")] + "}\n"
+    (out / "disabled.inc").write_text(body)
+    binary = out / "disabled"
+    subprocess.run([
+        "clang", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-unused-function",
+        "-I", src, "-I", out, "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+        Path(__file__).parent / "native/k2_disabled.m", "-o", binary, "-framework", "CoreFoundation",
+    ], check=True, timeout=45)
+    return binary
+
+
+@pytest.mark.parametrize("mode", [
+    "startup", "activation", "enabled", "stale", "partial", "wrong_owner", "claimed",
+    "space", "foreign", "no_inventory", "wrong_pid", "mission", "unknown_space",
+    "partial_server", "partial_display", "invalid_item", "known", "hidden", "detached", "preview",
+])
+def test_recovery(disabled, mode):
+    subprocess.run([disabled, mode], check=True, timeout=5)

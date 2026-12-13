@@ -1809,8 +1809,11 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,
     return list;
 }
 
-static uint32_t *window_manager_existing_application_window_list(struct application *application, int *window_count)
+static uint32_t *window_manager_existing_application_inventory(struct application *application, int *window_count, bool *complete)
 {
+    *window_count = 0;
+    *complete = false;
+    bool all_displays = true;
     int display_count;
     uint32_t *display_list = display_manager_active_display_list(&display_count);
     if (!display_list) return NULL;
@@ -1821,7 +1824,7 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat
     for (int i = 0; i < display_count; ++i) {
         int count;
         uint64_t *list = display_space_list(display_list[i], &count);
-        if (!list) continue;
+        if (!list) { all_displays = false; continue; }
 
         //
         // NOTE(asmvik): display_space_list(..) uses a linear allocator,
@@ -1833,157 +1836,182 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat
         space_count += count;
     }
 
-    return space_list ? space_window_list_for_connection(space_list, space_count, application ? application->connection : 0, window_count, true) : NULL;
+    if (!space_list) return NULL;
+    uint32_t *ids = space_read_windows(space_list, space_count, application ? application->connection : 0,
+                                       window_count, true, complete);
+    if (!all_displays) *complete = false;
+    return ids;
+}
+
+static uint32_t *window_manager_existing_application_window_list(struct application *application, int *window_count)
+{
+    bool complete;
+    uint32_t *ids = window_manager_existing_application_inventory(application, window_count, &complete);
+    return application && !complete ? NULL : ids;
 }
 
 bool window_manager_add_existing_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int refresh_index)
 {
-    bool result = false;
+    bool refresh = refresh_index != -1;
+    if (refresh && (refresh_index < 0 || refresh_index >= buf_len(wm->applications_to_refresh) ||
+                    wm->applications_to_refresh[refresh_index] != application ||
+                    window_manager_find_application(wm, application->pid) != application ||
+                    !application->is_observing || mission_control_is_active() ||
+                    g_mouse_state.current_action != MOUSE_MODE_NONE || g_mouse_state.preview_resize_active)) return false;
 
     int global_window_count;
-    uint32_t *global_window_list = window_manager_existing_application_window_list(application, &global_window_count);
-    if (!global_window_list) return result;
+    bool complete;
+    uint32_t *global_window_list = window_manager_existing_application_inventory(application, &global_window_count, &complete);
+    if (!global_window_list) return false;
 
     CFArrayRef window_list_ref = application_window_list(application);
-    int window_count = window_list_ref ? CFArrayGetCount(window_list_ref) : 0;
+    bool valid = window_list_ref && CFGetTypeID(window_list_ref) == CFArrayGetTypeID() &&
+                 CFArrayGetCount(window_list_ref) <= INT_MAX;
+    int window_count = valid ? (int)CFArrayGetCount(window_list_ref) : 0;
+    if (!valid) complete = false;
 
+    struct view **dirty = NULL;
+    bool added = false;
     int empty_count = 0;
     for (int i = 0; i < window_count; ++i) {
         AXUIElementRef window_ref = CFArrayGetValueAtIndex(window_list_ref, i);
-        uint32_t window_id = ax_window_id(window_ref);
-
-        //
-        // @cleanup
-        //
-        // :Workaround
-        //
-        // NOTE(asmvik): The AX API appears to always include a single element for Finder that returns an empty window id.
-        // This is likely the desktop window. Other similar cases should be handled the same way; simply ignore the window when
-        // we attempt to do an equality check to see if we have correctly discovered the number of windows to track.
-        //
-
-        if (!window_id) {
+        if (!window_ref || CFGetTypeID(window_ref) != AXUIElementGetTypeID()) {
+            complete = false;
+            continue;
+        }
+        uint32_t window_id = 0;
+        AXError error = diag_ax_id(window_ref, &window_id);
+        // Finder can include a desktop element without a window ID.
+        if (!window_id || error != kAXErrorSuccess) {
+            if (error != kAXErrorSuccess && error != kAXErrorNoValue) complete = false;
             ++empty_count;
             continue;
         }
+        struct window *known = window_manager_find_window(wm, window_id);
+        if (known) {
+            if (known->application != application) complete = false;
+            continue;
+        }
 
-        if (!window_manager_find_window(wm, window_id)) {
-            window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id,
-                refresh_index == -1 ? ADMISSION_INITIAL : ADMISSION_DELAYED_STARTUP);
+        pid_t pid = 0;
+        if (refresh && (diag_ax_pid(window_ref, &pid) != kAXErrorSuccess || pid != application->pid ||
+                        !creation_server_owner(window_id, pid) || window_creation_claims(application, window_ref))) {
+            complete = false;
+            continue;
+        }
+        struct window *window = window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id,
+            refresh_index == -1 ? ADMISSION_INITIAL : ADMISSION_DELAYED_STARTUP);
+        if (!window) {
+            if (refresh) complete = false;
+            continue;
+        }
+        if (refresh) {
+            added = true;
+            struct view *view = admission_place(window, 0, 0, true);
+            if (view) buf_push(dirty, view);
         }
     }
+    if (window_list_ref) CFRelease(window_list_ref);
 
-    bool unresolved=false;
-    if(refresh_index!=-1) for(int i=0;i<global_window_count;++i)
-        if(!window_manager_find_window(wm,global_window_list[i])) { unresolved=true; break; }
-    if (global_window_count != window_count-empty_count || unresolved) {
-        if (refresh_index == -1) {
-            bool missing_window = false;
-            uint32_t *app_window_list = NULL;
+    // Validate and settle the affected views even when another display is
+    // active. Leave hidden views dirty for the usual Space-change path.
+    for (int i = 0; i < buf_len(dirty); ++i)
+        if (view_is_dirty(dirty[i]) && space_is_visible(dirty[i]->sid)) view_flush(dirty[i]);
+    buf_free(dirty);
+    if (added && (workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()))
+        update_window_notifications();
 
-            for (int i = 0; i < global_window_count; ++i) {
-                struct window *window = window_manager_find_window(wm, global_window_list[i]);
-                if (!window) {
-                    missing_window = true;
-                    ts_buf_push(app_window_list, global_window_list[i]);
-                }
+    // Preserve the startup workaround's original count-mismatch gate. A
+    // failed observer with equal counts must not trigger another token scan.
+    if (!refresh && global_window_count != window_count-empty_count) {
+        bool missing_window = false;
+        uint32_t *app_window_list = NULL;
+
+        for (int i = 0; i < global_window_count; ++i) {
+            struct window *window = window_manager_find_window(wm, global_window_list[i]);
+            if (!window) {
+                missing_window = true;
+                ts_buf_push(app_window_list, global_window_list[i]);
             }
+        }
 
-            if (missing_window) {
-                debug("%s: %s has %d windows that are not yet resolved, attempting workaround\n", __FUNCTION__, application->name, ts_buf_len(app_window_list));
+        if (missing_window) {
+            debug("%s: %s has %d windows that are not yet resolved, attempting workaround\n", __FUNCTION__, application->name, ts_buf_len(app_window_list));
 
-                //
-                // NOTE(asmvik): MacOS API does not return AXUIElementRef of windows on inactive spaces.
-                // However, we can just brute-force the element_id and create the AXUIElementRef ourselves.
-                //
-                // :Attribution
-                // https://github.com/decodism
-                // https://github.com/lwouis/alt-tab-macos/issues/1324#issuecomment-2631035482
-                //
+            //
+            // NOTE(asmvik): MacOS API does not return AXUIElementRef of windows on inactive spaces.
+            // However, we can just brute-force the element_id and create the AXUIElementRef ourselves.
+            //
+            // :Attribution
+            // https://github.com/decodism
+            // https://github.com/lwouis/alt-tab-macos/issues/1324#issuecomment-2631035482
+            //
 
-                CFMutableDataRef data_ref = CFDataCreateMutable(NULL, 0x14);
-                CFDataIncreaseLength(data_ref, 0x14);
+            CFMutableDataRef data_ref = CFDataCreateMutable(NULL, 0x14);
+            CFDataIncreaseLength(data_ref, 0x14);
 
-                uint8_t *data = CFDataGetMutableBytePtr(data_ref);
-                *(uint32_t *) (data + 0x0) = application->pid;
-                *(uint32_t *) (data + 0x8) = 0x636f636f;
+            uint8_t *data = CFDataGetMutableBytePtr(data_ref);
+            *(uint32_t *) (data + 0x0) = application->pid;
+            *(uint32_t *) (data + 0x8) = 0x636f636f;
 
-                for (uint64_t element_id = 0; element_id < 0x7fff; ++element_id) {
-                    int app_window_list_len = ts_buf_len(app_window_list);
-                    if (app_window_list_len == 0) break;
+            for (uint64_t element_id = 0; element_id < 0x7fff; ++element_id) {
+                int app_window_list_len = ts_buf_len(app_window_list);
+                if (app_window_list_len == 0) break;
 
-                    memcpy(data+0xc, &element_id, sizeof(uint64_t));
-                    AXUIElementRef element_ref = _AXUIElementCreateWithRemoteToken(data_ref);
-                    if (!element_ref) continue;
-                    bool matched = false;
+                memcpy(data+0xc, &element_id, sizeof(uint64_t));
+                AXUIElementRef element_ref = _AXUIElementCreateWithRemoteToken(data_ref);
+                if (!element_ref) continue;
+                bool matched = false;
 
-                    const void *role = NULL;
-                    AXUIElementCopyAttributeValue(element_ref, kAXRoleAttribute, &role);
+                const void *role = NULL;
+                AXUIElementCopyAttributeValue(element_ref, kAXRoleAttribute, &role);
 
-                    if (role) {
-                        if (CFEqual(role, kAXWindowRole)) {
-                            uint32_t element_wid = ax_window_id(element_ref);
-                            if (element_wid != 0) {
-                                for (int i = 0; i < app_window_list_len; ++i) {
-                                    if (app_window_list[i] == element_wid) {
-                                        matched = true;
-                                        ts_buf_del(app_window_list, i);
-                                        break;
-                                    }
+                if (role) {
+                    if (CFEqual(role, kAXWindowRole)) {
+                        uint32_t element_wid = ax_window_id(element_ref);
+                        if (element_wid != 0) {
+                            for (int i = 0; i < app_window_list_len; ++i) {
+                                if (app_window_list[i] == element_wid) {
+                                    matched = true;
+                                    ts_buf_del(app_window_list, i);
+                                    break;
                                 }
-                            }
-
-                            if (matched) {
-                                window_manager_create_and_add_window(sm, wm, application, element_ref, element_wid, ADMISSION_INITIAL);
                             }
                         }
 
-                        CFRelease(role);
+                        if (matched) {
+                            window_manager_create_and_add_window(sm, wm, application, element_ref, element_wid, ADMISSION_INITIAL);
+                        }
                     }
-                    if (!matched) CFRelease(element_ref);
+
+                    CFRelease(role);
                 }
-
-                CFRelease(data_ref);
+                if (!matched) CFRelease(element_ref);
             }
 
-            missing_window=false;
-            for(int i=0;i<global_window_count;++i)
-                if(!window_manager_find_window(wm,global_window_list[i])) { missing_window=true; break; }
-            if (missing_window) {
-                debug("%s: workaround failed to resolve all windows for %s\n", __FUNCTION__, application->name);
-                bool queued = false;
-                for (int i = 0; i < buf_len(wm->applications_to_refresh); ++i)
-                    if (wm->applications_to_refresh[i] == application) { queued = true; break; }
-                if (!queued) buf_push(wm->applications_to_refresh, application);
-            } else {
-                debug("%s: workaround resolved all windows for %s\n", __FUNCTION__, application->name);
-            }
-        } else {
-            bool missing_window = false;
-
-            for (int i = 0; i < global_window_count; ++i) {
-                struct window *window = window_manager_find_window(wm, global_window_list[i]);
-                if (!window) {
-                    missing_window = true;
-                    break;
-                }
-            }
-
-            if (!missing_window) {
-                debug("%s: all windows for %s are now resolved\n", __FUNCTION__, application->name);
-                buf_del(wm->applications_to_refresh, refresh_index);
-                result = true;
-            }
+            CFRelease(data_ref);
         }
-    } else if (refresh_index != -1) {
-        debug("%s: all windows for %s are now resolved\n", __FUNCTION__, application->name);
-        buf_del(wm->applications_to_refresh, refresh_index);
-        result = true;
     }
 
-    if (window_list_ref) CFRelease(window_list_ref);
-
-    return result;
+    // Counts can agree even after registration failed or an ID was reused.
+    // Retire the hint only after a complete observation with matching owners.
+    for (int i = 0; i < global_window_count; ++i) {
+        struct window *window = window_manager_find_window(wm, global_window_list[i]);
+        if (!window || window->application != application) {
+            complete = false;
+            break;
+        }
+    }
+    if (refresh && complete) {
+        buf_del(wm->applications_to_refresh, refresh_index);
+        return true;
+    }
+    if (!refresh && !complete) {
+        for (int i = 0; i < buf_len(wm->applications_to_refresh); ++i)
+            if (wm->applications_to_refresh[i] == application) return false;
+        buf_push(wm->applications_to_refresh, application);
+    }
+    return false;
 }
 
 enum window_op_error window_manager_set_window_insertion(struct space_manager *sm, struct window *window, int direction)
