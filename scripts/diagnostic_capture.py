@@ -71,7 +71,7 @@ class PinnedExecutable:
         return result
 
 
-def invoke(argv, timeout=10, *, limit=None, cancelled=None):
+def invoke(argv, timeout=10, *, limit=None, cancelled=None, failure_report=False):
     # Enforce the byte cap while reading. A stalled helper or a descendant
     # holding stdout open must not pin a probe or accumulate a temporary file.
     if type(timeout) not in (int, float) or not 0 < timeout <= 60:
@@ -110,7 +110,7 @@ def invoke(argv, timeout=10, *, limit=None, cancelled=None):
                     child.wait(timeout=wait_budget())
                 except subprocess.TimeoutExpired:
                     wait_budget()
-            if child.returncode:
+            if child.returncode and not (failure_report and child.returncode == 1):
                 raise subprocess.CalledProcessError(child.returncode, argv)
         finally:
             # A failed read can leave stdout held by a helper's descendants.
@@ -163,7 +163,7 @@ def invoke(argv, timeout=10, *, limit=None, cancelled=None):
     wait_budget()
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unexpected schema")
-    return data
+    return (child.returncode, data) if failure_report else data
 
 
 def capture_management(query):

@@ -83,3 +83,17 @@ sentinels, System Settings, Activity Monitor, terminals, native tabs,
 inaccessible targets, generation/freshness rejection and overhead.
 Integration into immutable owner snapshots, requested versus feasible
 geometry and G2 are still pending.
+
+## Supervised operator trial
+
+From a clean checkout in a trusted shell, `python3 scripts/qualify_constraints.py --directory "$session/g1"` compiles a fresh helper and checks symbols only. Use the private session directory in the [operator procedure](operator-session-2026-12-13.md). Verify the result, architecture and exact build against the machine. No acceptance follows from symbol resolution.
+
+Only in the arranged disposable login with no daemon, competing automation or personal work, after preflight and before launching any other fixture, the operator may run the following once. Supply the independently reviewed build string from the preceding inspection as EXACT_BUILD. Do not select a target WID.
+
+```sh
+python3 scripts/qualify_constraints.py --directory "$session/g1" --disposable-fixture EXACT_BUILD
+```
+
+The supervisor compiles the same tracked source in a private temporary directory. It fingerprints the source and executable, checks isolation before and after the fixture, limits each child to seven seconds and 64 KiB, and validates all three observations against independently encoded controls and the host. The executable is transient. Each invocation writes an initial private receipt and a final JSON report referencing its basename. Preserve both, including any failure, separately from UI evidence. An initial receipt alone means incomplete. Exit 1 from the helper preserves its bounded JSON for inspection. There is no retry. A crash or timeout may provide no rows. Even a matched fixture remains local to that build and those controls.
+
+The supervisor was tested against fake reports and short shell subprocesses, including changed identity, invalid bounds, failure output, crash and timeout adapters. The combined constraints and diagnostic run passed 328 tests with Textual. No private ABI call or AppKit fixture ran.
