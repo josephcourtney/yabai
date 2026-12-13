@@ -103,42 +103,39 @@ static struct query_ids *query_ids_capture(enum query_id_kind kind, uint64_t dea
 
 // Selector resolution stays in the ordinary command parser. An empty list
 // requires positive inventory evidence, including filtered queries.
-static struct window_query *window_manager_capture_windows(enum window_query_scope scope, uint64_t id,
+static struct window_query *window_manager_capture_windows(enum query_scope scope, uint64_t id,
                                                             uint64_t flags, uint64_t deadline)
 {
-    if (ipc_now_ms()>=deadline || (scope!=WINDOW_QUERY_ALL && !id)) return NULL;
+    if (ipc_now_ms()>=deadline || (scope!=QUERY_SCOPE_ALL && !id)) return NULL;
     struct query_ids *all = NULL;
     uint32_t single = (uint32_t)id, *ids = NULL;
     int count = 0;
-    if (scope==WINDOW_QUERY_ALL) {
+    if (scope==QUERY_SCOPE_ALL) {
         all = query_ids_capture(QUERY_IDS_WINDOWS,deadline);
         if (!all) return NULL;
         count = (int)all->count;
-    } else if (scope==WINDOW_QUERY_ONE) {
+    } else if (scope==QUERY_SCOPE_WINDOW) {
         ids = &single;
         count = 1;
     } else {
         int n = 1;
         uint64_t *spaces = &id;
-        if (scope==WINDOW_QUERY_DISPLAY) {
-            size_t bytes = QUERY_IDS_MAX_SPACES*sizeof(uint64_t)+8;
-            if (g_temp_storage.used>g_temp_storage.size || bytes>g_temp_storage.size-g_temp_storage.used)
-                return NULL;
-            spaces = display_space_list((uint32_t)id,&n);
-            if (!spaces || n<=0 || n>QUERY_IDS_MAX_SPACES || ipc_now_ms()>=deadline) return NULL;
-        } else if (scope!=WINDOW_QUERY_SPACE) return NULL;
+        if (scope==QUERY_SCOPE_DISPLAY) {
+            spaces = query_display_spaces((uint32_t)id,&n);
+            if (!spaces || ipc_now_ms()>=deadline) return NULL;
+        } else if (scope!=QUERY_SCOPE_SPACE) return NULL;
         bool complete = false;
         ids = space_read_windows(spaces,n,0,&count,true,&complete);
         if (!complete || count<0 || (count && !ids)) return NULL;
     }
 
-    struct window_query *q = window_query_create(count,flags,scope==WINDOW_QUERY_ONE);
+    struct window_query *q = window_query_create(count,flags,scope==QUERY_SCOPE_WINDOW);
     if (!q) goto fail;
     for (int i=0; i<count; ++i) {
         if (ipc_now_ms()>=deadline) goto fail;
         uint32_t wid = all ? (uint32_t)all->values[i] : ids[i];
         struct window *w = window_manager_find_window(&g_window_manager,wid);
-        if (!wid || (!w && scope==WINDOW_QUERY_ONE) ||
+        if (!wid || (!w && scope==QUERY_SCOPE_WINDOW) ||
             (w && (w->id!=wid || __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id)) ||
             !window_query_collect(q,i,w,wid) ||
             (w && __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id)) goto fail;

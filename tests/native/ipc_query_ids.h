@@ -45,7 +45,7 @@ static uint32_t *fixture_read_windows(uint64_t *spaces,int n,int cid,int *count,
 {
     static uint32_t wid = 123;
     assert(pthread_main_np() && !cid && minimized);
-    assert(n==(spaces==fixture_spaces ? 2 : 1) && *spaces==42);
+    assert(n==(spaces==fixture_spaces ? 2 : 1) && (*spaces==42 || *spaces==43));
     *count = fixture_count;
     *complete = fixture_complete;
     return fixture_count ? &wid : NULL;

@@ -184,9 +184,9 @@ uint32_t window_display_id(uint32_t wid);
 uint64_t window_space(uint32_t wid);
 uint64_t window_single_space(uint32_t wid);
 uint64_t *window_space_list(uint32_t wid, int *count);
-enum window_query_scope { WINDOW_QUERY_ALL, WINDOW_QUERY_DISPLAY, WINDOW_QUERY_SPACE, WINDOW_QUERY_ONE };
+enum query_scope { QUERY_SCOPE_ALL, QUERY_SCOPE_DISPLAY, QUERY_SCOPE_SPACE, QUERY_SCOPE_WINDOW };
 struct window_query;
-static struct window_query *window_manager_capture_windows(enum window_query_scope scope, uint64_t id,
+static struct window_query *window_manager_capture_windows(enum query_scope scope, uint64_t id,
                                                             uint64_t flags, uint64_t deadline);
 static bool window_query_write(FILE *rsp, const struct window_query *q, uint64_t deadline, bool newline);
 static void window_query_free(struct window_query *q);

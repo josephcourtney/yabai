@@ -184,6 +184,8 @@ static bool window_query_frame_valid(CGRect frame)
 // Values shared by direct inspection and worker replies. Variable text uses
 // one-based offsets, so growing storage cannot invalidate previously copied
 // rows. The only shared pointers are labels from immutable string tables.
+#include "misc/query_strings.h"
+
 struct window_query_row {
     uint32_t id, app, title, scratchpad, role, subrole;
     int pid, display, space, level, sub_level, stack_index;
@@ -197,8 +199,7 @@ struct window_query {
     uint64_t flags;
     unsigned count;
     bool single;
-    char *text;
-    size_t used, capacity, row_max;
+    struct query_strings strings;
     struct window_query_row rows[];
 };
 
@@ -216,66 +217,21 @@ static struct window_query *window_query_create(unsigned count, uint64_t flags, 
 
 static void window_query_free(struct window_query *q)
 {
-    if (q) free(q->text);
+    if (q) free(q->strings.text);
     free(q);
-}
-
-static char *window_query_reserve(struct window_query *q, size_t bytes, uint32_t *offset)
-{
-    if (bytes >= IPC_REPLY_LIMIT-q->used) return NULL;
-    size_t needed = q->used+bytes+1;
-    if (needed>q->capacity) {
-        size_t capacity = q->capacity ? q->capacity : 256;
-        while (capacity<needed) capacity*=2;
-        char *buffer = realloc(q->text,capacity);
-        if (!buffer) return NULL;
-        q->text = buffer;
-        q->capacity = capacity;
-    }
-    *offset = (uint32_t)q->used+1;
-    char *dst = q->text+q->used;
-    dst[bytes] = 0;
-    q->used = needed;
-    return dst;
-}
-
-static bool window_query_copy(struct window_query *q, const char *s, uint32_t *offset)
-{
-    if (!s || !*s) return true;
-    size_t n = strnlen(s,IPC_REPLY_LIMIT-q->used);
-    char *dst = window_query_reserve(q,n,offset);
-    if (!dst) return false;
-    memcpy(dst,s,n);
-    return true;
-}
-
-static bool window_query_string(struct window_query *q, CFStringRef string, uint32_t *offset)
-{
-    if (!string) return true;
-    if (CFGetTypeID(string)!=CFStringGetTypeID()) return false;
-    CFIndex n = CFStringGetLength(string), bytes = 0;
-    if (!n) return true;
-    if (n<0 || (size_t)n>=IPC_REPLY_LIMIT-q->used) return false;
-    CFRange range = CFRangeMake(0,n);
-    if (CFStringGetBytes(string,range,kCFStringEncodingUTF8,0,false,NULL,0,&bytes)!=n || bytes<=0) return false;
-    char *dst = window_query_reserve(q,(size_t)bytes,offset);
-    CFIndex written = 0;
-    return dst && CFStringGetBytes(string,range,kCFStringEncodingUTF8,0,false,
-                                  (UInt8 *)dst,bytes,&written)==n &&
-           written==bytes && !memchr(dst,0,(size_t)bytes);
 }
 
 static bool window_query_collect(struct window_query *q, unsigned index, struct window *w, uint32_t wid)
 {
     struct window_query_row *row = &q->rows[index];
     uint64_t flags = q->flags;
-    size_t start = q->used;
+    size_t start = q->strings.used;
     row->id = wid;
     if (flags & (WINDOW_PROPERTY_PID|WINDOW_PROPERTY_APP)) {
         if (w) {
             if (!w->application) return false;
             row->pid = w->application->pid;
-            if ((flags & WINDOW_PROPERTY_APP) && !window_query_copy(q,w->application->name,&row->app)) return false;
+            if ((flags & WINDOW_PROPERTY_APP) && !query_copy(&q->strings,w->application->name,&row->app)) return false;
         } else {
             int connection = 0;
             if (SLSGetWindowOwner(g_connection,wid,&connection)!=kCGErrorSuccess || !connection ||
@@ -285,25 +241,25 @@ static bool window_query_collect(struct window_query *q, unsigned index, struct 
                 int n = proc_name(row->pid,name,sizeof name);
                 if (n<=0 || (size_t)n>=sizeof name || !name[0]) return false;
                 name[n] = 0;
-                if (!window_query_copy(q,name,&row->app)) return false;
+                if (!query_copy(&q->strings,name,&row->app)) return false;
             }
         }
     }
     if (flags & WINDOW_PROPERTY_TITLE) {
         if (w) {
-            if (!window_query_string(q,w->title,&row->title)) return false;
+            if (!query_string(&q->strings,w->title,&row->title)) return false;
         } else {
             CFTypeRef value = NULL;
             CGError status = SLSCopyWindowProperty(g_connection,wid,CFSTR("kCGSWindowTitle"),&value);
-            bool valid = status==kCGErrorSuccess && window_query_string(q,value,&row->title);
+            bool valid = status==kCGErrorSuccess && query_string(&q->strings,value,&row->title);
             if (value) CFRelease(value);
             if (!valid) return false;
         }
     }
-    if (w && (flags & WINDOW_PROPERTY_SCRATCHPAD) && !window_query_copy(q,w->scratchpad,&row->scratchpad)) return false;
-    if (w && (flags & WINDOW_PROPERTY_ROLE) && !window_query_string(q,w->role,&row->role)) return false;
-    if (w && (flags & WINDOW_PROPERTY_SUBROLE) && !window_query_string(q,w->subrole,&row->subrole)) return false;
-    if (q->used-start > q->row_max) q->row_max = q->used-start;
+    if (w && (flags & WINDOW_PROPERTY_SCRATCHPAD) && !query_copy(&q->strings,w->scratchpad,&row->scratchpad)) return false;
+    if (w && (flags & WINDOW_PROPERTY_ROLE) && !query_string(&q->strings,w->role,&row->role)) return false;
+    if (w && (flags & WINDOW_PROPERTY_SUBROLE) && !query_string(&q->strings,w->subrole,&row->subrole)) return false;
+    if (q->strings.used-start > q->strings.row_max) q->strings.row_max = q->strings.used-start;
     if (flags & WINDOW_PROPERTY_FRAME) {
         row->frame = w ? w->frame : CGRectMake(NAN,NAN,NAN,NAN);
         if ((!w && SLSGetWindowBounds(g_connection,wid,&row->frame)!=kCGErrorSuccess) ||
@@ -374,11 +330,6 @@ static bool window_query_collect(struct window_query *q, unsigned index, struct 
     return true;
 }
 
-static const char *window_query_text(const struct window_query *q, uint32_t offset, struct json_scratch *scratch)
-{
-    return offset ? json_text(q->text+(offset-1),scratch) : "";
-}
-
 static bool window_query_write_row(FILE *rsp, const struct window_query *q, const struct window_query_row *r,
                                    struct json_scratch *scratch)
 {
@@ -395,11 +346,11 @@ static bool window_query_write_row(FILE *rsp, const struct window_query *q, cons
         switch (key) {
         case WINDOW_PROPERTY_ID: fprintf(rsp,"%d",(int32_t)r->id); break;
         case WINDOW_PROPERTY_PID: fprintf(rsp,"%d",r->pid); break;
-        case WINDOW_PROPERTY_APP: text=window_query_text(q,r->app,scratch); break;
-        case WINDOW_PROPERTY_TITLE: text=window_query_text(q,r->title,scratch); break;
-        case WINDOW_PROPERTY_SCRATCHPAD: text=window_query_text(q,r->scratchpad,scratch); break;
-        case WINDOW_PROPERTY_ROLE: text=window_query_text(q,r->role,scratch); break;
-        case WINDOW_PROPERTY_SUBROLE: text=window_query_text(q,r->subrole,scratch); break;
+        case WINDOW_PROPERTY_APP: text=query_text(&q->strings,r->app,scratch); break;
+        case WINDOW_PROPERTY_TITLE: text=query_text(&q->strings,r->title,scratch); break;
+        case WINDOW_PROPERTY_SCRATCHPAD: text=query_text(&q->strings,r->scratchpad,scratch); break;
+        case WINDOW_PROPERTY_ROLE: text=query_text(&q->strings,r->role,scratch); break;
+        case WINDOW_PROPERTY_SUBROLE: text=query_text(&q->strings,r->subrole,scratch); break;
         case WINDOW_PROPERTY_FRAME:
             fprintf(rsp,"{\n\t\t\"x\":%.4f,\n\t\t\"y\":%.4f,\n\t\t\"w\":%.4f,\n\t\t\"h\":%.4f\n\t}",
                     r->frame.origin.x,r->frame.origin.y,r->frame.size.width,r->frame.size.height);
@@ -425,7 +376,7 @@ static bool window_query_write_row(FILE *rsp, const struct window_query *q, cons
 static bool window_query_write(FILE *rsp, const struct window_query *q, uint64_t deadline, bool newline)
 {
     if (!q || ipc_now_ms()>=deadline) return false;
-    struct json_scratch scratch = {.capacity=min(q->row_max*6,IPC_REPLY_LIMIT)};
+    struct json_scratch scratch = {.capacity=min(q->strings.row_max*6,IPC_REPLY_LIMIT)};
     if (scratch.capacity && !(scratch.memory=malloc(scratch.capacity))) return false;
     bool ok = q->single || fputc('[',rsp)!=EOF;
     for (unsigned i=0; ok && i<q->count; ++i) {

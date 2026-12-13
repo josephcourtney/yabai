@@ -25,24 +25,6 @@ static unsigned display_manager_query_ids(uint32_t *ids)
     return count;
 }
 
-bool display_manager_query_displays(FILE *rsp, uint64_t flags)
-{
-    TIME_FUNCTION;
-
-    int count;
-    uint32_t *display_list = display_manager_active_display_list(&count);
-    if (!display_list) return false;
-
-    fprintf(rsp, "[");
-    for (int i = 0; i < count; ++i) {
-        display_serialize(rsp, display_list[i], flags);
-        fprintf(rsp, "%c", i < count - 1 ? ',' : ']');
-    }
-    fprintf(rsp, "\n");
-
-    return true;
-}
-
 struct display_label *display_manager_get_label_for_display(struct display_manager *dm, uint32_t did)
 {
     for (int i = 0; i < buf_len(dm->labels); ++i) {

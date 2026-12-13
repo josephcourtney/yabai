@@ -11,6 +11,8 @@ struct process { uint32_t references; char *name; };
 enum query_id_kind { QUERY_IDS_WINDOWS };
 enum policy_kind { POLICY_NONE };
 // Rejection precedes owner capture. Any attached result would violate that path.
+struct topology_query;
+static void topology_free(struct topology_query *q) { assert(!q); }
 struct policy_list;
 struct window_query;
 static void policy_list_free(struct policy_list *list) { assert(!list); }

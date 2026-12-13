@@ -3136,189 +3136,113 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
     }
 }
 
+struct topology_query;
+static struct topology_query *topology_capture(bool displays, enum query_scope scope, uint64_t id,
+                                               uint64_t flags, uint64_t deadline, struct view *direct);
+static bool topology_write(FILE *rsp, const struct topology_query *q, uint64_t deadline, bool newline);
+static void topology_free(struct topology_query *q);
+
 static void handle_domain_query(FILE *rsp, struct token domain, char *message,
-                                struct window_query **windows, uint64_t deadline)
+                                struct window_query **windows, struct topology_query **topology, uint64_t deadline)
 {
     TIME_FUNCTION;
 
     struct token command = get_token(&message);
-    if (token_equals(command, COMMAND_QUERY_DISPLAYS)) {
-        struct properties properties = parse_properties(rsp, get_token(&message), display_property_val, display_property_str, array_count(display_property_str));
-        if (properties.did_error) return;
+    bool displays = token_equals(command,COMMAND_QUERY_DISPLAYS);
+    bool spaces = token_equals(command,COMMAND_QUERY_SPACES);
+    struct properties properties;
+    if (displays) {
+        properties = parse_properties(rsp,get_token(&message),display_property_val,display_property_str,array_count(display_property_str));
+    } else if (spaces) {
+        properties = parse_properties(rsp,get_token(&message),space_property_val,space_property_str,array_count(space_property_str));
+    } else if (token_equals(command,COMMAND_QUERY_WINDOWS)) {
+        properties = parse_properties(rsp,get_token(&message),window_property_val,window_property_str,array_count(window_property_str));
+    } else {
+        daemon_fail(rsp, "unknown command '%.*s' for domain '%.*s'\n", command.length, command.text, domain.length, domain.text);
+        return;
+    }
+    if (properties.did_error) return;
 
-        struct token option = properties.did_parse ? get_token(&message) : properties.token;
-        if (token_equals(option, ARGUMENT_QUERY_DISPLAY)) {
-            uint32_t acting_did = display_manager_active_display_id();
-            struct selector selector = parse_display_selector(rsp, &message, acting_did, true);
+    enum query_scope scope = QUERY_SCOPE_ALL;
+    uint64_t id = 0;
+    struct token option = properties.did_parse ? get_token(&message) : properties.token;
+    if (token_equals(option, ARGUMENT_QUERY_DISPLAY)) {
+        uint32_t acting_did = display_manager_active_display_id();
+        struct selector selector = parse_display_selector(rsp, &message, acting_did, true);
 
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.did) {
-                    acting_did = selector.did;
-                } else {
-                    return;
-                }
-            }
-
-            display_serialize(rsp, acting_did, properties.flags);
-            fprintf(rsp, "\n");
-        } else if (token_equals(option, ARGUMENT_QUERY_SPACE)) {
-            uint64_t acting_sid = space_manager_active_space();
-            struct selector selector = parse_space_selector(rsp, &message, acting_sid, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.sid) {
-                    acting_sid = selector.sid;
-                } else {
-                    return;
-                }
-            }
-
-            uint32_t did = space_display_id(acting_sid);
-            if (!did) {
-                daemon_fail(rsp, "could not resolve display for space.\n");
+        if (token_is_valid(selector.token)) {
+            if (selector.did_parse && selector.did) {
+                acting_did = selector.did;
+            } else {
                 return;
             }
-            display_serialize(rsp, did, properties.flags);
-            fprintf(rsp, "\n");
-        } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
-            struct window *acting_window = window_manager_focused_window(&g_window_manager);
-            struct selector selector = parse_window_selector(rsp, &message, acting_window, true);
+        }
 
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.window) {
-                    acting_window = selector.window;
-                } else {
-                    return;
-                }
-            }
+        scope = QUERY_SCOPE_DISPLAY;
+        id = acting_did;
+    } else if (token_equals(option, ARGUMENT_QUERY_SPACE)) {
+        uint64_t acting_sid = space_manager_active_space();
+        struct selector selector = parse_space_selector(rsp, &message, acting_sid, true);
 
-            uint32_t did = acting_window ? window_display_id(acting_window->id) : 0;
-            if (did) {
-                display_serialize(rsp, did, properties.flags);
-                fprintf(rsp, "\n");
+        if (token_is_valid(selector.token)) {
+            if (selector.did_parse && selector.sid) {
+                acting_sid = selector.sid;
             } else {
-                daemon_fail(rsp, "could not resolve display for window.\n");
+                return;
             }
-        } else if (token_is_valid(option)) {
-            daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);
+        }
+
+        scope = QUERY_SCOPE_SPACE;
+        id = acting_sid;
+    } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
+        struct window *acting_window = window_manager_focused_window(&g_window_manager);
+        struct selector selector = parse_window_selector(rsp, &message, acting_window, true);
+
+        if (token_is_valid(selector.token)) {
+            if (selector.did_parse && selector.window) {
+                acting_window = selector.window;
+            } else {
+                return;
+            }
+        }
+
+        if (acting_window) {
+            scope = QUERY_SCOPE_WINDOW;
+            id = acting_window->id;
         } else {
-            display_manager_query_displays(rsp, properties.flags);
-        }
-    } else if (token_equals(command, COMMAND_QUERY_SPACES)) {
-        struct properties properties = parse_properties(rsp, get_token(&message), space_property_val, space_property_str, array_count(space_property_str));
-        if (properties.did_error) return;
-
-        struct token option = properties.did_parse ? get_token(&message) : properties.token;
-        if (token_equals(option, ARGUMENT_QUERY_DISPLAY)) {
-            uint32_t acting_did = display_manager_active_display_id();
-            struct selector selector = parse_display_selector(rsp, &message, acting_did, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.did) {
-                    acting_did = selector.did;
-                } else {
-                    return;
-                }
-            }
-
-            if (!space_manager_query_spaces_for_display(rsp, acting_did, properties.flags)) {
-                daemon_fail(rsp, "could not retrieve spaces for display.\n");
-            }
-        } else if (token_equals(option, ARGUMENT_QUERY_SPACE)) {
-            uint64_t acting_sid = space_manager_active_space();
-            struct selector selector = parse_space_selector(rsp, &message, acting_sid, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.sid) {
-                    acting_sid = selector.sid;
-                } else {
-                    return;
-                }
-            }
-
-            if (!space_manager_query_space(rsp, acting_sid, properties.flags)) {
-                daemon_fail(rsp, "could not retrieve space details.\n");
-            }
-        } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
-            struct window *acting_window = window_manager_focused_window(&g_window_manager);
-            struct selector selector = parse_window_selector(rsp, &message, acting_window, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.window) {
-                    acting_window = selector.window;
-                } else {
-                    return;
-                }
-            }
-
-            if (acting_window) {
-                space_manager_query_spaces_for_window(rsp, acting_window, properties.flags);
-            } else {
-                daemon_fail(rsp, "could not find window to retrieve space details.\n");
-            }
-        } else if (token_is_valid(option)) {
-            daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);
-        } else if (!space_manager_query_spaces_for_displays(rsp, properties.flags)) {
-            daemon_fail(rsp, "could not retrieve spaces for displays.\n");
-        }
-    } else if (token_equals(command, COMMAND_QUERY_WINDOWS)) {
-        struct properties properties = parse_properties(rsp, get_token(&message), window_property_val, window_property_str, array_count(window_property_str));
-        if (properties.did_error) return;
-
-        enum window_query_scope scope = WINDOW_QUERY_ALL;
-        uint64_t id = 0;
-        struct token option = properties.did_parse ? get_token(&message) : properties.token;
-        if (token_equals(option, ARGUMENT_QUERY_DISPLAY)) {
-            uint32_t acting_did = display_manager_active_display_id();
-            struct selector selector = parse_display_selector(rsp, &message, acting_did, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.did) {
-                    acting_did = selector.did;
-                } else {
-                    return;
-                }
-            }
-
-            scope = WINDOW_QUERY_DISPLAY;
-            id = acting_did;
-        } else if (token_equals(option, ARGUMENT_QUERY_SPACE)) {
-            uint64_t acting_sid = space_manager_active_space();
-            struct selector selector = parse_space_selector(rsp, &message, acting_sid, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.sid) {
-                    acting_sid = selector.sid;
-                } else {
-                    return;
-                }
-            }
-
-            scope = WINDOW_QUERY_SPACE;
-            id = acting_sid;
-        } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
-            struct window *acting_window = window_manager_focused_window(&g_window_manager);
-            struct selector selector = parse_window_selector(rsp, &message, acting_window, true);
-
-            if (token_is_valid(selector.token)) {
-                if (selector.did_parse && selector.window) {
-                    acting_window = selector.window;
-                } else {
-                    return;
-                }
-            }
-
-            if (acting_window) {
-                scope = WINDOW_QUERY_ONE;
-                id = acting_window->id;
-            } else {
-                daemon_fail(rsp, "could not retrieve window details.\n");
-                return;
-            }
-        } else if (token_is_valid(option)) {
-            daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);
+            if (displays) daemon_fail(rsp, "could not resolve display for window.\n");
+            else if (spaces) daemon_fail(rsp, "could not find window to retrieve space details.\n");
+            else daemon_fail(rsp, "could not retrieve window details.\n");
             return;
         }
+    } else if (token_is_valid(option)) {
+        daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);
+        return;
+    }
+
+    if (displays && (scope==QUERY_SCOPE_SPACE || scope==QUERY_SCOPE_WINDOW)) {
+        bool by_space = scope==QUERY_SCOPE_SPACE;
+        id = by_space ? space_display_id(id) : window_display_id((uint32_t)id);
+        if (!id) {
+            daemon_fail(rsp, "could not resolve display for %s.\n",by_space ? "space" : "window");
+            return;
+        }
+        scope = QUERY_SCOPE_DISPLAY;
+    }
+    if (displays || spaces) {
+        struct topology_query *result = topology_capture(displays,scope,id,properties.flags,deadline,NULL);
+        if (!result) {
+            if (displays) daemon_fail(rsp, "could not retrieve display details.\n");
+            else if (scope==QUERY_SCOPE_DISPLAY) daemon_fail(rsp, "could not retrieve spaces for display.\n");
+            else if (scope==QUERY_SCOPE_ALL) daemon_fail(rsp, "could not retrieve spaces for displays.\n");
+            else daemon_fail(rsp, "could not retrieve space details.\n");
+        } else if (topology) {
+            *topology = result;
+        } else {
+            if (!topology_write(rsp,result,deadline,true)) ts_json_failed = true;
+            topology_free(result);
+        }
+    } else {
         struct window_query *result = window_manager_capture_windows(scope,id,properties.flags,deadline);
         if (!result) {
             ts_json_failed = true;
@@ -3328,8 +3252,6 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message,
             if (!window_query_write(rsp,result,deadline,true)) ts_json_failed = true;
             window_query_free(result);
         }
-    } else {
-        daemon_fail(rsp, "unknown command '%.*s' for domain '%.*s'\n", command.length, command.text, domain.length, domain.text);
     }
 }
 
@@ -3751,7 +3673,7 @@ static void handle_domain_signal(FILE *rsp, struct token domain, char *message)
     }
 }
 
-static void message_dispatch(FILE *rsp, char *message, struct window_query **windows, uint64_t deadline)
+static void message_dispatch(FILE *rsp, char *message, struct window_query **windows, struct topology_query **topology, uint64_t deadline)
 {
     struct token domain = get_token(&message);
     if (token_equals(domain, "diagnostics")) {
@@ -3765,7 +3687,7 @@ static void message_dispatch(FILE *rsp, char *message, struct window_query **win
     } else if (token_equals(domain, DOMAIN_WINDOW)) {
         handle_domain_window(rsp, domain, message);
     } else if (token_equals(domain, DOMAIN_QUERY)) {
-        handle_domain_query(rsp, domain, message, windows, deadline);
+        handle_domain_query(rsp, domain, message, windows, topology, deadline);
     } else if (token_equals(domain, DOMAIN_RULE)) {
         handle_domain_rule(rsp, domain, message);
     } else if (token_equals(domain, DOMAIN_SIGNAL)) {
@@ -3777,7 +3699,7 @@ static void message_dispatch(FILE *rsp, char *message, struct window_query **win
 
 void handle_message(FILE *rsp, char *message)
 {
-    message_dispatch(rsp,message,NULL,UINT64_MAX);
+    message_dispatch(rsp,message,NULL,NULL,UINT64_MAX);
 }
 
 // At most four admitted requests, including timed-out requests still
@@ -3818,6 +3740,7 @@ struct message_request {
     enum policy_kind policy;
     struct policy_list *list;
     struct window_query *windows;
+    struct topology_query *topology;
     struct diag_status *status;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
@@ -3874,6 +3797,7 @@ static void message_request_release(struct message_request *r)
     free(r->ids);
     policy_list_free(r->list);
     window_query_free(r->windows);
+    topology_free(r->topology);
     free(r->snapshot);
     free(r->status);
     free(r->history);
@@ -3900,6 +3824,10 @@ static void message_format_reply(struct message_request *r)
     } else if (r->policy) {
         if (!policy_write(rsp,r->list,r->deadline))
             r->failure = FAILURE_MESSAGE "policy list reply unavailable\n";
+    } else if (r->topology) {
+        ts_json_failed = false;
+        if (!topology_write(rsp,r->topology,r->deadline,true))
+            r->failure = FAILURE_MESSAGE "topology query reply unavailable\n";
     } else if (r->windows) {
         ts_json_failed = false;
         if (!window_query_write(rsp,r->windows,r->deadline,true))
@@ -3911,7 +3839,7 @@ static void message_format_reply(struct message_request *r)
     else {
         ts_json_failed = false;
         // Only a queued request has a worker to receive an immutable result.
-        if (r->completed) message_dispatch(rsp,r->body+r->prefix,&r->windows,r->deadline);
+        if (r->completed) message_dispatch(rsp,r->body+r->prefix,&r->windows,&r->topology,r->deadline);
         else handle_message(rsp,r->body+r->prefix);
         if (ts_json_failed) r->failure = FAILURE_MESSAGE "JSON reply unavailable\n";
     }
@@ -4073,7 +4001,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->id_query || r->policy || r->windows || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
+    if ((r->id_query || r->policy || r->windows || r->topology || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

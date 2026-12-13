@@ -116,6 +116,54 @@ uint64_t fixture_tags(CFTypeRef it) { return 1; }
 uint64_t fixture_attributes(CFTypeRef it) { return 2; }
 int fixture_level(CFTypeRef it) { return 0; }
 
+// Original display and Space traversals from d01ddbc5.
+static bool display_manager_query_displays(FILE *rsp, uint64_t flags)
+{
+    TIME_FUNCTION;
+
+    int count;
+    uint32_t *display_list = display_manager_active_display_list(&count);
+    if (!display_list) return false;
+
+    fprintf(rsp, "[");
+    for (int i = 0; i < count; ++i) {
+        display_serialize(rsp, display_list[i], flags);
+        fprintf(rsp, "%c", i < count - 1 ? ',' : ']');
+    }
+    fprintf(rsp, "\n");
+
+    return true;
+}
+
+static bool space_manager_query_spaces_for_displays(FILE *rsp, uint64_t flags)
+{
+    TIME_FUNCTION;
+
+    int display_count;
+    uint32_t *display_list = display_manager_active_display_list(&display_count);
+    if (!display_list) return false;
+
+    fprintf(rsp, "[");
+    for (int i = 0; i < display_count; ++i) {
+        int space_count;
+        uint64_t *space_list = display_space_list(display_list[i], &space_count);
+        if (!space_list) continue;
+
+        for (int j = 0; j < space_count; ++j) {
+            struct view *view = space_manager_query_view(&g_space_manager, space_list[j]);
+            if (!view) continue;
+
+            view_serialize(rsp, view, flags);
+            if (j < space_count - 1) fprintf(rsp, ",");
+        }
+
+        fprintf(rsp, "%c", i < display_count - 1 ? ',' : ']');
+    }
+    fprintf(rsp, "\n");
+
+    return true;
+}
+
 // Original traversal from abc5af27, retained solely as an independent
 // compatibility reference for the checked all-display inventory.
 static void window_manager_query_windows_for_spaces(FILE *rsp, uint64_t *space_list, int space_count, uint64_t flags)

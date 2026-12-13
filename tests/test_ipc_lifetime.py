@@ -21,14 +21,14 @@ def test_worker_timeout_and_snapshot(tmp_path, adapter):
         manager = (src / "window_manager.c").read_text()
         start = manager.index("static struct window_query *window_manager_capture_windows")
         end = manager.index("bool window_manager_rule_matches_window", start)
+        mocks = ("#define query_ids_capture fixture_capture\n"
+                 "#define space_read_windows fixture_read_windows\n"
+                 "#define display_space_list fixture_display_spaces\n")
+        restore = "#undef query_ids_capture\n#undef space_read_windows\n#undef display_space_list\n"
         (tmp_path / "window_manager.c").write_text(
-            manager[:start] +
-            "#define query_ids_capture fixture_capture\n"
-            "#define space_read_windows fixture_read_windows\n"
-            "#define display_space_list fixture_display_spaces\n" +
-            manager[start:end] +
-            "#undef query_ids_capture\n#undef space_read_windows\n#undef display_space_list\n" +
-            manager[end:])
+            manager[:start] + mocks + manager[start:end] + restore + manager[end:])
+        (tmp_path / "query_topology.c").write_text(
+            mocks + (src / "query_topology.c").read_text() + restore)
         text = fixture.read_text().replace('../../src/manifest.m', 'manifest.m').replace(
             '../../src/misc/socket_io.h', 'misc/socket_io.h')
         insertion = '    static const char check[]'

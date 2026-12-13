@@ -95,6 +95,7 @@ static struct r1_state registration_recovery;
 #include "view.c"
 #include "bsp_resize_preview.c"
 #include "window.c"
+#include "query_topology.c"
 #include "process_manager.c"
 #include "application.c"
 #include "display_manager.c"
