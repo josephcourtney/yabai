@@ -156,3 +156,27 @@ b5d0bb2a74681995b3d4493c10b67d8ddf7fa133ce933c32ee461d2bfceec348  bin/yabai
 Temporary logs and suite manifest in /private/tmp/yabai-gate.8KKUUq. Nonprompting Accessibility trusted. Scroot and borders absent. No invalid-window messages in the preceding 30 seconds. The separate R1 daemon (PID 25784) still prevented isolated qualification. Left it running. No candidate daemon, UI action, capture or fixture launch. All earlier Q1 failures remain open.
 
 Subsequent ca3fd63 [capture consent](gq4-images.md) passed 266 diagnostic tests with Textual. A fresh combined gate and suite build are required before the operator session. No promotion.
+
+## Signed checkout 7a7337a0a02e6309af45a1e2b18560ffa284b166
+
+| Change | Evidence and limits |
+| --- | --- |
+| ca3fd63f | [Consent expiry](gq4-images.md) integrated. Real media remains untested. |
+| e1de0e57 | [Profile screening](c2-attribution-audit.md) checks ID sets and rejection reasons. 379 synthetic checks. |
+| 2924506b | [C3](c3-transfer-audit.md) guards warp, stack and sticky transitions around native effects. 123 focused cases. A completed unstick or focus effect can persist after refusal. |
+| 00b1552f | [N2](n2-lifecycle.md) fixtures cover additive arrival, closing a hidden member and a selected successor. No production grouping. |
+| 7a7337a0 | [O05](o05-coverage.md) publishes owner request outcomes and leaves per-ID delivery unknown. No new subscription policy. |
+
+Clean 00b1552f passed 996 Python tests with three optional skips, 56 native tests, portable checks, 300 Textual tests and separate IPC sanitizers. No signed build for that intermediate checkpoint. The same clean gates at 7a7337a0 passed 997 Python tests with three optional skips, 56 native tests, portable checks, 301 Textual tests and IPC ASan/UBSan and TSan. macOS 27.0.1 arm64 (26A434). Five existing CVDisplayLink warnings in native tests. Signed suite SHA-256 follows.
+
+```text
+1d61c5a324085fdc6db7d84a5edeaac721690f14e90b724460d1e30d3b348c1d  bin/yabai
+46a16d53900f9e22f6a0adba8a8edf7f0e8bc4dac630021862582b39f95b446f  bin/diagnostic-observer
+ebfdb3e50ca29849849bac1e5e38c2f78aba790f88557604aaa7235cd5d8dfaa  bin/qualification-ui-driver
+5ab7973394fd89bfc266ea4a23e68a163ff9d915687170802d3d2dc8c277b48f  bin/qualification-capture
+89ff1ae58e7205a7563bbfb32b81257a2703e8f9176eb2f3c74295d3668b9c6b  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Temporary logs in /private/tmp/yabai-gate.2spcQB. Accessibility trusted, Scroot and borders absent. PID 25784 from the other R1 checkout prevented isolation. Ten invalid-window messages preceded any candidate daemon launch. Attribution unknown. No interactive pass, service change or deployment. Retain the seven Q1 failures and the [operator gates](operator-session-2026-12-13.md).
+
+Post-build f5256463 [G1 supervisor](g1-probe.md) passed 328 combined diagnostic and constraint checks. Its symbols-only helper on 26A434 had SHA-256 e00a58e7a31b70c506b8227cb5ff13779fd5e76dc319dab309031850bfc115dc. No invocation of the private ABI. Subsequent 332619f3 [K2](k2-disabled.md) requires checked ownership on the inline and fallback paths. Repeat the combined gates before any operator trial.

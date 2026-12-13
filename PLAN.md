@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed 0267ec1e, incomplete inventory guards, two-leg swap validation and signed helper verification. Isolation failed at preflight. The later ca3fd63 bounds consent during capture. Prior performance failures and all live gates remain open.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed 7a7337a0, guarded Space transfers, passive notification reporting, matched profile screening and offline tab succession. Preflight refused isolation. Later G1 supervision and K2 identity guards require a new build. No live or performance gate advanced.
 
 **Updated:** 2026-12-12. **Status:** implementation plan, not a claim of completion. Baseline: [ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d). Design authority: [DESIGN.md](DESIGN.md), [runtime diagnostics](docs/runtime-diagnostics-design.md). Source traceability and all considered/deferred/rejected changes: [December 1 ledger](docs/upstream-integration-decisions-2026-12-01.md), [December 12 update](docs/upstream-integration-decisions-2026-12-12.md). Previous plan and historical progress ledger are preserved [at the baseline](https://github.com/josephcourtney/yabai/blob/ad5f1901225940c2766310d273187c018281430d/PLAN.md).
 

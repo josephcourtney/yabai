@@ -1,6 +1,6 @@
 # Upstream integration decision update — 2026-12-12
 
-[December 13 development evidence](integration-2026-12-13.md) records signed 0267ec1e, incomplete inventory guards, two-leg swap validation and signed helper verification. Isolation failed at preflight. The later ca3fd63 bounds consent during capture. Prior performance failures and all live gates remain open.
+[December 13 development evidence](integration-2026-12-13.md) records signed 7a7337a0, guarded Space transfers, passive notification reporting, matched profile screening and offline tab succession. Preflight refused isolation. Later G1 supervision and K2 identity guards require a new build. No live or performance gate advanced.
 
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 
