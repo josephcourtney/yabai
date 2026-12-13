@@ -1,0 +1,217 @@
+// G1 ABI experiment, built separately from yabai. No arbitrary window target.
+// Only --verify-fixture BUILD invokes SkyLight, on unshown windows we own.
+#import <Cocoa/Cocoa.h>
+#include <dlfcn.h>
+#include <float.h>
+#include <sys/sysctl.h>
+#include <time.h>
+#include <unistd.h>
+
+_Static_assert(sizeof(CGSize) == 16 && sizeof(CGFloat) == 8, "unexpected size ABI");
+
+struct g1_api {
+    int (*connection)(void);
+    CFTypeRef (*query)(int, CFArrayRef, int);
+    CFTypeRef (*copy)(CFTypeRef);
+    int (*count)(CFTypeRef);
+    bool (*advance)(CFTypeRef);
+    uint32_t (*wid)(CFTypeRef);
+    void (*constraints)(CFTypeRef, CGSize *, CGSize *, CGSize *, CGSize *);
+};
+
+static BOOL available(struct g1_api api)
+{
+    return api.connection && api.query && api.copy && api.count &&
+           api.advance && api.wid && api.constraints;
+}
+
+#ifndef G1_SYNTHETIC
+static struct g1_api resolve_api(void)
+{
+    void *lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+                       RTLD_LOCAL | RTLD_LAZY);
+    if (!lib) return (struct g1_api){0};
+    // This one-shot process retains the image until termination.
+    return (struct g1_api){
+        dlsym(lib, "SLSMainConnectionID"),
+        dlsym(lib, "SLSWindowQueryWindows"),
+        dlsym(lib, "SLSWindowQueryResultCopyWindows"),
+        dlsym(lib, "SLSWindowIteratorGetCount"),
+        dlsym(lib, "SLSWindowIteratorAdvance"),
+        dlsym(lib, "SLSWindowIteratorGetWindowID"),
+        dlsym(lib, "SLSWindowIteratorGetConstraints")
+    };
+}
+
+#endif
+
+struct guarded_size { uint64_t before; CGSize size; uint64_t after; };
+static const uint64_t guard = UINT64_C(0xced2dcb18dbf1ac7);
+static const double unwritten = -DBL_MAX;
+
+static NSString *read_limits(struct g1_api api, uint32_t wid, CGSize *minimum, CGSize *maximum)
+{
+    if (!available(api)) return @"unsupported";
+    if (!wid) return @"invalid_id";
+    int cid = api.connection();
+    if (cid <= 0) return @"no_connection";
+    CFTypeRef query = api.query(cid, (__bridge CFArrayRef)@[@(wid)], 1);
+    if (!query) return @"query_failed";
+    CFTypeRef iterator = api.copy(query);
+    NSString *result = @"iterator_failed";
+    if (iterator) {
+        if (api.count(iterator) != 1) result = @"ambiguous_count";
+        else if (!api.advance(iterator)) result = @"advance_failed";
+        else if (api.wid(iterator) != wid) result = @"identity_mismatch";
+        else {
+            struct guarded_size out[4];
+            for (unsigned i = 0; i < 4; ++i)
+                out[i] = (struct guarded_size){guard, {unwritten, unwritten}, guard};
+            // Advanced-iterator hypothesis only. Do not retry with a shifted ABI.
+            api.constraints(iterator, &out[0].size, &out[1].size, &out[2].size, &out[3].size);
+            result = @"reported";
+            for (unsigned i = 0; i < 4; ++i) {
+                if (out[i].before != guard || out[i].after != guard) {
+                    result = @"guard_changed";
+                    break;
+                }
+                BOOL w = out[i].size.width != unwritten, h = out[i].size.height != unwritten;
+                if (i == 3 ? (w || h) : (!w || !h)) {
+                    result = @"unexpected_writes";
+                    break;
+                }
+            }
+            if ([result isEqual:@"reported"]) {
+                *minimum = out[0].size;
+                *maximum = out[1].size;
+            }
+        }
+        CFRelease(iterator);
+    }
+    CFRelease(query);
+    return result;
+}
+
+static NSDictionary *limit(double value, BOOL upper)
+{
+    NSString *state;
+    if (!isfinite(value) || value < 0) state = @"invalid";
+    else if (value == 0) state = @"unpublished";
+    else if (upper && (value == 100000 || value == DBL_MAX)) state = @"unlimited_candidate";
+    else if (value >= 100000) state = @"unknown";
+    else state = @"finite";
+    return @{@"state":state, @"raw":isfinite(value) ? @(value) : NSNull.null};
+}
+
+static NSDictionary *axis(double lower, double upper, double observed)
+{
+    NSDictionary *lo = limit(lower, NO), *hi = limit(upper, YES);
+    BOOL minKnown = [lo[@"state"] isEqual:@"finite"];
+    BOOL maxKnown = [hi[@"state"] isEqual:@"finite"];
+    NSString *comparison = @"unknown";
+    if ([lo[@"state"] isEqual:@"invalid"] || [hi[@"state"] isEqual:@"invalid"])
+        comparison = @"invalid";
+    else if (minKnown && maxKnown && lower > upper) comparison = @"conflict";
+    else if (observed > 0 && isfinite(observed)) {
+        if ((minKnown && observed < lower) || (maxKnown && observed > upper))
+            comparison = @"outside_reported_bounds";
+        else if (minKnown && maxKnown) comparison = @"within_reported_bounds";
+    }
+    return @{@"minimum":lo, @"maximum":hi, @"observed_comparison":comparison};
+}
+
+static NSDictionary *observe(struct g1_api api, uint32_t wid, unsigned revision,
+                             CGSize frame, BOOL resizable, CGSize expectedMin, CGSize expectedMax)
+{
+    CGSize lo = {0}, hi = {0};
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    NSString *state = read_limits(api, wid, &lo, &hi);
+    uint64_t end = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    BOOL read = [state isEqual:@"reported"];
+    BOOL validFrame = isfinite(frame.width) && isfinite(frame.height) && frame.width > 0 && frame.height > 0;
+    BOOL match = read && validFrame && CGSizeEqualToSize(lo, expectedMin) && CGSizeEqualToSize(hi, expectedMax);
+    id size = validFrame ? @[@(frame.width), @(frame.height)] : NSNull.null;
+    return @{@"wid":@(wid), @"revision":@(revision), @"started_ns":@(start), @"ended_ns":@(end),
+             @"state":state, @"matches_control":@(match), @"observed_size":size,
+             @"fixed_size":resizable ? NSNull.null : size,
+             @"expected_min":@[@(expectedMin.width), @(expectedMin.height)],
+             @"expected_max":@[@(expectedMax.width), @(expectedMax.height)],
+             @"width":read ? axis(lo.width, hi.width, frame.width) : NSNull.null,
+             @"height":read ? axis(lo.height, hi.height, frame.height) : NSNull.null};
+}
+
+static int emit(NSDictionary *object, int status)
+{
+    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL];
+    if (!data || fwrite(data.bytes, 1, data.length, stdout) != data.length ||
+        putchar('\n') == EOF || fflush(stdout)) return 2;
+    return status;
+}
+
+#ifndef G1_SYNTHETIC
+static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows)
+{
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    // Two distinct, asymmetric controls, then an independent fixed frame.
+    // No orderFront, activation, input, external window discovery or AX writes.
+    for (unsigned i = 0; i < 3; ++i) {
+        BOOL canResize = i != 2;
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 521, 337)
+            styleMask:NSWindowStyleMaskTitled | (canResize ? NSWindowStyleMaskResizable : 0)
+            backing:NSBackingStoreBuffered defer:NO];
+        if (!window) return NO;
+        window.releasedWhenClosed = NO;
+        CGSize lo = CGSizeZero, hi = CGSizeZero;
+        if (canResize) {
+            lo = i ? CGSizeMake(243, 175) : CGSizeMake(201, 143);
+            hi = i ? CGSizeMake(723, 612) : CGSizeMake(813, 541);
+            window.minSize = lo;
+            window.maxSize = hi;
+        }
+        NSInteger wid = window.windowNumber;
+        BOOL valid = wid > 0 && wid <= UINT32_MAX && !window.visible &&
+            ((window.styleMask & NSWindowStyleMaskResizable) != 0) == canResize &&
+            (!canResize || (CGSizeEqualToSize(window.minSize, lo) && CGSizeEqualToSize(window.maxSize, hi)));
+        if (valid) {
+            CGSize frame = window.frame.size;
+            NSDictionary *sample = observe(api, (uint32_t)wid, i+1, frame, canResize, lo, hi);
+            [rows addObject:sample];
+            valid = [sample[@"matches_control"] boolValue] && wid == window.windowNumber &&
+                    CGSizeEqualToSize(frame, window.frame.size) && !window.visible;
+        }
+        [window close];
+        if (!valid) return NO;
+    }
+    return YES;
+}
+
+int main(int argc, char **argv)
+{
+    @autoreleasepool {
+        BOOL fixture = argc == 3 && !strcmp(argv[1], "--verify-fixture");
+        if (!fixture && !(argc == 2 && !strcmp(argv[1], "--capabilities"))) return 2;
+        char build[64] = {0};
+        size_t length = sizeof build;
+        if (sysctlbyname("kern.osversion", build, &length, NULL, 0) || !build[0] ||
+            !length || length > sizeof build || build[length-1]) return 2;
+        if (fixture && strcmp(argv[2], build)) return 2;
+        alarm(5);
+        struct g1_api api = resolve_api();
+        NSMutableArray *rows = [NSMutableArray array];
+        BOOL supported = available(api);
+        BOOL matched = fixture && supported && verify_fixture(api, rows);
+        NSString *state = !supported ? @"unsupported" : !fixture ? @"unverified" :
+                          matched ? @"fixture_matched" : @"inconclusive";
+        return emit(@{@"schema":@1, @"source":@"SLSWindowIteratorGetConstraints",
+                      @"os_build":@(build),
+#if defined(__arm64__)
+                      @"architecture":@"arm64",
+#else
+                      @"architecture":@"x86_64",
+#endif
+                      @"symbol_present":@((BOOL)(api.constraints != NULL)), @"dependencies_present":@(supported),
+                      @"abi":state, @"observations":rows}, fixture && !matched ? 1 : 0);
+    }
+}
+#endif
