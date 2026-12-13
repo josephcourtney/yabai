@@ -12,7 +12,8 @@ unsigned int __src_osax_payload_len, __src_osax_loader_len;
 enum failure {
     GOOD, OWNER_FAIL, NO_OWNER, PID_FAIL, NO_PID, NEGATIVE_PID,
     NAME_FAIL, EMPTY_NAME, OVERSIZE_NAME, BOUNDS_FAIL, BAD_AX_ALPHA, BAD_SLS_ALPHA,
-    OWNER_MISSING, PID_MISSING, BOUNDS_MISSING, BOUNDS_PARTIAL
+    OWNER_MISSING, PID_MISSING, BOUNDS_MISSING, BOUNDS_PARTIAL,
+    AX_ALPHA_FAIL, SLS_ALPHA_FAIL, AX_ALPHA_EMPTY, SLS_ALPHA_EMPTY, AX_ROW_FAIL, SLS_ROW_FAIL
 };
 static enum failure fault;
 static struct application app = {.pid=311, .name="Tracked"};
@@ -68,14 +69,32 @@ CGError SLSGetWindowBounds(int cid, uint32_t wid, CGRect *result)
 CGError SLSGetWindowAlpha(int cid, uint32_t wid, float *out)
 {
     ++alphas;
+    if (fault==(wid==41 ? AX_ALPHA_EMPTY : SLS_ALPHA_EMPTY)) return kCGErrorSuccess;
     *out = wid == 41 ? (fault == BAD_AX_ALPHA ? NAN : .75f) : (fault == BAD_SLS_ALPHA ? INFINITY : 0);
-    return kCGErrorSuccess;
+    return fault==(wid==41 ? AX_ALPHA_FAIL : SLS_ALPHA_FAIL) ? kCGErrorFailure : kCGErrorSuccess;
 }
+
+static unsigned row_queries, steps;
+static uint32_t row_id;
+CFTypeRef SLSWindowQueryWindows(int cid, CFArrayRef ids, int count)
+{
+    assert(count==1 && CFArrayGetCount(ids)==1);
+    assert(CFNumberGetValue(CFArrayGetValueAtIndex(ids,0),kCFNumberIntType,&row_id));
+    assert(row_id==41 || row_id==42);
+    ++row_queries;
+    return fault==(row_id==41 ? AX_ROW_FAIL : SLS_ROW_FAIL) ? NULL : CFRetain(ids);
+}
+CFTypeRef SLSWindowQueryResultCopyWindows(CFTypeRef query) { steps=0; return CFRetain(query); }
+int SLSWindowIteratorGetCount(CFTypeRef it) { return 1; }
+bool SLSWindowIteratorAdvance(CFTypeRef it) { return ++steps==1; }
+uint32_t SLSWindowIteratorGetWindowID(CFTypeRef it) { return row_id; }
+uint32_t SLSWindowIteratorGetParentID(CFTypeRef it) { assert(row_id==42); return 0; }
+int SLSWindowIteratorGetLevel(CFTypeRef it) { return row_id==41 ? -2 : 0; }
 
 static void query(const char *fields, bool valid, bool emit)
 {
     ts_reset();
-    owners = pids = names = frames = alphas = 0;
+    row_queries = owners = pids = names = frames = alphas = 0;
     char body[128];
     int n = snprintf(body, sizeof body, "query%c--windows%c%s%c--space%c", 0, 0, fields, 0, 0);
     assert(n > 0 && (size_t)n < sizeof body);
@@ -132,6 +151,13 @@ int main(void)
     query("opacity", false, false);
     fault = BAD_SLS_ALPHA;
     query("opacity", false, false);
+    for (fault=AX_ALPHA_FAIL; fault<=SLS_ALPHA_EMPTY; ++fault) query("opacity",false,false);
+    for (fault=AX_ROW_FAIL; fault<=SLS_ROW_FAIL; ++fault) {
+        query("level",false,false);
+        query("layer",false,false);
+        query("root-window",fault==AX_ROW_FAIL,false);
+        assert(row_queries==1 && row_id==42);
+    }
     tracked.frame = CGRectNull;
     ts_json_failed = false;
     window_serialize(stdout,&tracked,WINDOW_PROPERTY_FRAME);
@@ -141,14 +167,15 @@ int main(void)
     assert(ts_json_failed);
     fault = OWNER_FAIL;
     query("id", true, false);
-    assert(!owners && !pids && !names && !frames && !alphas);
+    assert(!owners && !pids && !names && !frames && !alphas && !row_queries);
     fault = NAME_FAIL;
     query("pid", true, false);
-    assert(owners == 1 && pids == 1 && !names && !frames && !alphas);
+    assert(owners == 1 && pids == 1 && !names && !frames && !alphas && !row_queries);
     fault = GOOD;
     bounds = CGRectZero;
     tracked.frame = CGRectMake(-100.5,0,320,0);
-    query("id,pid,app,frame,opacity", true, true);
+    query("id,pid,app,frame,opacity,root-window,level", true, true);
+    assert(row_queries==2);
     assert(owners == 1 && pids == 1 && names == 1 && frames == 1 && alphas == 2);
     if (missed) fprintf(stderr,"Missed %u failed observations\n",missed);
     return !!missed;

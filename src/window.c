@@ -213,9 +213,13 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
         sid = window_space(wid);
     }
 
-    if ((flags & WINDOW_PROPERTY_LEVEL) ||
-        (flags & WINDOW_PROPERTY_LAYER)) {
-        level = window_level(wid);
+    uint32_t parent_wid = 0;
+    bool need_parent = flags & WINDOW_PROPERTY_ROOT_WINDOW;
+    bool need_level = flags & (WINDOW_PROPERTY_LEVEL | WINDOW_PROPERTY_LAYER);
+    if ((need_parent || need_level) &&
+        !window_read_properties(wid, need_parent ? &parent_wid : NULL, need_level ? &level : NULL)) {
+        ts_json_failed = true;
+        return;
     }
 
     if ((flags & WINDOW_PROPERTY_SUB_LEVEL) ||
@@ -293,7 +297,6 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
     if (flags & WINDOW_PROPERTY_ROOT_WINDOW) {
         if (did_output) fprintf(rsp, ",\n");
 
-        uint32_t parent_wid = window_parent(wid);
         fprintf(rsp, "\t\"root-window\":%s", json_bool(parent_wid == 0));
         did_output = true;
     }
@@ -500,9 +503,10 @@ static void window_serialize_row(FILE *rsp, struct window *window, uint64_t flag
         sid = window_space(window->id);
     }
 
-    if ((flags & WINDOW_PROPERTY_LEVEL) ||
-        (flags & WINDOW_PROPERTY_LAYER)) {
-        level = window_level(window->id);
+    if ((flags & (WINDOW_PROPERTY_LEVEL | WINDOW_PROPERTY_LAYER)) &&
+        !window_read_properties(window->id, NULL, &level)) {
+        ts_json_failed = true;
+        return;
     }
 
     if ((flags & WINDOW_PROPERTY_SUB_LEVEL) ||
@@ -944,8 +948,8 @@ bool window_shadow(uint32_t wid)
 
 float window_opacity(uint32_t wid)
 {
-    float alpha = 0.0f;
-    SLSGetWindowAlpha(g_connection, wid, &alpha);
+    float alpha = NAN;
+    if (SLSGetWindowAlpha(g_connection, wid, &alpha) != kCGErrorSuccess) return NAN;
     return alpha;
 }
 
