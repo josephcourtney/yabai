@@ -1169,6 +1169,14 @@ bool view_flush_direct(struct view *view)
     return false;
 }
 
+// A split edit uses the same bounds as the ratios and AX preflight.
+// Only a full view update may resample display constraints or restore validity.
+void view_reflow(struct view *view)
+{
+    window_node_update(view, view->root);
+    view_set_flag(view, VIEW_IS_DIRTY);
+}
+
 void view_update(struct view *view)
 {
     uint32_t did = space_display_id(view->sid);
@@ -1182,9 +1190,8 @@ void view_update(struct view *view)
         view->root->area.h -= ((double)view->top_padding + view->bottom_padding);
     }
 
-    window_node_update(view, view->root);
+    view_reflow(view);
     view_set_flag(view, VIEW_IS_VALID);
-    view_set_flag(view, VIEW_IS_DIRTY);
 }
 
 struct view *view_create(uint64_t sid)

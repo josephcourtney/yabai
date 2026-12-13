@@ -289,7 +289,7 @@ void mouse_drop_try_adjust_bsp_grid(struct window_manager *wm, struct view *view
         uint8_t direction = 0;
         if (info->changed_x) direction |= HANDLE_LEFT;
         if (info->changed_y) direction |= HANDLE_TOP;
-        if (window_manager_resize_window_relative(wm, window, direction, info->dx, info->dy, true) == WINDOW_OP_ERROR_INVALID_DST_NODE) {
+        if (window_manager_resize_window_relative(wm, window, direction, info->dx, info->dy, RESIZE_CLASSIC) == WINDOW_OP_ERROR_INVALID_DST_NODE) {
             success = false;
         }
     }
@@ -298,7 +298,7 @@ void mouse_drop_try_adjust_bsp_grid(struct window_manager *wm, struct view *view
         uint8_t direction = 0;
         if (info->changed_w && !info->changed_x) direction |= HANDLE_RIGHT;
         if (info->changed_h && !info->changed_y) direction |= HANDLE_BOTTOM;
-        if (window_manager_resize_window_relative(wm, window, direction, info->dw, info->dh, true) == WINDOW_OP_ERROR_INVALID_DST_NODE) {
+        if (window_manager_resize_window_relative(wm, window, direction, info->dw, info->dh, RESIZE_CLASSIC) == WINDOW_OP_ERROR_INVALID_DST_NODE) {
             success = false;
         }
     }

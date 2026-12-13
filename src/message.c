@@ -2938,7 +2938,7 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             char handle[256];
             struct token value = get_token(&message);
             if (parse_float_fields(value.text, handle, sizeof handle, &w, &h) && parse_resize_handle(handle)) {
-                enum window_op_error result = window_manager_resize_window_relative(&g_window_manager, acting_window, parse_resize_handle(handle), w, h, true);
+                enum window_op_error result = window_manager_resize_window_relative(&g_window_manager, acting_window, parse_resize_handle(handle), w, h, RESIZE_COMMAND);
                 if (result == WINDOW_OP_ERROR_INVALID_SRC_NODE) {
                     daemon_fail(rsp, "cannot locate bsp node for the managed window.\n");
                 } else if (result == WINDOW_OP_ERROR_INVALID_DST_NODE) {

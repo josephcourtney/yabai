@@ -2335,6 +2335,7 @@ static bool mouse_resize_current(struct view *view)
     return window->event_token == resize_session.token && resize_session.token &&
            window_manager_find_window(&g_window_manager, window->id) == window &&
            diag_epoch == resize_session.epoch &&
+           (!view || !view_is_invalid(view)) &&
            (view ? view->sid : 0) == resize_session.sid &&
            (view ? view->layout : VIEW_DEFAULT) == resize_session.layout &&
            g_mouse_state.bsp_live_resize == resize_session.live &&
@@ -2359,9 +2360,18 @@ static bool mouse_resize_step(struct view *view, CGPoint point, bool release)
         return false;
     }
 
-    int dx = point.x - g_mouse_state.down_location.x;
-    int dy = point.y - g_mouse_state.down_location.y;
-    if (abs(dx) < 2 && abs(dy) < 2) return false;
+    CGPoint previous = g_mouse_state.down_location;
+    CGPoint origin = g_mouse_state.origin_location;
+    if (fabs(point.x - previous.x) < 2 && fabs(point.y - previous.y) < 2) return false;
+
+    // Round total travel, then subtract the last accepted total. Rounding
+    // each sample independently loses fractional motion on smooth drags.
+    double total_x = round(point.x - origin.x);
+    double total_y = round(point.y - origin.y);
+    double dx = total_x - round(previous.x - origin.x);
+    double dy = total_y - round(previous.y - origin.y);
+    if (!isfinite(dx) || !isfinite(dy) || fabs(dx) > INT_MAX || fabs(dy) > INT_MAX ||
+        fabs(total_x) > INT_MAX || fabs(total_y) > INT_MAX) return false;
 
     bool step_applied = false;
     if (is_bsp_live || is_bsp_preview) {
@@ -2380,7 +2390,7 @@ static bool mouse_resize_step(struct view *view, CGPoint point, bool release)
                 step_applied = bsp_resize_preview_adjust(view, direction, dx, dy);
                 if (step_applied) g_mouse_state.live_resized = true;
             } else {
-                enum window_op_error err = window_manager_resize_window_relative(&g_window_manager, g_mouse_state.window, direction, dx, dy, false);
+                enum window_op_error err = window_manager_resize_window_relative(&g_window_manager, g_mouse_state.window, direction, dx, dy, RESIZE_LIVE);
                 if (err == WINDOW_OP_ERROR_SUCCESS) {
                     g_mouse_state.live_resized = true;
                     step_applied = true;
@@ -2396,8 +2406,8 @@ static bool mouse_resize_step(struct view *view, CGPoint point, bool release)
             // AX notifications can lag the last accepted step. Resolve the
             // terminal request from the original frame and total travel.
             frame = g_mouse_state.window_frame;
-            dx = point.x - g_mouse_state.origin_location.x;
-            dy = point.y - g_mouse_state.origin_location.y;
+            dx = total_x;
+            dy = total_y;
         }
         window_manager_resize_window_relative_internal(window, frame, g_mouse_state.direction, dx, dy, false);
         step_applied = true;

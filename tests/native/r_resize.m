@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 static uint64_t clock_ns, locations[4], source_sid = 23;
-static int drift, unsafe_writes, multi;
+static int height_shift, drift, unsafe_writes, multi;
 static uint32_t display = 1;
 static int unreadable, reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
@@ -26,6 +26,7 @@ static void leaf(struct window_node *node, struct window_node *parent, int id)
 
 static void setup(void)
 {
+    height_shift = 0;
     ts_reset();
     g_mouse_state = (struct mouse_state){0};
     mouse_state_init(&g_mouse_state);
@@ -50,7 +51,7 @@ static void setup(void)
     clock_ns = UINT64_C(1) << 50;
 }
 
-static void send_sample(void (*handler)(void *, int), int x, int y)
+static void send_sample(void (*handler)(void *, int), CGFloat x, CGFloat y)
 {
     sample = CGPointMake(x,y);
     handler((void *)CFDataCreate(NULL, NULL, 0), MOUSE_MOD_FN);
@@ -378,12 +379,87 @@ static void transfer(void)
     }
 }
 
+static void fractional_drag(bool preview, bool floating)
+{
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (int vertical = 0; vertical <= 1; ++vertical) {
+            setup();
+            if (floating) table_remove(&g_window_manager.managed_window, &windows[1].id);
+            g_mouse_state.bsp_resize_preview = preview;
+            int dx = vertical ? 0 : sign * 80;
+            int dy = vertical ? sign * 80 : 0;
+            down(500,400);
+            for (int i = 1; i <= 20; ++i) {
+                clock_ns += 40 * NSEC_PER_MSEC;
+                double t = i / 20.0;
+                double fraction = t * t * (3 - 2*t);
+                if (floating) windows[1].frame = actual[1];
+                drag(500 + dx * fraction, 400 + dy * fraction);
+            }
+            if (preview) assert(!writes && renders && root.ratio == .5f && left.ratio == .5f);
+            up(500 + dx,400 + dy);
+            if (floating) {
+                assert(actual[1].size.width == 495 + dx && actual[1].size.height == 395 + dy);
+            } else {
+                assert(fabsf(root.ratio - (.5f + dx/1000.f)) < .0001f);
+                assert(fabsf(left.ratio - (.5f + dy/800.f)) < .0001f);
+            }
+        }
+    }
+}
+
+static void bounds_shift(bool preview)
+{
+    setup();
+    g_mouse_state.bsp_resize_preview = preview;
+    down(500,400);
+    height_shift = 2;
+    drag(530,400);
+    up(530,400);
+    assert(fabsf(root.ratio - .53f) < .0001f);
+    assert(root.area.h == 800 && CGRectGetMaxY(actual[2]) == 810);
+    view_update(&view);
+    assert(root.area.h == 802);
+}
+
+static void resize_controls(void)
+{
+    setup();
+    down(500,400);
+    drag(501.9,398.1);
+    drag(NAN,400);
+    drag(1e100,400);
+    assert(!writes && !g_mouse_state.resize_applied);
+    view_clear_flag(&view, VIEW_IS_VALID);
+    drag(530,400);
+    assert(!writes && !g_mouse_state.window && view_is_invalid(&view));
+    up(530,400);
+
+    setup();
+    g_mouse_state.bsp_live_resize = false;
+    down(500,400);
+    height_shift = 2;
+    drag(530,400);
+    windows[1].frame = actual[1];
+    up(530,400);
+    assert(animations && root.area.h == 800 && fabsf(root.ratio - .53f) < .0001f);
+    assert(window_manager_resize_window_relative(&g_window_manager, &windows[1],
+               HANDLE_RIGHT, 10, 0, RESIZE_COMMAND) == WINDOW_OP_ERROR_SUCCESS);
+    assert(root.area.h == 802 && fabsf(root.ratio - .54f) < .0001f);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 && ts_init(1024 * 1024));
     table_init(&g_window_manager.window, 8, hash_wm, compare_wm);
     table_init(&g_window_manager.managed_window, 8, hash_wm, compare_wm);
-    if (!strcmp(argv[1], "spacing")) {
+    if (!strcmp(argv[1], "fractional")) fractional_drag(false, false);
+    else if (!strcmp(argv[1], "fractional-preview")) fractional_drag(true, false);
+    else if (!strcmp(argv[1], "fractional-floating")) fractional_drag(false, true);
+    else if (!strcmp(argv[1], "resize-controls")) resize_controls();
+    else if (!strcmp(argv[1], "bounds")) bounds_shift(false);
+    else if (!strcmp(argv[1], "bounds-preview")) bounds_shift(true);
+    else if (!strcmp(argv[1], "spacing")) {
         setup();
         struct space_manager *sm = &g_space_manager;
         table_init(&sm->view,8,hash_view,compare_view);

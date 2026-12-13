@@ -14,7 +14,7 @@ def test_resize_gestures(tmp_path):
         "space.c": {"space_display_id": "return 1;", "space_is_visible": "return visible;", "space_is_user": "return true;"},
         "display_manager.c": {"display_manager_active_display_list": "*count = 1; return &display;"},
         "display.c": {
-            "display_bounds_constrained": "return CGRectMake(0,0,1020,820);",
+            "display_bounds_constrained": "return CGRectMake(0,0,1020,820+height_shift);",
             "display_space_list": "*count = 1; return &source_sid;",
         },
         "window.c": {
@@ -110,7 +110,8 @@ static CGPoint sample;
         "-framework", "Cocoa", "-framework", "CoreServices", "-framework",
         "CoreVideo", "-framework", "SkyLight",
     ], check=True, timeout=90)
-    for mode in ["spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
+    for mode in ["fractional", "fractional-preview", "fractional-floating", "bounds", "bounds-preview",
+                 "resize-controls", "spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
                  "release-live", "release-preview", "release-classic", "release-floating", "release-guards",
                  "release-classic-guards", "preview-source", "preview-peer", "preview-token",
                  "preview-multi", "preview-retired", "preview-invalid", "preview-nan", "preview-ax",

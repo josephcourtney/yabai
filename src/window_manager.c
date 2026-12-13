@@ -421,13 +421,15 @@ void window_manager_resize_window_relative_internal(struct window *window, CGRec
     }
 }
 
-enum window_op_error window_manager_resize_window_relative(struct window_manager *wm, struct window *window, int direction, float dx, float dy, bool animate)
+enum window_op_error window_manager_resize_window_relative(struct window_manager *wm, struct window *window, int direction, float dx, float dy, enum resize_mode mode)
 {
     TIME_FUNCTION;
 
+    bool animate = mode != RESIZE_LIVE;
     struct view *view = window_manager_find_managed_window(wm, window);
     if (view) {
         if (direction == HANDLE_ABS) return WINDOW_OP_ERROR_INVALID_OPERATION;
+        if (mode != RESIZE_COMMAND && view_is_invalid(view)) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
 
         struct window_node *node = view_find_window_node(view, window->id);
         if (!node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
@@ -453,7 +455,8 @@ enum window_op_error window_manager_resize_window_relative(struct window_manager
                                     : view_clamp_split_ratio(view, x_fence, sr);
         }
 
-        view_update(view);
+        if (mode == RESIZE_COMMAND) view_update(view);
+        else view_reflow(view);
         if (animate) {
             view_flush(view);
         } else if (view_flush_direct(view)) {
@@ -466,7 +469,7 @@ enum window_op_error window_manager_resize_window_relative(struct window_manager
             if (x_fence) {
                 x_fence->ratio = view_clamp_split_ratio(view, x_fence, x_fence->ratio);
             }
-            view_update(view);
+            view_reflow(view);
             view_flush_direct(view);
         }
     } else {

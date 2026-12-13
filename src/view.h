@@ -259,6 +259,7 @@ bool bsp_resize_preview_commit(struct view *view);
 void bsp_resize_preview_cancel(void);
 void bsp_resize_preview_cancel_for_space(uint64_t sid);
 float view_clamp_split_ratio(struct view *view, struct window_node *node, float proposed);
+void view_reflow(struct view *view);
 void view_update(struct view *view);
 struct view *view_create(uint64_t sid);
 void view_destroy(struct view *view);

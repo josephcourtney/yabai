@@ -613,7 +613,7 @@ bool bsp_resize_preview_commit(struct view *view)
                 if (bsp_preview_subtree_fits(&preview->shadow, preview->shadow.root)) {
                     bsp_preview_copy_changed_ratios(view->root, preview->shadow.root,
                                                     preview->baseline);
-                    view_update(view);
+                    view_reflow(view);
                     committed = bsp_preview_apply_frames(view, snapshots, count);
                     if (committed) view_clear_flag(view, VIEW_IS_DIRTY);
                     if (!committed) {
@@ -627,7 +627,7 @@ bool bsp_resize_preview_commit(struct view *view)
             }
             if (!committed) {
                 bsp_preview_restore_ratios(view->root, preview->baseline);
-                view_update(view);
+                view_reflow(view);
                 if (bsp_preview_restore_snapshots(snapshots, count)) {
                     view_clear_flag(view, VIEW_IS_DIRTY);
                 }
