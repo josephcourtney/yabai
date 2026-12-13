@@ -39,6 +39,7 @@ class ImageSession:
         self.next_sample = 0
         self.expires = 0
         self.drops = Counter()
+        self.jobs = None
         self.state = {"mode":"off", "timeline":[], "metrics":{}}
 
     def check(self, sample):
@@ -63,12 +64,15 @@ class ImageSession:
             self.closed = True
             if self.slot:
                 self.drops["cancelled_queued"] += 1
+                if self.jobs:
+                    self.jobs.count(self.slot[0], "cancelled")
             self.slot = None
             self.condition.notify_all()
 
     def status(self):
         with self.condition:
-            return {**deepcopy(self.state), "closed":self.closed, "drops":dict(self.drops),
+            extra = {"jobs":self.jobs.report()} if self.jobs else {}
+            return {**deepcopy(self.state), **extra, "closed":self.closed, "drops":dict(self.drops),
                     "seconds_left":max(0,int(self.expires-self.clock())),
                     "scope":asdict(self.scope), "queued":self.slot is not None}
 
@@ -111,12 +115,18 @@ class ImageSession:
             if self.slot:
                 if self.slot[0] != "sample" or action == "sample":
                     self.drops["busy"] += 1
+                    if self.jobs:
+                        self.jobs.count(action, "busy")
                     return False
                 self.drops["sample_replaced"] += 1
+                if self.jobs:
+                    self.jobs.count("sample", "replaced")
             if action == "sample":
                 self.next_sample = now + FREQUENCY["sample"]/SECOND
             elif action == "incident":
                 self.last_incident = value["id"]
+            if self.jobs:
+                self.jobs.count(action, "admitted")
             self.slot = (action, value, now, code)
             self.condition.notify()
             return True
@@ -134,6 +144,9 @@ class ImageSession:
                          "review":self.review.name, "saved":self.review.saved}
                 with self.condition:
                     self.state = state
+                    if self.jobs:
+                        stored = sum(item["bytes"] for item in state["storage"].values())
+                        self.jobs.peak_bytes = max(self.jobs.peak_bytes,stored)
                     if self.clock() >= self.expires:
                         self.drops["session_expired"] += 1
                         break
@@ -144,8 +157,11 @@ class ImageSession:
                         continue
                     action, value, queued, code = self.slot
                     self.slot = None
-                    if not 0 <= self.clock()-queued <= (4 if action == "incident" else 1):
+                    started = self.clock()
+                    if not 0 <= started-queued <= (4 if action == "incident" else 1):
                         self.drops["expired"] += 1
+                        if self.jobs:
+                            self.jobs.count(action, "expired")
                         continue
                 if action in ("delete","pin","review","export"):
                     try:
@@ -159,7 +175,15 @@ class ImageSession:
                         with self.condition:
                             self.drops["operation_refused"] += 1
                 else:
-                    self.owner.collect(action, incident=value)
+                    serial = None
+                    try:
+                        serial = self.owner.collect(action, incident=value)
+                    finally:
+                        if self.jobs:
+                            finished = self.clock()
+                            with self.condition:
+                                self.jobs.complete(action, queued, started, finished,
+                                                   unsigned(serial) and serial > 0)
         except Exception:
             with self.condition:
                 self.drops["worker_error"] += 1

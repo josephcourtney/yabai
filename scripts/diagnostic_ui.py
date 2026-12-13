@@ -34,6 +34,7 @@ class Dashboard(App):
         super().__init__()
         self.client, self.current, self.view_name = client, current, view
         self.images = images
+        self.refresh_metrics = None
         self.retained = retained
         self.interval, self.search, self.directory, self.feed = interval, search, directory, feed
         self.paused = self.busy = False
@@ -152,6 +153,10 @@ class Dashboard(App):
 
     @work
     async def collect(self, view, control):
+        metrics = self.refresh_metrics
+        if metrics:
+            start = time.monotonic_ns()
+            received = None
         try:
             if control:
                 message = await asyncio.to_thread(self.client.control, control,
@@ -163,6 +168,9 @@ class Dashboard(App):
                 current = await asyncio.to_thread(self.client.fetch, view)
             if self.paused:
                 return
+            if metrics:
+                received = current
+                elapsed = time.monotonic_ns()-start
             if current.status["session"] != self.current.status["session"]:
                 self.action_stop_images()
                 self.notice("Session changed. Previous evidence is no longer live.")
@@ -183,6 +191,8 @@ class Dashboard(App):
             else:
                 self.notice("Disconnected or incompatible. Last sample retained. Retrying on refresh.")
         finally:
+            if metrics:
+                metrics.finish(view, control, elapsed if received else None, received)
             self.busy = False
             if self.is_running:
                 self.draw_sample()

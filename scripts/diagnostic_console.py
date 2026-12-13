@@ -506,6 +506,8 @@ def main(argv=None):
     parser.add_argument("--view", choices=VIEWS, default="overview")
     parser.add_argument("--filter", default="", help="space-separated literal terms")
     parser.add_argument("--interval", type=int, choices=range(5,61), default=5, metavar="5..60")
+    parser.add_argument("--image-metrics", type=Path, metavar="DIR",
+                        help="record aggregate live UI measurements in a private directory, including capture-off")
     parser.add_argument("--window-images", type=Path, help="private window policy for --ui or --still, starts off")
     parser.add_argument("--socket", type=Path, help="optional existing O5 broker for live UI timeline")
     parser.add_argument("--directory", type=Path, help="private directory for explicit incident export")
@@ -531,6 +533,8 @@ def main(argv=None):
         parser.error("--still requires a live --binary, --window-images, --directory and interactive terminal")
     if args.window_images and not (args.binary and (args.ui or args.still) and args.view in ("overview","windows","bsp","topology")):
         parser.error("--window-images requires --ui or --still with a live snapshot view")
+    if args.image_metrics and not (args.ui and args.binary):
+        parser.error("--image-metrics requires --ui with a live --binary")
     if args.socket and not args.ui:
         parser.error("--socket requires --ui")
     if len(args.filter) > MAX_FILTER:
@@ -561,8 +565,13 @@ def main(argv=None):
             feed = Feed(client, args.socket) if args.socket else None
             if images:
                 images.check(current)
-            Dashboard(client, current, args.view, args.interval, args.filter, args.directory, feed, retained,
-                      images=images).run()
+            dashboard = Dashboard(client, current, args.view, args.interval, args.filter, args.directory,
+                                  feed, retained, images=images)
+            if args.image_metrics:
+                from diagnostic_image_metrics import measure
+                measure(dashboard,args.binary,args.image_metrics)
+            else:
+                dashboard.run()
         else:
             print(render(current, args.view, args.filter))
             if retained and (current.selection["outcome"] != "retained"

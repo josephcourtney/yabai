@@ -485,7 +485,7 @@ class SyntheticOwner:
         if not self.release.wait(3):
             raise TimeoutError
         if not self.withdrawn.is_set():
-            self.f.run(kind)
+            return self.f.run(kind)
 
 
 def session_fixture(images, mode):
@@ -845,3 +845,104 @@ def test_review_comparison(images,case):
         assert "matches independent CG" in text
     else:
         assert "No comparison" in text and "<svg" not in text
+
+
+@pytest.mark.parametrize("case", ["off", "unarmed", "delivered", "withdrawn", "interrupted", "changed"])
+def test_private_ui_measurements(images, tmp_path, case):
+    from types import SimpleNamespace
+    from diagnostic_image_metrics import measure
+    import hashlib
+    binary = tmp_path/"fake-daemon"
+    binary.write_bytes(b"inert")
+    binary.chmod(0o700)
+    directory = tmp_path/"results"
+    _, owner, current, session = session_fixture(images,"manual")
+    def run():
+        if case=="off":
+            return
+        if case=="unarmed":
+            session.close()
+            return
+        if case=="changed":
+            binary.write_bytes(b"changed")
+            return
+        if case=="interrupted":
+            raise KeyboardInterrupt
+        session.start(current, consent=True)
+        try:
+            assert session.submit("manual") and owner.enter.wait(1)
+            if case=="withdrawn":
+                assert session.submit("manual") and not session.submit("manual")
+            else:
+                owner.release.set()
+                wait_until(lambda:session.status()["timeline"])
+        finally:
+            session.close()
+            session.worker.join(2)
+    ui = SimpleNamespace(interval=5, view_name="overview", stale="", current=current, run=run,
+                         images=None if case=="off" else session)
+    if case in ("interrupted","changed"):
+        with pytest.raises(KeyboardInterrupt if case=="interrupted" else ValueError):
+            measure(ui,binary,directory)
+    else:
+        measure(ui,binary,directory)
+    path, = directory.glob("capture-*.json")
+    assert path.stat().st_mode & 0o777 == 0o600
+    raw = path.read_text()
+    assert not any(token in raw for token in ("confidential", "aabc", "window_id", "pid", "png", "scope",
+                                              "fake-daemon", "review-", str(directory)))
+    record = json.loads(raw)
+    assert record["kind"]=="image_metrics" and record["ui_returned"]==(case!="interrupted")
+    assert record["binary_sha256"]==hashlib.sha256(b"inert").hexdigest()
+    assert record["binary_unchanged"]==(case!="changed")
+    assert record["status_start"]==record["status_last"] and record["duration_ns"]>=0
+    assert record["usage_end"]["console"]["cpu_ns"]>=record["usage_start"]["console"]["cpu_ns"]
+    if case=="off":
+        assert "jobs" not in record and record["mode"]=="off" and not owner.calls
+    elif case=="delivered":
+        assert record["jobs"]["triggers"]["manual"]=={"admitted":1,"delivered":1}
+        assert record["jobs"]["peak_sampled_storage_bytes"]==len(sample_png())
+        assert record["jobs"]["recent_end_to_end_ns"][0]>=record["jobs"]["recent_queue_ns"][0]
+    elif case=="withdrawn":
+        assert record["jobs"]["triggers"]["manual"]=={"admitted":2,"failed":1,"cancelled":1,"busy":1}
+    else:
+        assert not owner.calls and not record["armed"]
+
+
+def test_measurement_limits(images, tmp_path):
+    from diagnostic_image_metrics import Jobs, measure
+    import diagnostic_console as console
+    jobs = Jobs()
+    for i in range(550):
+        jobs.complete("manual",0,i,i+1,True)
+    jobs.complete("manual",2,1,0,False)
+    report = jobs.report()
+    assert len(report["recent_queue_ns"])==len(report["recent_end_to_end_ns"])==512
+    assert report["triggers"]["manual"]=={"delivered":550,"failed":1,"bad_clock":1}
+    folder = tmp_path/"open"
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    with pytest.raises(PermissionError):
+        measure(None,None,folder)
+    with pytest.raises(SystemExit):
+        console.main(["--offline","fake","--ui","--image-metrics",str(folder)])
+    assert not list(folder.iterdir())
+
+def test_refresh_metrics_check_generations_and_profile(images):
+    from diagnostic_image_metrics import Refreshes
+    _, _, current, _ = session_fixture(images, "manual")
+    metrics = Refreshes(current, "overview")
+    assert metrics.baseline
+    metrics.finish("overview",None,12,current)
+    metrics.finish("incidents","mark",20,current)
+    metrics.finish("windows",None,None,None)
+    current.snapshot["windows"][0]["generation"] += 1
+    metrics.finish("windows",None,21,current)
+    current.status["profile"] = True
+    current.snapshot["truncated"] = True
+    metrics.finish("overview",None,35,current)
+    result = metrics.report()
+    assert result["counts"] == {"attempts":5, "controls":1, "incomplete":1,
+                                "unobservable":2, "endpoint_changed":1, "workload_changed":1}
+    assert result["recent_refresh_ns"] == [("overview",12), ("windows",21), ("overview",35)]
+    assert "confidential" not in json.dumps(result)

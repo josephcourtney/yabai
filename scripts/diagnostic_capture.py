@@ -38,22 +38,25 @@ class PinnedExecutable:
                 or not os.access(self.path, os.X_OK)):
             raise PermissionError("unsafe diagnostic executable")
         self.identity = self._identity(info)
-        if expected_sha256 is not None:
-            digest = hashlib.sha256()
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as stream:
-                if self._identity(os.fstat(fd)) != self.identity:
-                    raise PermissionError("executable changed before verification")
-                remaining = info.st_size
-                while remaining:
-                    chunk = stream.read(min(remaining, 65536))
-                    if not chunk:
-                        raise PermissionError("executable truncated")
-                    digest.update(chunk)
-                    remaining -= len(chunk)
-            if digest.hexdigest() != expected_sha256:
-                raise PermissionError("unexpected diagnostic executable digest")
-            self.verify()
+        if expected_sha256 is not None and self.digest() != expected_sha256:
+            raise PermissionError("unexpected diagnostic executable digest")
+
+    def digest(self):
+        digest = hashlib.sha256()
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if self._identity(info) != self.identity:
+                raise PermissionError("executable changed before verification")
+            remaining = info.st_size
+            while remaining:
+                chunk = stream.read(min(remaining, 65536))
+                if not chunk:
+                    raise PermissionError("executable truncated")
+                digest.update(chunk)
+                remaining -= len(chunk)
+        self.verify()
+        return digest.hexdigest()
 
     @staticmethod
     def _identity(info):

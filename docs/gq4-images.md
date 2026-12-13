@@ -110,3 +110,23 @@ The private review page keeps the PNG intact and draws a separate local-pixel di
 All four model checkpoints must identify the same attempted effect, start time, target and epoch. Invalidation keeps the old serial in the daemon, so superseded effects are explicitly excluded. Missing intent, ambiguous mapping, shifted content origin or incompatible dimensions suppress the diagram. Cached frames never substitute for a target. The diagram cannot establish write success, current intent between checkpoints, settlement or the contents of any pixel.
 
 332 Textual-enabled diagnostic tests passed, including 14 synthetic diagram cases covering negative origins, 2× scale, target replacement on either side of capture, withdrawal, mismatches, invalid metadata and exact equality. Native visual alignment and overhead remain unverified.
+
+## GQ5 console measurements
+
+The optional `--image-metrics DIR` flag brackets one live UI run, including shutdown. It neither arms capture nor submits work. Use only with an independently authorized disposable fixture and a fresh private output directory. First collect a capture-off trial with no policy. Use the same build, profile, workload, session, polling interval, view, duration and scripted operator timing for the second run. Supply the reviewed policy and confirm its scope in the dashboard for that run. Test one enabled mode at a time. No screenshot consent is inferred from requesting measurements.
+
+```sh
+python3 scripts/diagnostic_console.py --binary ./bin/yabai --ui --image-metrics "$off_dir"
+python3 scripts/diagnostic_console.py --binary ./bin/yabai --ui --image-metrics "$on_dir" --window-images "$policy"
+```
+
+The private JSON has kind `image_metrics`. It includes the CLI file digest, session digest and sampled profile, refresh timing, process resource counters and elapsed monotonic time. A complete overview, topology, windows or BSP snapshot contributes a hash of session, topology epoch, sorted window incarnations and Space IDs. Stale, incomplete, unobservable, changed or missing samples and profile changes must be investigated. Hash agreement does not prove continuous identity or equal event load. The last endpoint is the last dashboard sample. Neither a new final query nor additional polling is performed.
+
+- Refresh samples cover the UI worker's read through reply arrival, excluding rendering and successful controls. A broker read can return cached data. The latest 512 successful reads carry their view names. Missing reads remain in the counts. Measure daemon IPC, dispatcher and queue tails separately with the established Q2/Q5 instruments.
+- Difference the two CPU readings for the console and reaped children separately. The latter includes other CLI children. Max RSS uses native getrusage units, bytes on macOS. Values are process lifetime high-water marks. They cannot be subtracted to obtain allocation deltas or summed to obtain simultaneous memory. Measure the daemon and external broker separately.
+- A configured control can remain unarmed. Require the intended mode and trigger, a terminated worker, matching endpoints and observed delivery. For each trigger, admitted work ends as delivered, failed, replaced, expired or cancelled. Busy refusals precede admission. Suppressed polling and invalid triggers are outside that denominator. Delivery means the worker returned a serial. It cannot certify focus preservation or correct visual association. The last 512 completed jobs include failed work in queue and total times. The recorder's separate capture latency ends at the image response before post-validation. Peak sampled storage counts resident encoded images at worker boundaries. Measure disk usage separately.
+- No title, path, window ID, pixel, review command or raw session token is required in this record. The directory has the same quota and file protections as other private exports. Interruption or a changed executable can leave a partial record. A crash or storage failure can leave none. Preserve failures and check cleanup.
+
+This is measurement infrastructure only. No automated pass verdict, capture-specific budget, independent visual validation, matched native trial, denial or sleep/wake test has been established. Existing Q2 and Q5 thresholds still apply.
+
+341 Textual-enabled diagnostic cases passed, including capture-off UI polling with a simulated disconnect, retained worker metrics after cleanup, interruption, changed executable, withdrawal, bounded timing history and same-ID generation changes. No live permission probes, capture, window input or daemon evaluation ran in these controls.

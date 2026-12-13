@@ -390,3 +390,37 @@ def test_subscription_request_does_not_establish_delivery(console):
     text = console.render(client.fetch("overview"), "overview", "window_subscription")
     assert '"requested":1025' in text and '"delivered":null' in text
     assert '"accepted_identity_count":null' in text
+
+
+def test_capture_off_ui_measurements(console, tmp_path, monkeypatch):
+    pytest.importorskip("textual")
+    import diagnostic_ui
+    import diagnostic_image_session
+
+    binary = tmp_path / "fixture"
+    binary.write_bytes(b"not executed")
+    binary.chmod(0o700)
+    output = tmp_path / "measurements"
+    fake = Fake()
+    client = fake.client(console)
+    monkeypatch.setattr(console, "Client", lambda _:client)
+    monkeypatch.setattr(diagnostic_image_session, "configured",
+                        lambda *args:pytest.fail("capture-off path created an image owner"))
+
+    async def pilot_run(app):
+        assert app.images is None and app.refresh_metrics is not None
+        async with app.run_test(size=(120,35)) as pilot:
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            fake.id = ("absent",None)
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+
+    monkeypatch.setattr(diagnostic_ui.Dashboard,"run",lambda self:asyncio.run(pilot_run(self)))
+    assert console.main(["--binary",str(binary),"--ui","--image-metrics",str(output)])==0
+    path, = output.glob("capture-*.json")
+    record = json.loads(path.read_text())
+    assert record["mode"]=="off" and record["stale"] and "jobs" not in record
+    assert record["refreshes"]["counts"]=={"attempts":2,"incomplete":1,"unobservable":1}
+    assert record["refreshes"]["recent_refresh_ns"][0][0]=="overview"
+    assert fake.log==[("--status",),("--snapshot",)]*2
