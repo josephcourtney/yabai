@@ -329,3 +329,25 @@ The private Fn secondary-button helper (SHA-256 `435f306400ea8fd31589daad3d9addd
 The height check failed first. The split also stopped ten points short of x=800. Per-step integer truncation with the two-point threshold predicts exactly 70 points for this sequence. Re-reading constrained display bounds is a separate hypothesis for the height change. Neither observation identifies an OS cause. Stopped before classic or preview. Archive verification passed for 13 files and 38 events with zero drops and clean teardown.
 
 Private evidence-16.tgz SHA-256 `fb18cf937a8b707708ca78759a330e4e0c084e0634411e6868ae5056937cbdbe` includes the hover, recovery, performance and failed R trials above.
+
+## Split resize · 1ac836e4057ee9c1a2536818a6e171b22558f277
+
+Clean detached arm64 27.2 (26B123) guest. Ad hoc signed binary SHA-256 `22dd02b5dba24f1d35f25c7c59fc664cbc558a9b3b1e9391e31a1f1c9f9956cc`. Suite identities are in travel-results/qualification-suite.json. The [R0 report](r0-resize.md#fractional-pointer-movement-and-constrained-bounds-at-1ac836e4) covers separate red, pointer-only and combined controls. The full local run passed 1,292 with four skips and 56 native successes. Dashboard passed 483 separately. Suite verification, preflight, inert startup, smoke, transport and visibility completed on one empty 1440×900 display and Space.
+
+The private ad hoc signed helper SHA-256 `c9decf053c41cc4f1ee86fbb9dd8a929114b9ba1bbcadef3676835ca630156e0` used the same pointer trajectory as the failed control. Each scenario verified RQ1, setting readbacks, frame and generation stability, then two active-gesture samples and settlement. Every pair started at [2,33,718,784] and [720,33,718,784]. Every pair finished at [2,33,798,784] and [800,33,638,784]. The outer edge remained at x=1438. No screenshot was taken.
+
+| Mode | Window IDs | Held seconds | Observed while held | Events |
+| --- | --- | ---: | --- | ---: |
+| Live | 625, 630 | 2.456 | Both AX/CG frames and leaves at final positions | 37 |
+| Classic | 632, 637 | 2.356 | Only right client changed, tree unchanged | 37 |
+| Preview | 639, 644 | 2.391 | Both clients and tree unchanged, yabai overlay 645 on layer 102 at [2,33,1436,784] | 36 |
+
+Each nine-file evidence set verified without capture or timeline drops. Layout, label and padding restored. No ordinary windows, daemon or recent invalid-window reports remained. Overlay absent in the final layer inventory. These are sampled synthetic inputs on one recovered pair. Pixel accuracy, physical input, cross-display moves, native tabs, AX lag, and general R2 remain open.
+
+### Failed Q1 at 1ac836e4
+
+The unchanged comparison against the original C0 guest result failed. Recomputed results matched exactly. The second block (zero-based index 1) had windows p99 46.855 ms above 35.502 ms. This was the maximum of 40 window requests, with median 16.219 and p95 19.730 ms. The other window maxima were 21.052 and 19.723 ms. No other violations. Same daemon session and profile 2 throughout. Blocks lasted 23.330, 23.798 and 23.101 s for 120 requests each. The requested 150 ms cadence was unsustained. SHA-256 of standard.json `cc7ded5af4c7a690f72ece68b55e4ce2e6a3d982232f107d3625b13c590fd21f`. IPC functional checks passed 12/12.
+
+A separate diagnostic alternated the previous 70e4d156 and current 1ac836e4 clients against one fresh 1ac836e4 daemon with the same inert configuration. Each client ran 90 queries, 90 profiled queries and 90 version controls. Order alternated within each pair, rotating the three domains and command order. Verified binary hashes, identity and empty fixture replies. Unprofiled query medians were 4.786 and 4.789 ms respectively, maxima 7.799 and 8.405 ms. Version medians were 4.432 and 4.442 ms. Median client wall time within the profiled queries was 0.315 and 0.309 ms. These observations show no sustained difference between clients in that separate workload. They cannot attribute the earlier spike or exclude daemon, launch or scheduling effects. The failed gate stands.
+
+Private evidence-17.tgz SHA-256 `8f90b0cd061d1c89e0d163bc8770a4c459731290f6298c969499aa7418a4b298` contains focused controls, build receipts, GUI trials and Q1. Evidence-18.tgz SHA-256 `c853404e890978e4c6d7929bbe5804d3855551c3a8460482bb037aea637e5c8f` contains the paired diagnostic.

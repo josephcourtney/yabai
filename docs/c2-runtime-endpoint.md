@@ -19,3 +19,7 @@ The guest portable optimized and ASan/UBSan suites passed both routes, invalid d
 At f9eecced all twelve live IPC cases passed in Tart. The [interleaved controls](tart-qualification-2026-12-13.md#interleaved-clients-on-f9eecced) observed lower preparation time in all 300 paired requests. The unchanged Q1 comparison still failed windows and displays p99. No promotion.
 
 The [fc684fba](tart-qualification-2026-12-13.md#combined-guest-at-fc684fbad7dc9fc52178a0c697bb879f6ed81fca) and [70e4d156](tart-qualification-2026-12-13.md#q1-on-70e4d156) comparisons passed the same guest budgets. Each was a separate build. These results cover a quiet guest only. The requested 150 ms cadence was not sustained and host performance remains open.
+
+### 1ac836e4 in Tart
+
+[Transport and performance evidence](tart-qualification-2026-12-13.md#failed-q1-at-1ac836e4) includes 12 passing IPC checks and a failed windows p99 comparison. Alternating clients on a single daemon yielded similar medians. The outlier remains unattributed and Q1 remains open.

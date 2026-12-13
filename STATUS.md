@@ -2,7 +2,7 @@
 
 **Development only.** On `feature/r1-registration-recovery-20261211`, [Tart qualification](docs/tart-qualification-2026-12-13.md) covers ad hoc signed macOS 27.2 guest builds. The [signed host build](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) is historical. The running host service remains untouched.
 
-**Current focus** is isolating live resize displacement loss and unexpected height changes in Tart. At [70e4d156](docs/tart-qualification-2026-12-13.md#drag-feedback--70e4d156cb318847db8e79197c808d8032120f0e) both transient AX stall trials recovered their exact IDs, button release allowed delayed tiling, and a live drag preserved independent insertion command behavior. The empty-guest Q1 comparison passed. Earlier latency violations stand.
+**Current focus** is native lifecycle and notification coverage. [1ac836e4](docs/tart-qualification-2026-12-13.md#split-resize--1ac836e4057ee9c1a2536818a6e171b22558f277) fixed the observed resize displacement and height errors. Live, classic and preview passed the recovered pair trial. Q1 failed windows p99 at 46.855 ms against 35.502 ms. A paired client comparison left the cause unresolved. At 70e4d156 both AX stall trials recovered, button release allowed delayed tiling and a managed drag preserved independent insertion commands.
 
 **Earlier controls** cover live stack cancellation, RQ1/2 and FQ1–5, 9 and 12 at fc684fba, FQ6 at 24c373a and in-flight retirement in a separate test build. Controlled Zen recovered both times, with only the larger layout fitting. Default tear-off failed. Obsidian followed ordinary admission.
 
