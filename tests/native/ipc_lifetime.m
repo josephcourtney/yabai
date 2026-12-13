@@ -53,10 +53,131 @@ static void response(int fd, const char *contains)
     assert(!pthread_join(worker, NULL));
 }
 
+static void *format_policy(void *arg)
+{
+    assert(!pthread_main_np());
+    message_format_reply(arg);
+    return NULL;
+}
+
+static void test_policy_queries(void)
+{
+    static const char rules[] = "rule\0--list\0";
+    static const char signals[] = "signal\0--list\0";
+    static const char framed[] = IPC_V2_TOKEN "\0signal\0--list\0";
+    static const char extra[] = "rule\0--list\0extra\0";
+    static const char timed[] = IPC_TIMING_TOKEN "\0signal\0--list\0";
+    assert(policy_query(extra,sizeof extra)==POLICY_NONE);
+    assert(policy_query(rules,sizeof rules-1)==POLICY_NONE);
+    assert(policy_query(signals,sizeof signals)==POLICY_SIGNALS);
+    assert(!policy_capture(POLICY_NONE,UINT64_MAX));
+    assert(!policy_capture(POLICY_RULES,ipc_now_ms()));
+    assert(ts_init(1024*1024));
+
+    for (int i=0; i<2; ++i) {
+        bool rule = i==0;
+        char *name = strdup("x\t雪\n\"\\");
+        if (rule) {
+            struct rule row = {.label=name,.app=name,.title=name,.role=name,.subrole=name,.flags=RULE_ONE_SHOT,
+                .effects={.manage=RULE_PROP_ON,.opacity=.25f,.scratchpad=name,.grid={3,5,1,2,2,3},
+                          .layer=LAYER_ABOVE,.flags=RULE_LAYER|RULE_FOLLOW_SPACE}};
+            buf_push(g_window_manager.rules,row);
+            buf_push(g_window_manager.rules,((struct rule){0}));
+        } else {
+            struct signal row = {.label=name,.app=name,.title=name,.command=name,.active=1};
+            buf_push(g_signal_event[SIGNAL_WINDOW_CREATED],row);
+            buf_push(g_signal_event[SIGNAL_APPLICATION_LAUNCHED],((struct signal){.command="second"}));
+        }
+        struct message_request reference = {.body=calloc(sizeof signals+2,1)};
+        memcpy(reference.body,rule ? rules : signals,rule ? sizeof rules : sizeof signals);
+        message_format_reply(&reference);
+        assert(!reference.failure && reference.size && g_temp_storage.used);
+        assert(memmem(reference.reply,reference.size,"x\\t雪\\n",strlen("x\\t雪\\n")));
+        ts_reset();
+        struct message_request *r = message_request_create();
+        assert(r);
+        r->policy = rule ? POLICY_RULES : POLICY_SIGNALS;
+        r->deadline = ipc_now_ms()+2000;
+        r->completed = dispatch_semaphore_create(0);
+        __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
+        message_request_execute(r);
+        assert(r->list && !r->reply && !r->failure && r->list->count==2);
+        // Free every live row, poison the owner scratch and serialize on a
+        // different thread. The handoff must not depend on either lifetime.
+        free(name);
+        buf_free(g_window_manager.rules);
+        g_window_manager.rules=NULL;
+        for (int j=0; j<SIGNAL_TYPE_COUNT; ++j) {
+            buf_free(g_signal_event[j]);
+            g_signal_event[j]=NULL;
+        }
+        memset(g_temp_storage.memory,0xaa,g_temp_storage.size);
+        g_temp_storage.used=g_temp_storage.size;
+        pthread_t writer;
+        assert(!pthread_create(&writer,NULL,format_policy,r));
+        assert(!pthread_join(writer,NULL));
+        assert(!r->failure && r->size==reference.size && !memcmp(r->reply,reference.reply,r->size));
+        assert(!policy_write(stdout,r->list,0));
+        message_request_release(r);
+        free(reference.body);
+        free(reference.reply);
+        ts_reset();
+    }
+    int fd = submit(rules,sizeof rules);
+    struct message_request *r = take();
+    assert(r->policy==POLICY_RULES && !r->list && !r->framed);
+    message_request_execute(r);
+    char text[4]={0};
+    assert(ipc_read_exact(fd,text,3,ipc_now_ms()+2000) && !strcmp(text,"[]\n"));
+    close(fd);
+    assert(!pthread_join(worker,NULL));
+    response(submit(timed,sizeof timed),"malformed framed request");
+    static const char framed_rules[] = IPC_V2_TOKEN "\0rule\0--list\0";
+    struct rule invalid = {.effects={.flags=RULE_LAYER,.layer=-1}};
+    buf_push(g_window_manager.rules,invalid);
+    for (int i=0;i<2;++i) {
+        fd=submit(framed_rules,sizeof framed_rules);
+        message_request_execute(take());
+        response(fd,"policy list reply unavailable");
+        g_window_manager.rules[0].effects.layer=LAYER_NORMAL;
+        g_window_manager.rules[0].effects.opacity=NAN;
+    }
+    buf_free(g_window_manager.rules);
+    g_window_manager.rules=NULL;
+
+    fd=submit(framed_rules,sizeof framed_rules);
+    r=take();
+    response(fd,"request timed out");
+    assert(message_outstanding==1 && r->policy==POLICY_RULES && !r->list);
+    message_request_execute(r);
+    assert(!message_outstanding);
+    struct signal bad = {.command="\xc0"};
+    buf_push(g_signal_event[SIGNAL_WINDOW_CREATED],bad);
+    fd = submit(framed,sizeof framed);
+    r = take();
+    assert(r->policy==POLICY_SIGNALS && !r->list && r->framed);
+    message_request_execute(r);
+    response(fd,"policy list reply unavailable");
+    struct signal *s = g_signal_event[SIGNAL_WINDOW_CREATED];
+    s->command="a\nb";
+    fd = submit(framed,sizeof framed);
+    message_request_execute(take());
+    response(fd,"\"action\":\"a\\nb\"");
+    s->command=malloc(IPC_REPLY_LIMIT+1);
+    memset(s->command,'a',IPC_REPLY_LIMIT);
+    s->command[IPC_REPLY_LIMIT]=0;
+    assert(!policy_capture(POLICY_SIGNALS,ipc_now_ms()+2000));
+    free(s->command);
+    buf_free(g_signal_event[SIGNAL_WINDOW_CREATED]);
+    g_signal_event[SIGNAL_WINDOW_CREATED]=NULL;
+    assert(!message_outstanding);
+}
+
 int main(void)
 {
     assert(event_queue_init(&g_event_loop.queue, g_event_loop.slots, EVENT_QUEUE_CAPACITY));
     g_event_loop.semaphore = dispatch_semaphore_create(0);
+    test_policy_queries();
     strcpy(diag_session, "session-A");
     int fd = submit(snapshot, sizeof snapshot);
     struct message_request *r = take();

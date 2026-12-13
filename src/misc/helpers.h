@@ -309,7 +309,14 @@ static inline unsigned json_utf8_width(const unsigned char *s)
     return 4;
 }
 
-static inline char *ts_string_escape(char *s)
+// IPC workers provide request-local scratch. Only the owner may use the
+// default transient allocator, whose contents expire after each event.
+struct json_scratch {
+    char *memory;
+    size_t used, capacity;
+};
+
+static inline char *json_escape(char *s, struct json_scratch *scratch)
 {
     static const char short_escape[128] = {
         ['"'] = '"', ['\\'] = '\\', ['\b'] = 'b', ['\f'] = 'f',
@@ -336,14 +343,21 @@ static inline char *ts_string_escape(char *s)
     if (extra >= SIZE_MAX - length) goto failed;
     size_t size = length + extra + 1;
 
-    // The general temporary allocator aborts on exhaustion. Claim this
-    // variable-sized expansion only if the full string and terminator fit.
-    uint64_t used = __atomic_load_n(&g_temp_storage.used, __ATOMIC_RELAXED);
-    do {
-        if (used > g_temp_storage.size || size > g_temp_storage.size - used) goto failed;
-    } while (!__atomic_compare_exchange_n(&g_temp_storage.used, &used, used + size,
-                                          false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
-    char *result = (char *)g_temp_storage.memory + used;
+    char *result;
+    if (scratch) {
+        if (scratch->used > scratch->capacity || size > scratch->capacity - scratch->used) goto failed;
+        result = scratch->memory + scratch->used;
+        scratch->used += size;
+    } else {
+        // The general temporary allocator aborts on exhaustion. Claim this
+        // variable-sized expansion only if the full string and terminator fit.
+        uint64_t used = __atomic_load_n(&g_temp_storage.used, __ATOMIC_RELAXED);
+        do {
+            if (used > g_temp_storage.size || size > g_temp_storage.size - used) goto failed;
+        } while (!__atomic_compare_exchange_n(&g_temp_storage.used, &used, used + size,
+                                              false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+        result = (char *)g_temp_storage.memory + used;
+    }
     char *dst = result;
     for (p = start; *p; ++p) {
         unsigned char c = *p;
@@ -366,11 +380,20 @@ failed:
     return "";
 }
 
+static inline char *ts_string_escape(char *text)
+{
+    return json_escape(text, NULL);
+}
+
+static inline const char *json_text(char *text, struct json_scratch *scratch)
+{
+    char *escaped = json_escape(text, scratch);
+    return escaped ? escaped : text;
+}
+
 static inline const char *ts_json_text(char *text)
 {
-    if (!text) return "";
-    char *escaped = ts_string_escape(text);
-    return escaped ? escaped : text;
+    return json_text(text, NULL);
 }
 
 static inline CFStringRef CFSTRINGNUM32(int32_t num)

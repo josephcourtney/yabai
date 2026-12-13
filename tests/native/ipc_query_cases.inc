@@ -50,3 +50,28 @@
     message_request_reject(r);
     response(fd,"event queue overloaded");
     assert(fixture_id_reads==4 && !message_outstanding);
+
+    // Duplicate targets reuse the owner observation. Later IDs deliberately
+    // collide with both cache slots, including a Space with identical low bits.
+    static const char list_rules[] = IPC_V2_TOKEN "\0rule\0--list\0";
+    for (int i=0; i<4; ++i) {
+        struct rule row = {.effects={.did=i==2 ? 49 : 17,.sid=i==2 ? UINT64_C(4294967301) : 5}};
+        buf_push(g_window_manager.rules,row);
+    }
+    for (unsigned trial=1; trial<=2; ++trial) {
+        fd = submit(list_rules,sizeof list_rules);
+        r = take();
+        assert(r->policy==POLICY_RULES && !r->list);
+        __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
+        message_request_execute(r);
+        response(fd,"\"display\":3,\n\t\"space\":6");
+        assert(fixture_display_calls==3*trial && fixture_space_calls==3*trial);
+        assert(r->list->count==4 && !r->failure);
+        for (unsigned i=0; i<4; ++i) {
+            assert(r->list->rows[i].rule.display==(i==2 ? 3 : 2));
+            assert(r->list->rows[i].rule.space==(i==2 ? 6 : 4));
+        }
+        message_request_release(r);
+    }
+    buf_free(g_window_manager.rules);
+    g_window_manager.rules=NULL;

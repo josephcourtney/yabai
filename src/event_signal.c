@@ -397,18 +397,9 @@ bool event_signal_remove(char *label)
     return false;
 }
 
-static void event_signal_serialize(FILE *rsp, struct signal *signal, enum signal_type type, int index)
+static void event_signal_write(FILE *rsp, struct signal *signal, enum signal_type type, int index,
+                               struct json_scratch *scratch)
 {
-    TIME_FUNCTION;
-
-    char *app   = signal->app;
-    char *title = signal->title;
-    char *cmd   = signal->command;
-
-    char *escaped_app   = app   ? ts_string_escape(app)   : NULL;
-    char *escaped_title = title ? ts_string_escape(title) : NULL;
-    char *escaped_cmd   = cmd   ? ts_string_escape(cmd)   : NULL;
-
     fprintf(rsp,
             "{\n"
             "\t\"index\":%d,\n"
@@ -420,12 +411,18 @@ static void event_signal_serialize(FILE *rsp, struct signal *signal, enum signal
             "\t\"action\":\"%s\"\n"
             "}",
             index,
-            ts_json_text(signal->label),
-            escaped_app ? escaped_app : app ? app : "",
-            escaped_title ? escaped_title : title ? title : "",
+            json_text(signal->label, scratch),
+            json_text(signal->app, scratch),
+            json_text(signal->title, scratch),
             json_optional_bool(signal->active),
             signal_type_str[type],
-            escaped_cmd ? escaped_cmd : cmd ? cmd : "");
+            json_text(signal->command, scratch));
+}
+
+static void event_signal_serialize(FILE *rsp, struct signal *signal, enum signal_type type, int index)
+{
+    TIME_FUNCTION;
+    event_signal_write(rsp,signal,type,index,NULL);
 }
 
 void event_signal_list(FILE *rsp)

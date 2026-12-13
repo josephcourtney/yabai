@@ -3776,6 +3776,7 @@ static uint64_t message_timing_ns(void)
 }
 
 #include "misc/query_ids.h"
+#include "misc/query_policy.h"
 
 static bool message_id_query(const char *body, size_t size, enum query_id_kind *kind)
 {
@@ -3795,6 +3796,8 @@ struct message_request {
     bool id_query;
     enum query_id_kind kind;
     struct query_ids *ids;
+    enum policy_kind policy;
+    struct policy_list *list;
     struct diag_status *status;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
@@ -3849,6 +3852,7 @@ static void message_request_release(struct message_request *r)
     if (__atomic_sub_fetch(&r->references, 1, __ATOMIC_ACQ_REL)) return;
     if (r->completed) dispatch_release(r->completed);
     free(r->ids);
+    policy_list_free(r->list);
     free(r->snapshot);
     free(r->status);
     free(r->history);
@@ -3872,6 +3876,9 @@ static void message_format_reply(struct message_request *r)
     if (r->id_query) {
         if (!query_ids_serialize(rsp,r->ids,r->deadline))
             r->failure = FAILURE_MESSAGE "ID query reply unavailable\n";
+    } else if (r->policy) {
+        if (!policy_write(rsp,r->list,r->deadline))
+            r->failure = FAILURE_MESSAGE "policy list reply unavailable\n";
     } else if (r->status) diag_status_write(rsp,r->status);
     else if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
@@ -3903,6 +3910,9 @@ void message_request_execute(void *context)
     } else if (r->id_query) {
         r->ids = query_ids_capture(r->kind,r->deadline);
         if (!r->ids) r->failure = FAILURE_MESSAGE "ID query inventory unavailable or incomplete\n";
+    } else if (r->policy) {
+        r->list = policy_capture(r->policy,r->deadline);
+        if (!r->list) r->failure = FAILURE_MESSAGE "policy list unavailable or incomplete\n";
     } else if (r->status) {
         diag_own_request = true;
         diag_status_capture(r->status);
@@ -3969,6 +3979,7 @@ static void message_serve(int fd)
         return;
     }
     r->id_query = id_query;
+    r->policy = policy_query(body+prefix,(size_t)n-prefix);
     r->kind = kind;
     r->body = body;
     r->timed = timed;
@@ -4035,7 +4046,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->id_query || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
+    if ((r->id_query || r->policy || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

@@ -16,5 +16,22 @@ static struct query_ids *fixture_capture(enum query_id_kind kind, uint64_t deadl
     return result;
 }
 #define query_ids_capture fixture_capture
+static unsigned fixture_display_calls, fixture_space_calls;
+static int fixture_arrangement(uint32_t did)
+{
+    assert(pthread_main_np() && (did==17 || did==49));
+    ++fixture_display_calls;
+    return did==17 ? 2 : 3;
+}
+static int fixture_mission_index(uint64_t sid)
+{
+    assert(pthread_main_np() && (sid==5 || sid==UINT64_C(4294967301)));
+    ++fixture_space_calls;
+    return sid==5 ? 4 : 6;
+}
+#define display_manager_display_id_arrangement fixture_arrangement
+#define space_manager_mission_control_index fixture_mission_index
 #include "message.c"
+#undef display_manager_display_id_arrangement
+#undef space_manager_mission_control_index
 #undef query_ids_capture
