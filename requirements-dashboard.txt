@@ -1,0 +1,2 @@
+# Optional O6 client only. Neither yabai nor the finite CLI imports Textual.
+textual==8.2.8
