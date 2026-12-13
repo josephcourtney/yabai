@@ -1803,8 +1803,21 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
     bool valid = window_list_ref && CFGetTypeID(window_list_ref) == CFArrayGetTypeID() &&
                  CFArrayGetCount(window_list_ref) <= INT_MAX;
     int window_count = valid ? (int)CFArrayGetCount(window_list_ref) : 0;
+    // Match the server inventory ceiling before growing the confirmation set.
+    if (refresh && window_count > 65536) {
+        CFRelease(window_list_ref);
+        return false;
+    }
     if (!valid) complete = false;
 
+    // Only the owner accesses these registrations during this pass. Pointer
+    // equality avoids retaining elements or hashing AX objects. The initial
+    // remote-token workaround below has its own evidence and never clears a hint.
+    CFMutableSetRef confirmed = NULL;
+    if (refresh && complete && global_window_count) {
+        confirmed = CFSetCreateMutable(NULL, 0, NULL);
+        if (!confirmed) complete = false;
+    }
     struct view **dirty = NULL;
     bool added = false;
     int empty_count = 0;
@@ -1824,7 +1837,12 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
         }
         struct window *known = window_manager_find_window(wm, window_id);
         if (known) {
-            if (known->application != application) complete = false;
+            // A replacement can reuse the WID before the old destruction
+            // callback is dispatched. Keep the hint until identity agrees.
+            if (known->application != application || !known->ref ||
+                !CFEqual(known->ref, window_ref) ||
+                __atomic_load_n(&known->id_ptr, __ATOMIC_ACQUIRE) != &known->id) complete = false;
+            else if (confirmed) CFSetAddValue(confirmed, known);
             continue;
         }
 
@@ -1841,6 +1859,7 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
             continue;
         }
         if (refresh) {
+            if (confirmed) CFSetAddValue(confirmed, window);
             added = true;
             struct view *view = admission_place(window, 0, 0, true);
             if (view) buf_push(dirty, view);
@@ -1932,11 +1951,14 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
     // Retire the hint only after a complete observation with matching owners.
     for (int i = 0; i < global_window_count; ++i) {
         struct window *window = window_manager_find_window(wm, global_window_list[i]);
-        if (!window || window->application != application) {
+        if (!window || window->application != application || !window->ref ||
+            (refresh && (!confirmed || !CFSetContainsValue(confirmed, window))) ||
+            __atomic_load_n(&window->id_ptr, __ATOMIC_ACQUIRE) != &window->id) {
             complete = false;
             break;
         }
     }
+    if (confirmed) CFRelease(confirmed);
     if (refresh && complete) {
         buf_del(wm->applications_to_refresh, refresh_index);
         return true;

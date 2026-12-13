@@ -22,7 +22,7 @@ struct window_manager {
     unsigned window_origin_mode;
 };
 struct space_manager { bool skip_window_focus_animation; };
-struct window { struct application *application; uint32_t id; enum admission_cause admission_cause; bool managed; };
+struct window { struct application *application; uint32_t id; enum admission_cause admission_cause; bool managed; AXUIElementRef ref; uint32_t *volatile id_ptr; };
 struct view { uint64_t sid; int layout; bool invalid, dirty; };
 struct window_node { int value; };
 static struct window_manager g_window_manager = {.window_origin_mode=99};
@@ -130,7 +130,8 @@ static AXError diag_ax_copy(AXUIElementRef app_ref, CFStringRef key, CFTypeRef *
     } else if (CFEqual(key, kAXWindowsAttribute)) {
         CFMutableArrayRef result=CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
         for (int i=1;i<=ax_count;++i) {
-            CFNumberRef value=CFNumberCreate(NULL,kCFNumberIntType,&i);
+            int element = ax_count>65536 ? 1 : i;
+            CFNumberRef value=CFNumberCreate(NULL,kCFNumberIntType,&element);
             CFArrayAppendValue(result,value);
             CFRelease(value);
         }
@@ -158,7 +159,7 @@ static uint32_t ax_window_id(AXUIElementRef ref)
     int id;
     assert(CFGetTypeID(ref) == CFNumberGetTypeID());
     assert(CFNumberGetValue(ref,kCFNumberIntType,&id));
-    return id;
+    return id == 101 ? 1 : id; // different AX elements can report the same WID
 }
 #define diag_ax_id(r,p) (*(p)=ax_window_id(r),id_error ? kAXErrorNoValue : kAXErrorSuccess)
 #define diag_ax_pid(r,p) (*(p)=wrong_pid ? 77 : app.pid,0)
@@ -166,11 +167,10 @@ static struct window *window_manager_create_and_add_window(struct space_manager 
     struct application *a, AXUIElementRef ref, uint32_t id, enum admission_cause cause)
 {
     assert(!admission_is_creation(cause) && id==ax_window_id(ref) && !windows[id].id);
-    CFRelease(ref);
-    if (reject==id) return NULL;
+    if (reject==id) { CFRelease(ref); return NULL; }
     ++registered;
     ++wm->window.count;
-    windows[id]=(struct window){a,id,cause,false};
+    windows[id]=(struct window){a,id,cause,false,ref,&windows[id].id};
     return &windows[id];
 }
 #include "disabled.inc"
@@ -204,17 +204,24 @@ int main(int argc, char **argv)
     } else {
         buf_push(g_window_manager.applications_to_refresh,&app);
     }
+    if (IS("oversize")) ax_count=65537;
     partial_server=IS("partial_server");
     partial_display=IS("partial_display");
     invalid_item=IS("invalid_item");
     hidden=IS("hidden");
-    if (IS("known")) windows[1]=(struct window){&app,1,ADMISSION_LAUNCH,true};
+    if (IS("missing_known_ax")) ax_count=0;
+    bool pending_destroy = IS("missing_known_ax") || IS("reused") || IS("retiring") || IS("lost_ref");
+    if (IS("known") || pending_destroy || IS("foreign")) {
+        int element = IS("reused") ? 101 : 1;
+        windows[1]=(struct window){IS("foreign") ? &other : &app,1,ADMISSION_LAUNCH,true,
+            IS("lost_ref") ? NULL : CFNumberCreate(NULL,kCFNumberIntType,&element),
+            IS("retiring") ? NULL : &windows[1].id};
+    }
     if (IS("detached")) app.is_observing=false;
     if (IS("stale")) ++p.psn;
     g_window_reconciliation_enabled=IS("enabled");
     if (IS("partial")) { inventory_count=2; ax_count=2; reject=2; }
     if (IS("space")) inventory_count=ax_count=2;
-    if (IS("foreign")) windows[1]=(struct window){&other,1,ADMISSION_LAUNCH,true};
     if (IS("no_inventory")) ax_count=-1;
     wrong_owner=IS("wrong_owner");
     wrong_pid=IS("wrong_pid");
@@ -251,6 +258,17 @@ int main(int argc, char **argv)
             CHECK(registered==1 && inserted==1 && flushes==1 && notifications==1);
         } else if (hidden) {
             CHECK(registered==1 && inserted==1 && destination.dirty && !flushes && !updates);
+        } else if (pending_destroy) {
+            CHECK(buf_len(g_window_manager.applications_to_refresh)==1 && !registered && !inserted && !notifications);
+            CHECK(windows[1].id==1 && windows[1].managed && windows[1].application==&app);
+            if (windows[1].ref) CFRelease(windows[1].ref);
+            ax_count=1;
+            windows[1]=(struct window){0}; // existing destruction handler has retired the old registration
+            APPLICATION_FRONT_SWITCHED(&p,1);
+            APPLICATION_FRONT_SWITCHED(&p,1);
+            CHECK(!buf_len(g_window_manager.applications_to_refresh));
+            CHECK(registered==1 && inserted==1 && updates==1 && flushes==1 && notifications==1);
+            CHECK(windows[1].admission_cause==ADMISSION_DELAYED_STARTUP);
         } else if (IS("known")) {
             CHECK(!buf_len(g_window_manager.applications_to_refresh) && !registered && !inserted && !notifications);
         } else if (unknown_space) {
@@ -269,5 +287,6 @@ int main(int argc, char **argv)
         CHECK(registered==1 && inserted==1 && notifications==1);
     }
     check_released();
+    for (int i=1;i<4;++i) if (windows[i].ref) CFRelease(windows[i].ref);
     buf_free(g_window_manager.applications_to_refresh);
 }
