@@ -1,10 +1,18 @@
-// Owner-only transition for a verified selection change in a managed group.
+// Owner-only transition for a verified selection, arrival or single close in a managed group.
 // Offline until exact native bindings, effect settlement and toggle gates pass.
 #include "misc/native_tab_observation.h"
 
+// The owner has matched a token-bearing destruction event, invalidated
+// id_ptr and reserved the original registration until this decision.
+struct nt_close_witness {
+    struct nt_member member;
+    uint64_t observed_ns;
+};
+
 static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_manager *sm,
                                         struct nt_scope *live, struct nt_group *groups, unsigned count, bool complete,
-                                        const struct nt_observation *out, uint64_t now_ns)
+                                        const struct nt_observation *out, uint64_t now_ns,
+                                        const struct nt_close_witness *closing)
 {
     if (!live->enabled) return NT_OFF;
     if (!complete || !out || out->status != NT_SELECTED || !groups || !count) return NT_UNKNOWN;
@@ -14,15 +22,39 @@ static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_
     struct nt_group *old = NULL;
     for (unsigned i=0; i<count; ++i)
         if (nt_same_group(groups[i].id,next->id)) old = &groups[i];
-    if (!old || old->count != next->count) return NT_STALE;
+    if (!old || old->count > NT_MAX_MEMBERS) return NT_STALE;
+    if (closing && (!closing->observed_ns || closing->observed_ns > out->started_ns ||
+                    !reconcile_before(now_ns,closing->observed_ns,RECONCILE_RESULT_AGE_NS) ||
+                    old->count != next->count + 1 || !next->count)) return NT_STALE;
+    // A complete new selection can prove arrivals. A missing predecessor
+    // still needs a separate close, detach or merge witness.
+    for (unsigned i=0; i<old->count; ++i) {
+        bool retained = false;
+        for (unsigned j=0; j<next->count; ++j)
+            if (nt_same_member(old->members[i],next->members[j])) retained = true;
+        if (closing && nt_same_member(closing->member,old->members[i])) {
+            if (retained) return NT_STALE;
+        } else if (!retained) return NT_STALE;
+    }
 
     struct application *app = window_manager_find_application(wm,next->id.app.pid);
     if (!app || app->pid != next->id.app.pid || app->is_hidden ||
         app->reconcile_generation != next->id.app.incarnation) return NT_STALE;
     struct view *view = table_find(&sm->view,&live->sid);
-    if (!view || view->sid != live->sid || !view->root ||
+    if (!view || view->sid != live->sid || view->retirement_token || !view->root ||
         (view->layout != VIEW_BSP && view->layout != VIEW_STACK)) return NT_UNKNOWN;
 
+    if (closing) {
+        struct nt_member m = closing->member;
+        struct window *dead = window_manager_find_window(wm,m.wid);
+        if (!dead || dead->id != m.wid || dead->application != app || dead->event_token != m.event_token ||
+            __atomic_load_n(&dead->id_ptr,__ATOMIC_ACQUIRE) != NULL) return NT_STALE;
+        if (window_manager_find_managed_window(wm,dead) != (nt_same_member(m,old->selected) ? view : NULL) ||
+            dead->scratchpad || dead->layout_effect.state == LAYOUT_EFFECT_PENDING ||
+            dead->live_resize_has_request || dead->float_origin != FLOAT_NONE ||
+            window_check_flag(dead,WINDOW_FLOAT|WINDOW_STICKY|WINDOW_FULLSCREEN|WINDOW_MINIMIZE))
+            return NT_CONFLICT;
+    }
     struct nt_member registered[NT_MAX_MEMBERS];
     for (unsigned i=0; i<next->count; ++i) {
         struct nt_member m = next->members[i];
@@ -30,10 +62,6 @@ static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_
         if (!w || w->application != app || w->id != m.wid ||
             __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE) != &w->id) return NT_STALE;
         registered[i] = (struct nt_member){{app->pid,app->reconcile_generation},w->id,w->event_token};
-        bool retained = false;
-        for (unsigned j=0; j<old->count; ++j)
-            if (nt_same_member(old->members[j],m)) retained = true;
-        if (!retained) return NT_STALE;
         if (!w->is_root || !isfinite(w->frame.size.width) || !isfinite(w->frame.size.height) ||
             w->frame.size.width <= 0 || w->frame.size.height <= 0 ||
             !w->is_eligible || w->scratchpad || w->defer_active_space_tiling ||
@@ -45,7 +73,7 @@ static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_
     }
     enum nt_result decision = nt_observation_decide(out,*live,(struct nt_snapshot){groups,count,true},
                                                      registered,next->count,now_ns);
-    if (decision != NT_SWITCH) return decision;
+    if (decision != NT_SWITCH && decision != NT_UPDATE) return decision;
     uint32_t before = old->selected.wid, after = next->selected.wid;
     struct window_node *slot = NULL;
     // A stale leaf in another view can exist even without a map entry.
@@ -57,8 +85,10 @@ static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_
         for (struct bucket *b=sm->view.buckets[i]; b; b=b->next) {
             struct view *v = b->value;
             if (!v || !v->root || v->root->parent || v->sid != *(uint64_t *)b->key) return NT_CONFLICT;
-            for (unsigned j=0; j<old->count; ++j)
-                if (v->insertion_point == old->members[j].wid &&
+            if (closing && v->insertion_point == closing->member.wid &&
+                (v != view || v->insertion_point != before)) return NT_CONFLICT;
+            for (unsigned j=0; j<next->count; ++j)
+                if (v->insertion_point == next->members[j].wid &&
                     (v != view || v->insertion_point != before)) return NT_CONFLICT;
             unsigned depth = 0;
             pending[depth++] = v->root;
@@ -84,6 +114,11 @@ static enum nt_result nt_switch_managed(struct window_manager *wm, struct space_
         }
     }
     if (!slot) return NT_CONFLICT;
+    if (decision == NT_UPDATE) {
+        *old = *next;
+        ++live->intent;
+        return NT_UPDATE;
+    }
     struct table *map = &wm->managed_window;
     struct bucket **link = table_get_bucket(map,&before);
     if (!*link || *table_get_bucket(map,&after)) return NT_CONFLICT;
