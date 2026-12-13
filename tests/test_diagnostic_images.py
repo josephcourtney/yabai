@@ -1,0 +1,300 @@
+"""GQ4/GQ5 offline controls. No screenshot, helper, desktop, or live authorization probe."""
+import base64
+from dataclasses import replace
+import json
+from pathlib import Path
+import struct
+import subprocess
+import zlib
+
+import pytest
+
+
+@pytest.fixture
+def images(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/"scripts"))
+    import diagnostic_images
+    def forbidden(*args, **kwargs):
+        pytest.fail("attempted live operation")
+    monkeypatch.setattr(diagnostic_images.capture, "invoke", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    return diagnostic_images
+
+
+def sample_png():
+    def chunk(name,data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name+data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR",struct.pack(">IIBBBBB",40,20,8,2,0,0,0)) +
+            chunk(b"IDAT",zlib.compress(bytes(20*(1+40*3)))) + chunk(b"IEND",b""))
+
+
+def metadata():
+    return {"kind":"window","pid":42,"window_id":99,"bounds_points":[-100,10,20,10],
+            "filter_content_rect":[0,0,20,10],"point_pixel_scale":2,"width":40,"height":20,
+            "ignored_title":"confidential-fixture-899"}
+
+
+class Fake:
+    def __init__(self, module, mode="manual"):
+        self.module = module
+        self.now = 5 * module.SECOND
+        self.next = 20
+        self.scope = module.Scope("aabc",3,42,1,99,7,2)
+        self.rec = module.Recorder(lambda: self.now)
+        if mode:
+            self.rec.enable(mode,self.scope,consent=True)
+
+    def point(self, rev, ns):
+        return {"schema":1,"session":"aabc","snapshot":{
+            "revision":rev,"sequence":rev,"ns":ns,"epoch":3,"truncated":False,
+            "structural_violations":0,"gesture":False,"mission_control":False,
+            "windows":[{"id":99,"generation":7,"pid":42,"application_generation":1,
+                        "managed_space":0,"title":"confidential-fixture-899"}],"views":[],"nodes":[]}}
+
+    def evidence(self):
+        self.next += 2
+        return {"before":self.point(self.next-1,self.now-6),"after":self.point(self.next,self.now-1),
+                "observation":{"schema":1,"start_ns":self.now-5,"end_ns":self.now-2,
+                               "cg_available":True, "cg_incomplete":False, "cg_windows":[
+                                   {"id":99,"pid":42,"layer":0,"frame":[-100,10,20,10]}]},
+                "probe":{"authorized":True,"supported":True,
+                         "displays":[{"id":2,"bounds":[-500,0,500,300]},
+                                     {"id":3,"bounds":[0,0,500,300]}]},
+                "probe_ns":self.now-3}
+
+    def incident(self):
+        n = self.next
+        return {"schema":1,"session":"aabc","snapshot":self.point(n,self.now-12)["snapshot"],
+                "id":n+1,"complete":False,"pre_lost":n,"post_lost":0,"post":[],
+                "pre":[{"seq":n+1,"kind":4,"name":"mark","ns":self.now-10,"revision":n}]}
+
+    def finish(self, ticket, **changes):
+        self.now += 20
+        params = {"metadata":metadata(),"end_ns":self.now-10,"evidence":self.evidence(),"png":sample_png()}
+        params.update(changes)
+        return self.rec.finish(ticket,**params)
+
+    def run(self,kind="manual"):
+        report = self.incident() if kind=="incident" else None
+        ticket = self.rec.request(kind,self.evidence(),incident=report)
+        assert ticket
+        return self.finish(ticket)
+
+
+def test_explicit_scope_consent_and_default_off(images):
+    f = Fake(images,None)
+    assert f.rec.status()["mode"] == "off"
+    for kind in ("manual","incident","sample"):
+        assert f.rec.request(kind,None) is None
+    for mode, consent in (("manual",False),("buffered",1),("display",True),("all",True)):
+        with pytest.raises(ValueError):
+            f.rec.enable(mode,f.scope,consent=consent)
+    with pytest.raises(ValueError):
+        replace(f.scope,wid=True)
+    f.rec.enable("manual",f.scope,consent=True)
+    assert f.rec.request("sample",None) is None
+    assert f.rec.request("incident",None) is None
+    ticket = f.rec.request("manual",f.evidence())
+    assert ticket.helper_scope() == ("window","42","99")
+    assert f.rec.request("manual",f.evidence()) is None
+    assert f.rec.status()["metrics"]["busy"] == 1
+    assert f.finish(ticket) == 1
+
+
+@pytest.mark.parametrize("error", ["revoked","unsupported","pid","id","generation","app","session","epoch",
+                                   "straddle","mirrored","display","incomplete","duplicate","late","transition"])
+def test_preflight_never_broadens_scope(images,error):
+    f = Fake(images)
+    evidence = f.evidence()
+    cg = evidence["observation"]
+    row = cg["cg_windows"][0]
+    point = evidence["after"]["snapshot"]
+    if error == "revoked":
+        evidence["probe"]["authorized"] = False
+    elif error == "unsupported":
+        evidence["probe"]["supported"] = False
+    elif error == "pid":
+        row["pid"] += 1
+    elif error == "id":
+        row["id"] += 1
+    elif error == "generation":
+        point["windows"][0]["generation"] += 1
+    elif error == "app":
+        point["windows"][0]["application_generation"] += 1
+    elif error == "epoch":
+        point["epoch"] += 1
+    elif error == "session":
+        evidence["before"]["session"] = "other"
+    elif error == "straddle":
+        row["frame"][0] = -1
+    elif error == "mirrored":
+        evidence["probe"]["displays"][1]["bounds"][0] = -500
+    elif error == "display":
+        row["frame"][0] = 20
+    elif error == "incomplete":
+        cg["cg_incomplete"] = True
+    elif error == "duplicate":
+        cg["cg_windows"].append(row)
+    elif error == "late":
+        f.now += images.SECOND
+    elif error == "transition":
+        point["mission_control"] = True
+    assert not f.rec.request("manual",evidence)
+    assert f.rec.status()["mode"] == "off" and not f.rec.timeline()
+
+
+@pytest.mark.parametrize("changes", [{"kind":"display"},{"pid":100},{"window_id":22},
+                                     {"bounds_points":[0,0,20,10]}, {"point_pixel_scale":float("nan")},
+                                     {"width":42},{"height":1},{"filter_content_rect":[0,0,1,1]}])
+def test_metadata_mismatch_disables_capture(images,changes):
+    f = Fake(images)
+    ticket = f.rec.request("manual",f.evidence())
+    assert f.finish(ticket,metadata=dict(metadata(),**changes)) is None
+    assert f.rec.status()["mode"] == "off" and not f.rec.timeline()
+
+
+@pytest.mark.parametrize("fault", ["moved","reused","revoked","timeout","disabled","crash","truncated","corrupt","huge"])
+def test_pending_request_rechecks_and_purges(images,fault):
+    f = Fake(images,"buffered")
+    assert f.run("sample")
+    f.now += 4 * images.SECOND
+    ticket = f.rec.request("sample",f.evidence())
+    f.now += 100
+    evidence = f.evidence()
+    raw = sample_png()
+    if fault == "moved":
+        evidence["observation"]["cg_windows"][0]["frame"][0] += 1
+    elif fault == "reused":
+        evidence["after"]["snapshot"]["windows"][0]["generation"] = 8
+    elif fault == "revoked":
+        evidence["probe"]["authorized"] = False
+    elif fault == "timeout":
+        f.now += images.REQUEST_TIMEOUT
+    elif fault == "disabled":
+        f.rec.disable()
+    elif fault == "crash":
+        f.rec.fail(ticket)
+    elif fault == "truncated":
+        raw = raw[:-1]
+    elif fault == "corrupt":
+        raw = raw[:24]+b"x"+raw[25:]
+    elif fault == "huge":
+        raw += bytes(images.MAX_PNG)
+    assert not f.rec.finish(ticket,metadata=metadata(),png=raw,end_ns=f.now-20,evidence=evidence)
+    status = f.rec.status()
+    assert status["mode"] == "off" and not status["pending"]
+    assert status["storage"]["rolling"]["count"] == 0 and not f.rec.timeline()
+
+
+def test_buffered_correlation_quota_and_private_selection(images,tmp_path):
+    f = Fake(images,"buffered")
+    for _ in range(4):
+        assert f.run("sample")
+        f.now += 3*images.SECOND
+    assert f.rec.status()["storage"]["rolling"]["count"] == 3
+    assert not f.rec.timeline()
+    assert f.run("incident") == 5
+    timeline = f.rec.timeline()
+    assert [row["phase"] for row in timeline] == ["before","before","before","after"]
+    assert len({row["incident"] for row in timeline}) == 1
+    assert all(row["end_ns"] <= row["mark_ns"] for row in timeline[:-1])
+    assert timeline[-1]["start_ns"] > timeline[-1]["mark_ns"]
+    public = json.dumps(f.rec.status())
+    assert all(token not in public for token in ("confidential-fixture-899","aabc","base64","window_id","scope"))
+    folder = tmp_path/"exports"
+    assert not json.loads(f.rec.export(folder).read_text())["images"]
+    with pytest.raises(ValueError):
+        f.rec.export(folder,selected=[5])
+    raw = f.rec.review(5)
+    path = f.rec.export(folder,selected=[5],reviewed=True)
+    assert path.stat().st_mode & 0o777 == 0o600
+    text = path.read_text()
+    assert "confidential-fixture-899" not in text
+    image, = json.loads(text)["images"]
+    assert base64.b64decode(image["png_base64"]) == raw == sample_png()
+    f.rec.pin(5)
+    f.now += 300*images.SECOND
+    assert [row["tier"] for row in f.rec.timeline()] == ["pinned"]
+    f.rec.delete(5)
+    assert not f.rec.timeline()
+
+
+def test_incident_bursts_refusals_and_disabled_late_result(images):
+    f = Fake(images,"incident")
+    report = f.incident()
+    ticket = f.rec.request("incident",f.evidence(),incident=report)
+    assert f.finish(ticket)
+    assert not f.rec.request("incident",f.evidence(),incident=report)
+    burst = f.incident()
+    assert not f.rec.request("incident",f.evidence(),incident=burst)
+    for _ in range(3):
+        f.now += 6*images.SECOND
+        assert f.run("incident")
+    f.now += 6*images.SECOND
+    incident = f.incident()
+    assert not f.rec.request("incident",f.evidence(),incident=incident)
+    metrics = f.rec.status()["metrics"]
+    assert metrics["duplicate_or_stale"] == metrics["rate_limit"] == metrics["incident_limit"] == 1
+    f.now += 60*images.SECOND
+    assert f.run("incident")
+    for i in range(1,5):
+        f.rec.pin(i)
+    with pytest.raises(ValueError):
+        f.rec.pin(5)
+    assert f.rec.review(5)
+    assert f.rec.finish(ticket,metadata=None,png=None,end_ns=0,evidence=None) is None
+
+
+def test_byte_limit_and_export_guards(images,monkeypatch,tmp_path):
+    f = Fake(images)
+    monkeypatch.setitem(images.BUDGETS,"retained",(12,len(sample_png()),300*images.SECOND))
+    first = f.run()
+    f.now += 2*images.SECOND
+    second = f.run()
+    assert [r["serial"] for r in f.rec.timeline()] == [second]
+    with pytest.raises(ValueError):
+        f.rec.review(first)
+    directory = tmp_path/"public"
+    directory.mkdir(mode=0o755)
+    directory.chmod(0o755)
+    with pytest.raises(ValueError):
+        f.rec.export(directory,selected=[second],reviewed=True)
+    f.rec.review(second)
+    with pytest.raises(PermissionError):
+        f.rec.export(directory,selected=[second],reviewed=True)
+
+
+def test_disable_preserves_pins_and_ordinary_incident_but_purges_preimages(images):
+    f = Fake(images,"buffered")
+    f.run("sample")
+    f.now += 4*images.SECOND
+    f.run("sample")
+    f.now += images.SECOND
+    incident = f.run("incident")
+    f.rec.pin(1)
+    f.rec.disable()
+    assert {row["serial"] for row in f.rec.timeline()} == {1,incident}
+    assert f.rec.status()["recent_latency_ns"] == {"n":3,"p50":10,"p95":10,"p99":10}
+
+
+def test_no_implicit_capture_or_cross_ticket_completion(images):
+    f = Fake(images)
+    ticket = f.rec.request("manual",f.evidence())
+    assert f.finish(replace(ticket)) is None and f.rec.pending is ticket
+    assert f.finish(ticket)
+    scope = replace(f.scope,generation=f.scope.generation+1)
+    f.rec.enable("manual",scope,consent=True)
+    f.now += 2*images.SECOND
+    assert not f.rec.request("manual",f.evidence())
+    assert f.rec.status()["mode"] == "off"
+
+
+def test_future_or_mismatched_mark_never_authorizes_new_capture(images):
+    f = Fake(images,"incident")
+    pre = f.evidence()
+    assert not f.rec.request("incident",pre,incident=f.incident())
+    assert f.rec.status()["mode"] == "off"
+    f.rec.enable("incident",f.scope,consent=True)
+    mark = f.incident()
+    mark["session"] = "other"
+    assert not f.rec.request("incident",f.evidence(),incident=mark)
