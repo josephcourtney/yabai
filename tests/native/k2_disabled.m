@@ -114,25 +114,53 @@ static uint32_t *space_read_windows(uint64_t *spaces, int n, int cid, int *count
     *count=inventory_count;
     return server_ids;
 }
-static CFArrayRef application_window_list(struct application *a)
+#define kAXWindowsAttribute CFSTR("AXWindows")
+#define kAXFocusedWindowAttribute CFSTR("AXFocusedWindow")
+#define kAXMainWindowAttribute CFSTR("AXMainWindow")
+static bool copy_error, wrong_type, id_error;
+static CFTypeRef observed;
+static CFIndex retained;
+static void check_released(void);
+static AXError diag_ax_copy(AXUIElementRef app_ref, CFStringRef key, CFTypeRef *out)
 {
-    if (ax_count < 0) return NULL;
-    CFMutableArrayRef result=CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-    for (int i=1;i<=ax_count;++i) {
-        CFNumberRef value=CFNumberCreate(NULL,kCFNumberIntType,&i);
-        CFArrayAppendValue(result,value);
-        CFRelease(value);
+    check_released();
+    if (ax_count < 0) return kAXErrorNoValue;
+    if (wrong_type) {
+        observed = CFDataCreateMutable(NULL, 0);
+    } else if (CFEqual(key, kAXWindowsAttribute)) {
+        CFMutableArrayRef result=CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (int i=1;i<=ax_count;++i) {
+            CFNumberRef value=CFNumberCreate(NULL,kCFNumberIntType,&i);
+            CFArrayAppendValue(result,value);
+            CFRelease(value);
+        }
+        if (invalid_item) CFArrayAppendValue(result, kCFNull);
+        observed = result;
+    } else {
+        assert(CFEqual(key,kAXFocusedWindowAttribute) || CFEqual(key,kAXMainWindowAttribute));
+        int id = 21;
+        observed = CFNumberCreate(NULL, kCFNumberIntType, &id);
     }
-    if (invalid_item) CFArrayAppendValue(result, kCFNull);
-    return result;
+    retained = CFGetRetainCount(observed);
+    *out = CFRetain(observed);
+    return copy_error ? kAXErrorNoValue : kAXErrorSuccess;
+}
+static void check_released(void)
+{
+    if (observed) {
+        assert(CFGetRetainCount(observed) == retained);
+        CFRelease(observed);
+        observed = NULL;
+    }
 }
 static uint32_t ax_window_id(AXUIElementRef ref)
 {
     int id;
+    assert(CFGetTypeID(ref) == CFNumberGetTypeID());
     assert(CFNumberGetValue(ref,kCFNumberIntType,&id));
     return id;
 }
-#define diag_ax_id(r,p) (*(p)=ax_window_id(r),0)
+#define diag_ax_id(r,p) (*(p)=ax_window_id(r),id_error ? kAXErrorNoValue : kAXErrorSuccess)
 #define diag_ax_pid(r,p) (*(p)=wrong_pid ? 77 : app.pid,0)
 static struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm,
     struct application *a, AXUIElementRef ref, uint32_t id, enum admission_cause cause)
@@ -151,6 +179,21 @@ static struct window *window_manager_create_and_add_window(struct space_manager 
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    copy_error=IS("key_error_value") || IS("ax_error_value");
+    wrong_type=IS("key_wrong_type") || IS("ax_wrong_type");
+    id_error=IS("key_id_error");
+    if (!strncmp(argv[1], "ax_", 3)) {
+        CHECK(!application_window_list(&app));
+        check_released();
+    }
+    if (!strncmp(argv[1], "key_", 4)) {
+        uint32_t expected=IS("key_window") ? 21 : 0;
+        CHECK(application_main_window(&app) == expected);
+        check_released();
+        CHECK(application_focused_window(&app) == expected);
+        check_released();
+        return 0;
+    }
     struct process p = {app.pid, app.psn, false};
     if (IS("startup")) {
         reject=1;
@@ -219,5 +262,12 @@ int main(int argc, char **argv)
             if (IS("enabled")) CHECK(registration_recovery.front_pid==app.pid);
         }
     }
+    if (copy_error || wrong_type) {
+        copy_error=wrong_type=false;
+        APPLICATION_FRONT_SWITCHED(&p,1);
+        CHECK(!buf_len(g_window_manager.applications_to_refresh));
+        CHECK(registered==1 && inserted==1 && notifications==1);
+    }
+    check_released();
     buf_free(g_window_manager.applications_to_refresh);
 }

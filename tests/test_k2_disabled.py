@@ -12,11 +12,15 @@ def disabled(tmp_path_factory):
         pytest.skip("requires macOS CoreFoundation")
     out = tmp_path_factory.mktemp("disabled")
     src = Path(__file__).resolve().parents[1] / "src"
+    app = (src / "application.c").read_text()
     owner = (src / "event_loop.c").read_text()
     wm = (src / "window_manager.c").read_text()
     msg = (src / "message.c").read_text()
     space = (src / "space_manager.c").read_text()
-    body = owner[owner.index("static struct view *admission_insert("):owner.index(
+    queries = app.index("\n}", app.index("void application_unobserve(")) + 2
+    body = app[queries:app.index("bool application_is_frontmost(")]
+    body += app[app.index("CFArrayRef application_window_list("):app.index("struct application *application_create(")]
+    body += owner[owner.index("static struct view *admission_insert("):owner.index(
         "static void application_admit(", owner.index("static struct view *admission_insert("))]
     body += wm[wm.index("static uint32_t *window_manager_existing_application_inventory("):
                wm.index("enum window_op_error window_manager_set_window_insertion(")]
@@ -38,6 +42,7 @@ def disabled(tmp_path_factory):
 
 
 @pytest.mark.parametrize("mode", [
+    "ax_error_value", "ax_wrong_type", "key_window", "key_error_value", "key_wrong_type", "key_id_error",
     "startup", "activation", "enabled", "stale", "partial", "wrong_owner", "claimed",
     "space", "foreign", "no_inventory", "wrong_pid", "mission", "unknown_space",
     "partial_server", "partial_display", "invalid_item", "known", "hidden", "detached", "preview",

@@ -116,28 +116,27 @@ void application_unobserve(struct application *application)
     application_dispose_observer(application);
 }
 
+static uint32_t application_window_for_attribute(struct application *application, CFStringRef attribute)
+{
+    CFTypeRef ref = NULL;
+    AXError status = diag_ax_copy(application->ref, attribute, &ref);
+    if (!ref) return 0;
+
+    uint32_t wid = 0;
+    bool valid = status == kAXErrorSuccess && CFGetTypeID(ref) == AXUIElementGetTypeID() &&
+                 diag_ax_id(ref, &wid) == kAXErrorSuccess;
+    CFRelease(ref);
+    return valid ? wid : 0;
+}
+
 uint32_t application_main_window(struct application *application)
 {
-    CFTypeRef window_ref = NULL;
-    diag_ax_copy(application->ref, kAXMainWindowAttribute, &window_ref);
-    if (!window_ref) return 0;
-
-    uint32_t window_id = ax_window_id(window_ref);
-    CFRelease(window_ref);
-
-    return window_id;
+    return application_window_for_attribute(application, kAXMainWindowAttribute);
 }
 
 uint32_t application_focused_window(struct application *application)
 {
-    CFTypeRef window_ref = NULL;
-    diag_ax_copy(application->ref, kAXFocusedWindowAttribute, &window_ref);
-    if (!window_ref) return 0;
-
-    uint32_t window_id = ax_window_id(window_ref);
-    CFRelease(window_ref);
-
-    return window_id;
+    return application_window_for_attribute(application, kAXFocusedWindowAttribute);
 }
 
 bool application_is_frontmost(struct application *application)
@@ -158,7 +157,14 @@ bool application_is_hidden(struct application *application)
 CFArrayRef application_window_list(struct application *application)
 {
     CFTypeRef window_list_ref = NULL;
-    diag_ax_copy(application->ref, kAXWindowsAttribute, &window_list_ref);
+    AXError status = diag_ax_copy(application->ref, kAXWindowsAttribute, &window_list_ref);
+    if (!window_list_ref) return NULL;
+    // Failed reads cannot establish a complete inventory or consume a refresh hint.
+    if (status != kAXErrorSuccess || CFGetTypeID(window_list_ref) != CFArrayGetTypeID() ||
+        CFArrayGetCount(window_list_ref) > INT_MAX) {
+        CFRelease(window_list_ref);
+        return NULL;
+    }
     return window_list_ref;
 }
 
