@@ -1978,6 +1978,24 @@ static EVENT_HANDLER(SLS_WINDOW_DESTROYED)
         return;
     }
 
+    // 804 carries only an ID. A queued event can outlive its registration.
+    // Require an independent, successful empty singleton query before using
+    // the current token. The token-bearing AX path remains authoritative.
+    CFNumberRef id = CFNumberCreate(NULL, kCFNumberSInt32Type, &wid);
+    if (!id) return;
+    const void *values[] = {id};
+    CFArrayRef ids = CFArrayCreate(NULL, values, 1, &kCFTypeArrayCallBacks);
+    CFRelease(id);
+    if (!ids) return;
+    CFTypeRef query = SLSWindowQueryWindows(g_connection, ids, 1);
+    CFTypeRef iterator = query ? SLSWindowQueryResultCopyWindows(query) : NULL;
+    bool absent = iterator && SLSWindowIteratorGetCount(iterator) == 0 &&
+                  !SLSWindowIteratorAdvance(iterator);
+    if (iterator) CFRelease(iterator);
+    if (query) CFRelease(query);
+    CFRelease(ids);
+    if (!absent) return;
+
     EVENT_HANDLER_WINDOW_DESTROYED((void *)window->event_token, 0);
 }
 
