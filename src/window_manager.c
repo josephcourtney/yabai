@@ -2557,30 +2557,54 @@ void window_manager_toggle_window_shadow(struct window *window)
 
 // Bound the polling phase; individual OS calls are not cancellable here.
 #define FULLSCREEN_WAIT_NS UINT64_C(3000000000)
+
+static bool fullscreen_before_deadline(uint64_t start)
+{
+    return read_os_timer() - start < FULLSCREEN_WAIT_NS;
+}
+
+// Recheck after sleeping and after each blocking observation. A late
+// success must neither authorize a write nor confirm a transition.
+static bool fullscreen_poll_again(uint64_t start)
+{
+    uint64_t elapsed = read_os_timer() - start;
+    if (elapsed >= FULLSCREEN_WAIT_NS) return false;
+    uint64_t remaining_us = (FULLSCREEN_WAIT_NS - elapsed) / 1000;
+    if (!remaining_us) return false;
+    usleep(remaining_us < 100000 ? (unsigned)remaining_us : 100000);
+    return fullscreen_before_deadline(start);
+}
+
+static bool fullscreen_user_space_before_deadline(uint64_t sid, uint64_t start)
+{
+    return sid && fullscreen_before_deadline(start) && space_is_user(sid) && fullscreen_before_deadline(start);
+}
+
 bool window_manager_wait_for_native_fullscreen_transition(struct window *window)
 {
     TIME_FUNCTION;
-    uint64_t start = read_os_timer();
     bool modern = workspace_is_macos_monterey() || workspace_is_macos_ventura() ||
                   workspace_is_macos_sonoma() || workspace_is_macos_sequoia() ||
                   workspace_is_macos_tahoe() || workspace_is_macos_goldengate();
-    uint32_t did = window_display_id(window->id);
+    uint64_t start = read_os_timer();
     do {
         if (modern) {
-            uint64_t sid = window_space(window->id);
-            if (sid && space_is_user(sid) && space_is_user(space_manager_active_space())) return true;
-        } else if (did && !display_manager_display_is_animating(did)) {
-            return true;
+            if (fullscreen_user_space_before_deadline(window_space(window->id), start) &&
+                fullscreen_user_space_before_deadline(space_manager_active_space(), start)) return true;
+        } else {
+            uint32_t did = window_display_id(window->id);
+            if (did && fullscreen_before_deadline(start) && !display_manager_display_is_animating(did)) {
+                return fullscreen_before_deadline(start);
+            }
         }
-        usleep(100000);
-    } while (read_os_timer() - start < FULLSCREEN_WAIT_NS);
+    } while (fullscreen_poll_again(start));
     return false;
 }
 
 static bool window_manager_read_native_fullscreen(struct window *window, bool *result)
 {
     CFTypeRef value = NULL;
-    AXError err = AXUIElementCopyAttributeValue(window->ref, kAXFullscreenAttribute, &value);
+    AXError err = diag_ax_copy(window->ref, kAXFullscreenAttribute, &value);
     bool valid = err == kAXErrorSuccess && value && CFGetTypeID(value) == CFBooleanGetTypeID();
     if (valid) *result = CFBooleanGetValue((CFBooleanRef)value);
     if (value) CFRelease(value);
@@ -2596,19 +2620,19 @@ bool window_manager_toggle_window_native_fullscreen(struct window *window)
     window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
     uint64_t start = read_os_timer();
     while (sid != space_manager_active_space()) {
-        if (read_os_timer() - start >= FULLSCREEN_WAIT_NS) return false;
-        usleep(100000);
+        if (!fullscreen_poll_again(start)) return false;
     }
+    if (!fullscreen_before_deadline(start)) return false;
     if (diag_ax_set(window->ref, kAXFullscreenAttribute,
-                                    was_fullscreen ? kCFBooleanFalse : kCFBooleanTrue) != kAXErrorSuccess) return false;
+                    was_fullscreen ? kCFBooleanFalse : kCFBooleanTrue) != kAXErrorSuccess) return false;
     start = read_os_timer();
     do {
         bool actual;
         if (window_manager_read_native_fullscreen(window, &actual) && actual != was_fullscreen) {
+            if (!fullscreen_before_deadline(start)) return false;
             return !was_fullscreen || window_manager_wait_for_native_fullscreen_transition(window);
         }
-        usleep(100000);
-    } while (read_os_timer() - start < FULLSCREEN_WAIT_NS);
+    } while (fullscreen_poll_again(start));
     return false;
 }
 
