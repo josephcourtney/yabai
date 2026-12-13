@@ -36,10 +36,10 @@ def test_normal_creation_worker_validates_incarnation_and_falls_back_to_live_met
     assert "creation_server_owner(job->id,job->pid)" in result
     assert "reconcile_prepare_accept" in result and "creation_revision_accept" in result
     assert "window_creation_submit(app,ref,0)" in callback
-    assert callback.index("window_creation_submit(app,ref,0)")<callback.index("ax_window_id(ref)")
+    assert callback.index("window_creation_submit(app,ref,0)")<callback.index("application_read_window_id(app,ref,&id)")
     assert "_AXUIElementGetWindow(job->ref,&id)" in submit
     assert "window_create_with_observation" in result
-    assert "ax_window_id(job->ref)==job->id" in result
+    assert "application_read_window_id(app,job->ref,&live_id) && live_id==job->id" in result
     assert "(!job->id || job->id==id)" in result
     assert "window_manager_create_and_add_window" in result
     assert "window_ax_observation_dispose" in result

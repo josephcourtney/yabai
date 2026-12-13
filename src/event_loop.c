@@ -1214,8 +1214,8 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     // unresolved worker ID. Recheck only on the owner fallback path.
     if(same && !job->resolved) {
         ++window_creation_identity_failed;
-        uint32_t id=ax_window_id(job->ref);
-        job->resolved=id && (!job->id || job->id==id) && ax_window_pid(job->ref)==job->pid;
+        uint32_t id=0;
+        job->resolved=application_read_window_id(app,job->ref,&id) && id && (!job->id || job->id==id);
         if(job->resolved) job->id=id;
     }
     bool current=same && job->resolved && !window_manager_find_window(&g_window_manager,job->id) &&
@@ -1238,6 +1238,7 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
     // An early AX-created callback can arrive before WindowServer has
     // published exact membership. Retry the scoped suppression at the final
     // ordinary registration boundary, including the live fallback path.
+    uint32_t live_id=0;
     if(current && qualification_recovery_suppress(app,job->id)) {
         ++window_creation_discarded;
     } else if(prepared) {
@@ -1248,7 +1249,8 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
         struct window *registered=window_manager_register_window(&g_space_manager,&g_window_manager,window,ADMISSION_AX_CREATED);
         if(registered) ++window_creation_applied; else ++window_creation_registration_failed;
         window_created_finish(registered);
-    } else if(current && ax_window_id(job->ref)==job->id && ax_window_pid(job->ref)==job->pid) {
+    } else if(current && application_read_window_id(app,job->ref,&live_id) && live_id==job->id &&
+              creation_server_owner(live_id,job->pid)) {
         // No stale metadata commit. Preserve the existing behavior of
         // reading live metadata on owner when preparation is unusable.
         ++window_creation_fallback;
@@ -1289,10 +1291,11 @@ static EVENT_HANDLER(WINDOW_AX_CREATED)
     // fixture alone resolves creation identity before the recovery worker.
     if(!armed && window_creation_submit(app,ref,0)) return;
     ++window_creation_identity_inline;
-    uint32_t id=ax_window_id(ref);
-    if(!id || ax_window_pid(ref)!=app->pid || window_manager_find_window(&g_window_manager,id) ||
+    uint32_t id=0;
+    if(!application_read_window_id(app,ref,&id) || !id || window_manager_find_window(&g_window_manager,id) ||
         qualification_recovery_suppress(app,id)) { CFRelease(ref); return; }
     if(window_creation_submit(app,ref,id)) return;
+    if(!creation_server_owner(id,app->pid)) { CFRelease(ref); return; }
     ++window_creation_inline;
     struct window *registered=window_manager_create_and_add_window(&g_space_manager,&g_window_manager,
         app,ref,id,ADMISSION_AX_CREATED);
