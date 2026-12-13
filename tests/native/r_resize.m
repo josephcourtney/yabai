@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 static uint64_t clock_ns, locations[4], source_sid = 23;
+static int apply_refresh;
 static int height_shift, drift, unsafe_writes, multi;
 static uint32_t display = 1;
 static int unreadable, reads, writes, animations, renders, waits, grabbed, visible, overlay_available, reject_position;
@@ -448,6 +449,32 @@ static void resize_controls(void)
     assert(root.area.h == 802 && fabsf(root.ratio - .54f) < .0001f);
 }
 
+static void native_resize_invalidated(void)
+{
+    setup();
+    // An unmodified client resize bypasses the modifier resize session.
+    sample = CGPointMake(505,400);
+    EVENT_HANDLER_MOUSE_DOWN((void *)CFDataCreate(NULL,NULL,0), 0);
+    assert(g_mouse_state.window == &windows[1] && g_mouse_state.current_action == MOUSE_MODE_NONE);
+    actual[1].size.width += 30;
+    windows[1].frame = actual[1];
+    view_clear_flag(&view, VIEW_IS_VALID);
+    height_shift = 2;
+    sample.x += 30;
+    EVENT_HANDLER_MOUSE_UP((void *)CFDataCreate(NULL,NULL,0), 0);
+    assert(!g_mouse_state.window && view_is_invalid(&view));
+    assert(!animations && !writes && root.ratio == .5f && actual[1].size.width == 525);
+
+    // Reproduce the next visible refresh with a synchronous frame sink.
+    apply_refresh = 1;
+    view_update(&view);
+    assert(view_is_dirty(&view) && root.area.h == 802);
+    view_flush(&view);
+    assert(!view_is_dirty(&view) && !view_is_invalid(&view) && animations == 1);
+    assert(actual[1].size.width == 495 && CGRectGetMaxY(actual[2]) == 812);
+    assert(CGRectGetMaxY(actual[3]) == 812 && CGRectGetMaxX(actual[3]) == 1010);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 && ts_init(1024 * 1024));
@@ -456,6 +483,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "fractional")) fractional_drag(false, false);
     else if (!strcmp(argv[1], "fractional-preview")) fractional_drag(true, false);
     else if (!strcmp(argv[1], "fractional-floating")) fractional_drag(false, true);
+    else if (!strcmp(argv[1], "native-invalidated")) native_resize_invalidated();
     else if (!strcmp(argv[1], "resize-controls")) resize_controls();
     else if (!strcmp(argv[1], "bounds")) bounds_shift(false);
     else if (!strcmp(argv[1], "bounds-preview")) bounds_shift(true);

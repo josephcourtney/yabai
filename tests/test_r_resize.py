@@ -51,7 +51,15 @@ def test_resize_gestures(tmp_path):
                 if (!reject_position) actual[window->id].origin = CGPointMake(x,y);
                 actual[window->id].size = CGSizeMake(width,height);
             """,
-            "window_manager_animate_window_list": "++animations;",
+            "window_manager_animate_window_list": """
+                ++animations;
+                if (apply_refresh) {
+                    for (int i=0; i<window_count; ++i) {
+                        struct window_capture c = window_list[i];
+                        actual[c.window->id] = CGRectMake(c.x,c.y,c.w,c.h);
+                    }
+                }
+            """,
             "window_manager_should_manage_window": "return true;",
             "window_manager_purify_window": "return;",
             "window_manager_adjust_layer": "return;",
@@ -111,7 +119,7 @@ static CGPoint sample;
         "CoreVideo", "-framework", "SkyLight",
     ], check=True, timeout=90)
     for mode in ["fractional", "fractional-preview", "fractional-floating", "bounds", "bounds-preview",
-                 "resize-controls", "spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
+                 "native-invalidated", "resize-controls", "spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
                  "release-live", "release-preview", "release-classic", "release-floating", "release-guards",
                  "release-classic-guards", "preview-source", "preview-peer", "preview-token",
                  "preview-multi", "preview-retired", "preview-invalid", "preview-nan", "preview-ax",
