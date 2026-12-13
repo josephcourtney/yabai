@@ -16,6 +16,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_BASELINE = "037a9a419a449fba7b656adda3085850ac158290"
 QUERIES = ("displays", "spaces", "windows")
+CONFIG_FLAGS = ("manage","window_reconciliation","mouse_bsp_live_resize",
+                "mouse_bsp_resize_preview","window_sublayer_auto")
 
 
 def run(*argv: str, timeout: float = 5) -> str:
@@ -26,7 +28,7 @@ def run(*argv: str, timeout: float = 5) -> str:
 
 
 def distribution(values: list[float]) -> dict:
-    if not values or any(not math.isfinite(v) or v < 0 for v in values):
+    if not values or any(type(v) not in (int,float) or not math.isfinite(v) or v < 0 for v in values):
         raise ValueError("empty or invalid measurement")
     ordered = sorted(values)
     return {"n": len(ordered), **{f"p{p}": ordered[math.ceil(len(ordered)*p/100)-1]
@@ -64,12 +66,26 @@ def summarize_resources(samples: list[dict]) -> dict:
             "rss_mib": distribution([s["rss_kib"]/1024 for s in samples])}
 
 
-def count_reply(payload: str) -> int:
-    records = json.loads(payload)
+def unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return data
+
+
+def query_ids(payload: str) -> set[int]:
+    records = json.loads(payload, object_pairs_hook=unique_fields)
     if not isinstance(records, list) or any(not isinstance(r, dict) or set(r) != {"id"}
-            or type(r["id"]) is not int or r["id"] <= 0 for r in records):
+            or type(r["id"]) is not int or not 0 < r["id"] < 2**64 for r in records):
         raise ValueError("unexpected ID-only query reply")
-    return len(records)
+    ids = {record["id"] for record in records}
+    if len(ids) != len(records):
+        raise ValueError("duplicate query ID")
+    return ids
+
+
+def count_reply(payload: str) -> int:
+    return len(query_ids(payload))
 
 
 def identity() -> tuple[int, str]:
@@ -128,16 +144,83 @@ def budget(repeats: list[dict]) -> dict:
     return result
 
 
+def measurement(value, *, positive=False):
+    return (type(value) in (int, float) and math.isfinite(value)
+            and (value > 0 if positive else value >= 0))
+
+
+def validate_record(record):
+    """Check the original schema-1 collector's evidence before applying its budgets."""
+    if (type(record["schema"]) is not int or record["schema"] != 1
+            or record["source_baseline"] != SOURCE_BASELINE or record["status"] != "measured"
+            or record["matched_counts"] is not True
+            or record["profile"] not in ("off","minimal","standard","trace")):
+        raise ValueError("invalid measurement status")
+    for key, size in (("checkout",40),("binary_sha256",64)):
+        value = record[key]
+        if not isinstance(value,str) or len(value)!=size or any(c not in "0123456789abcdef" for c in value):
+            raise ValueError("missing provenance")
+    if (not all(isinstance(record[k],str) and record[k].strip() for k in
+                ("macos_build","arch","hardware_model","sip_status","version","macos"))
+            or type(record["memory_bytes"]) is not int or record["memory_bytes"] <= 0):
+        raise ValueError("invalid host")
+    config = record["config"]
+    if (not all(config[k] in ("on","off") for k in CONFIG_FLAGS)
+            or type(config["window_reconciliation_interval"]) is not int):
+        raise ValueError("invalid configuration")
+    protocol, repeats = record["protocol"], record["repeats"]
+    n, requests = protocol["repetitions"], protocol["requests"]
+    if (type(n) is not int or not 3 <= n <= 10 or not isinstance(repeats,list) or len(repeats)!=n
+            or type(requests) is not int or not 120 <= requests <= 600 or requests % 3
+            or not measurement(protocol["period_s"]) or not .1 <= protocol["period_s"] <= 2
+            or not measurement(protocol["idle_s"]) or not 10 <= protocol["idle_s"] <= 60
+            or protocol["queries"] != list(QUERIES)):
+        raise ValueError("invalid protocol")
+    counts = {}
+    for repeat in repeats:
+        for mode in ("idle","query"):
+            sample = repeat[mode]
+            resources = sample["resources"]
+            rss = resources["rss_mib"]
+            levels = [rss[key] for key in ("p50","p95","p99","max")]
+            if (not measurement(resources["cpu_one_core_pct"])
+                    or not measurement(resources["elapsed_s"], positive=True)
+                    or type(rss["n"]) is not int or rss["n"] < 2
+                    or not all(measurement(v, positive=True) for v in levels)
+                    or levels != sorted(levels)):
+                raise ValueError("invalid resource sample")
+            domains = set(QUERIES) if mode=="query" else set()
+            if any(not isinstance(sample[k],dict) or set(sample[k])!=domains
+                   for k in ("counts","samples_ms","latency_ms")):
+                raise ValueError("incomplete measurement domains")
+            for domain in domains:
+                bounds = sample["counts"][domain]
+                low, high = bounds["min"], bounds["max"]
+                if (type(low) is not int or type(high) is not int or low < (0 if domain=="windows" else 1)
+                        or low != high or counts.setdefault(domain,low)!=low):
+                    raise ValueError("desktop count drift")
+                raw, summary = sample["samples_ms"][domain], sample["latency_ms"][domain]
+                if (not isinstance(raw,list) or len(raw)!=requests//3 or type(summary["n"]) is not int
+                        or not all(measurement(summary[k]) for k in ("p50","p95","p99","max"))
+                        or distribution(raw)!=summary):
+                    raise ValueError("latency summary disagrees with samples")
+    return counts
+
+
 def compare_records(reference: dict, candidate: dict) -> dict:
     keys = ("schema", "source_baseline", "macos_build", "arch", "hardware_model",
             "memory_bytes", "sip_status", "protocol", "config")
-    mismatches = [k for k in keys if reference.get(k) != candidate.get(k) or k not in reference]
-    def counts(record):
-        return record["repeats"][0]["query"]["counts"]
-    if reference.get("status") != "measured" or candidate.get("status") != "measured":
-        mismatches.append("measurement status")
-    if not mismatches and counts(reference) != counts(candidate):
-        mismatches.append("window/Space/display counts")
+    try:
+        before, after = validate_record(reference), validate_record(candidate)
+        mismatches = [k for k in keys if reference[k] != candidate[k]]
+        if before != after:
+            mismatches.append("window/Space/display counts")
+        if reference["profile"] != "off":
+            mismatches.append("instrumented reference")
+        if budget(reference["repeats"]) != reference["proposed_standard_budgets"]:
+            mismatches.append("reference budget differs from measurements")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        mismatches = ["invalid or incomplete measurement evidence"]
     if mismatches:
         return {"status": "unmatched", "mismatches": mismatches}
     violations = []
@@ -162,11 +245,8 @@ def compare_records(reference: dict, candidate: dict) -> dict:
 
 
 def config_snapshot(binary: Path) -> dict:
-    allowed = {"manage": {"on", "off"}, "window_reconciliation": {"on", "off"},
-               "mouse_bsp_live_resize": {"on", "off"},
-               "mouse_bsp_resize_preview": {"on", "off"}, "window_sublayer_auto": {"on", "off"}}
-    config = {k: run(str(binary), "-m", "config", k) for k in allowed}
-    if any(v not in allowed[k] for k, v in config.items()):
+    config = {k: run(str(binary), "-m", "config", k) for k in CONFIG_FLAGS}
+    if any(v not in ("on","off") for v in config.values()):
         raise ValueError("unexpected baseline config reply")
     config["window_reconciliation_interval"] = int(run(str(binary), "-m", "config",
                                                          "window_reconciliation_interval"))
@@ -231,7 +311,9 @@ def main() -> int:
         from qualification_build_stamp import BINARY, fingerprint, git, tracked_changes
         from qualify_runtime import CANDIDATE
         head = git("rev-parse", "HEAD")
-        reference = json.loads(a.reference.read_text()) if a.reference else None
+        reference = json.loads(a.reference.read_text(), object_pairs_hook=unique_fields) if a.reference else None
+        if a.reference and not isinstance(reference,dict):
+            raise ValueError("expected a measured reference")
         if a.reference and a.output.resolve() == a.reference.resolve():
             raise ValueError("do not overwrite the reference")
         if reference is None:

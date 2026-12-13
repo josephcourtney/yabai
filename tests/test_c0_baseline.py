@@ -1,3 +1,4 @@
+from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
@@ -42,13 +43,19 @@ def test_id_only_query():
 
 
 def fixture_record():
-    sample = {"resources": {"cpu_one_core_pct": 2, "rss_mib": {"max": 20}},
-              "latency_ms": {q: {"p50": 1, "p95": 2, "p99": 3} for q in m.QUERIES},
-              "counts": {q: {"min": 1, "max": 1} for q in m.QUERIES}}
-    return {"schema": 1, "source_baseline": m.SOURCE_BASELINE, "macos_build": "test",
-            "arch": "arm64", "hardware_model": "test", "memory_bytes": 16,
-            "sip_status": "test", "protocol": {}, "config": {}, "status": "measured",
-            "repeats": [{"idle": sample, "query": sample}]}
+    resources = {"cpu_one_core_pct":2,"rss_mib":m.distribution([20,20]),"elapsed_s":18}
+    idle = {"resources":resources,"latency_ms":{},"samples_ms":{},"counts":{}}
+    samples = {q:[1]*20+[2]*18+[3]*2 for q in m.QUERIES}
+    query = {"resources":deepcopy(resources),"samples_ms":samples,
+             "latency_ms":{q:m.distribution(samples[q]) for q in m.QUERIES},
+             "counts":{q:{"min":1,"max":1} for q in m.QUERIES}}
+    return {"schema":1,"source_baseline":m.SOURCE_BASELINE,"macos_build":"test",
+            "arch":"arm64","hardware_model":"test","memory_bytes":16,"macos":"test",
+            "checkout":"a"*40,"binary_sha256":"b"*64,"version":"test","profile":"off",
+            "matched_counts":True,"sip_status":"test",
+            "protocol":{"queries":list(m.QUERIES),"repetitions":3,"requests":120,"period_s":.15,"idle_s":15},
+            "config":{**{k:"on" for k in m.CONFIG_FLAGS},"window_reconciliation_interval":750},
+            "status":"measured","repeats":[deepcopy({"idle":idle,"query":query}) for _ in range(3)]}
 
 
 def test_budgets_and_comparison():
@@ -59,7 +66,9 @@ def test_budgets_and_comparison():
     assert reference["proposed_standard_budgets"]["query"]["latency_ms_max"]["windows"]["p99"] == 4
     candidate = fixture_record()
     assert m.compare_records(reference, candidate)["status"] == "pass"
-    candidate["repeats"][0]["query"]["latency_ms"]["windows"]["p99"] = 5
+    query = candidate["repeats"][0]["query"]
+    query["samples_ms"]["windows"][-1] = 5
+    query["latency_ms"]["windows"] = m.distribution(query["samples_ms"]["windows"])
     assert m.compare_records(reference, candidate)["status"] == "fail"
     candidate["macos_build"] = "different"
     assert m.compare_records(reference, candidate)["status"] == "unmatched"
@@ -85,3 +94,72 @@ def test_private_atomic_artifact(tmp_path):
     m.write_private(output, {"schema": 2})
     assert json.loads(output.read_text()) == {"schema": 2}
     assert list(output.parent.iterdir()) == [output]
+
+@pytest.mark.parametrize("case", [
+    "empty", "missing_repeat", "missing_sample", "missing_domain", "drift", "swapped_count",
+    "unstable_reference", "unmatched_counts", "summary_only", "forged_budget", "instrumented_baseline",
+    "nan", "infinite", "negative", "boolean", "elapsed", "wrong_schema", "wrong_source", "wrong_protocol"])
+def test_unmatched_measurements_are_never_accepted(case):
+    ref, candidate = fixture_record(), fixture_record()
+    ref["proposed_standard_budgets"] = m.budget(ref["repeats"])
+    end = candidate["repeats"][-1]["query"]
+    if case=="empty":
+        candidate["repeats"]=[]
+    if case=="missing_repeat":
+        candidate["repeats"].pop()
+    if case=="missing_sample":
+        end["samples_ms"]["spaces"].pop()
+    if case=="missing_domain":
+        end["counts"].pop("spaces")
+    if case=="drift":
+        end["counts"]["spaces"]["max"]=2
+    if case=="swapped_count":
+        end["counts"]["spaces"]={"min":2,"max":2}
+    if case=="unstable_reference":
+        ref["repeats"][1]["query"]["counts"]["windows"]["min"]=0
+    if case=="unmatched_counts":
+        candidate["matched_counts"]=False
+    if case=="summary_only":
+        end["latency_ms"]["spaces"]["p99"]=4
+    if case=="forged_budget":
+        ref["proposed_standard_budgets"]["query"]["rss_mib_max"]=200
+    if case=="instrumented_baseline":
+        ref["profile"]="minimal"
+    if case=="nan":
+        end["resources"]["cpu_one_core_pct"]=float("nan")
+    if case=="infinite":
+        end["resources"]["rss_mib"]["max"]=float("inf")
+    if case=="negative":
+        end["resources"]["cpu_one_core_pct"]=-1
+    if case=="boolean":
+        end["samples_ms"]["spaces"][0]=True
+    if case=="elapsed":
+        end["resources"]["elapsed_s"]=0
+    if case=="wrong_schema":
+        ref["schema"]=candidate["schema"]=True
+    if case=="wrong_source":
+        ref["source_baseline"]=candidate["source_baseline"]="unapproved"
+    if case=="wrong_protocol":
+        ref["protocol"]["requests"]=candidate["protocol"]["requests"]=90
+    assert m.compare_records(ref,candidate)["status"]=="unmatched"
+
+
+@pytest.mark.parametrize("payload",['[{"id":1,"id":2}]','[{"id":1},{"id":1}]','[{"id":18446744073709551616}]'])
+def test_ambiguous_ids_rejected(payload):
+    with pytest.raises(ValueError):
+        m.count_reply(payload)
+
+
+def test_all_original_latency_limits_are_enforced_in_final_repeat():
+    ref, candidate = fixture_record(), fixture_record()
+    ref["proposed_standard_budgets"] = m.budget(ref["repeats"])
+    candidate["profile"]="standard"
+    sample=candidate["repeats"][-1]["query"]
+    for q in m.QUERIES:
+        sample["samples_ms"][q]=[100]*40
+        sample["latency_ms"][q]=m.distribution(sample["samples_ms"][q])
+    result=m.compare_records(ref,candidate)
+    assert result["status"]=="fail"
+    assert {v["metric"] for v in result["violations"]}=={
+        f"{q}.{p}" for q in m.QUERIES for p in ("p50","p95","p99")}
+    assert all(v["repeat"]==2 for v in result["violations"])

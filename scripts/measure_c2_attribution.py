@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -12,13 +13,14 @@ import pwd
 import random
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
 import time
 
-from measure_c0_baseline import count_reply, distribution, config_snapshot, write_private
-from qualify_runtime import qualification_environment, find_scroot, yabai_pids, process_executable
+from measure_c0_baseline import CONFIG_FLAGS, query_ids, unique_fields, distribution, config_snapshot, write_private
+from qualify_runtime import qualification_environment, find_scroot, borders_pids, yabai_pids, process_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIANTS = {
@@ -33,6 +35,8 @@ TIMING = b"__yabai_ipc_timing1\0"
 FRAME_MAGIC = 0x32425959
 TIMING_MAGIC = 0x31544d4959414259
 LIMIT = 8 * 1024 * 1024
+SOCKET_TIMINGS = ("connect_ms", "client_send_ms", "first_byte_ms", "receive_tail_ms")
+MAX_REPORT_BYTES = 64 * 1024 * 1024
 PHASES = ("admission_ms", "queue_ms", "owner_ms", "worker_resume_ms", "server_write_ms")
 SOCKET = f"/tmp/yabai_{pwd.getpwuid(os.geteuid()).pw_name}.socket"
 
@@ -49,7 +53,19 @@ def query_body(domain, mode):
     return prefix + b"query\0--" + domain.encode("ascii") + b"\0id\0\0"
 
 
-def decode_reply(raw, mode):
+def reply_metrics(text, identify):
+    ids = query_ids(text)
+    metrics = {"count":len(ids)}
+    if identify:
+        # Compare order-independent sets without persisting query bodies or raw IDs.
+        identity = b"".join(n.to_bytes(8, "big") for n in sorted(ids))
+        metrics["ids_sha256"] = hashlib.sha256(identity).hexdigest()
+    return metrics
+
+
+def decode_reply(raw, mode, *, identify=False):
+    if mode not in ("legacy", "framed", "timed"):
+        raise ValueError("unknown reply format")
     phases = {}
     if mode != "legacy":
         trailer = 56 if mode == "timed" else 0
@@ -66,10 +82,11 @@ def decode_reply(raw, mode):
         raw = raw[8:8+size]
     if len(raw) > LIMIT or raw.startswith(b"\x07"):
         raise ValueError("oversized or refused query")
-    return count_reply(raw.decode("utf-8")), phases
+    metrics = reply_metrics(raw.decode("utf-8"), identify)
+    return metrics.pop("count"), {**phases, **metrics}
 
 
-def socket_query(domain, mode, timeout=5.0):
+def socket_query(domain, mode, timeout=5.0, *, identify=False):
     body = query_body(domain, mode)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         start = time.perf_counter_ns()
@@ -101,7 +118,7 @@ def socket_query(domain, mode, timeout=5.0):
             if len(data) > LIMIT + 64:
                 raise ValueError("reply exceeded limit")
         end = time.perf_counter_ns()
-    count, phases = decode_reply(data, mode)
+    count, phases = decode_reply(data, mode, identify=identify)
     if first is None:
         raise ValueError("empty query response")
     return {"total_ms": (end-start)/1e6, "connect_ms": (connected-start)/1e6,
@@ -109,7 +126,9 @@ def socket_query(domain, mode, timeout=5.0):
             "receive_tail_ms": (end-first)/1e6, "count": count, **phases}
 
 
-def cli_query(binary, domain=None):
+def cli_query(binary, domain=None, *, identify=False):
+    if domain is not None and domain not in DOMAINS:
+        raise ValueError("unsupported query domain")
     argv = [binary, "--version"] if domain is None else [binary, "-m", "query", "--"+domain, "id"]
     start = time.perf_counter_ns()
     out = command(argv, timeout=5).stdout
@@ -118,7 +137,7 @@ def cli_query(binary, domain=None):
         if not out.strip().startswith("yabai-v"):
             raise ValueError("unexpected version output")
         return {"total_ms": elapsed}
-    return {"total_ms": elapsed, "count": count_reply(out)}
+    return {"total_ms": elapsed, **reply_metrics(out, identify)}
 
 
 def schedule(modes, samples, seed):
@@ -152,6 +171,8 @@ def order_for(round_index):
 
 
 def inspect_idle():
+    if borders_pids():
+        raise RuntimeError("borders running during benchmark")
     if find_scroot():
         raise RuntimeError("Scroot running; close it before benchmarking")
     if yabai_pids():
@@ -190,7 +211,7 @@ def prepare(workspace, report, output):
 
 
 def check_identity(child, binary):
-    if child.poll() is not None or find_scroot() or yabai_pids() != [child.pid]:
+    if child.poll() is not None or find_scroot() or borders_pids() or yabai_pids() != [child.pid]:
         raise RuntimeError("daemon identity/isolation changed")
     if process_executable(child.pid) != binary.resolve():
         raise RuntimeError("wrong running executable")
@@ -250,6 +271,52 @@ def check_counts(snapshot, expected):
         raise RuntimeError("desktop query counts changed; unmatched workload")
 
 
+def valid_hash(value):
+    return isinstance(value, str) and len(value)==64 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def check_workload(workload):
+    if not isinstance(workload, dict) or set(workload) != set(DOMAINS):
+        raise ValueError("incomplete attribution workload")
+    for domain, item in workload.items():
+        if (not isinstance(item, dict) or set(item) != {"count","ids_sha256"}
+                or type(item["count"]) is not int or item["count"] < (0 if domain=="windows" else 1)
+                or not valid_hash(item["ids_sha256"])):
+            raise ValueError("invalid workload identity")
+
+
+def workload_snapshot():
+    workloads = {}
+    for domain in DOMAINS:
+        result = socket_query(domain, "legacy", identify=True)
+        workloads[domain] = {key:result[key] for key in ("count","ids_sha256")}
+    check_workload(workloads)
+    return workloads
+
+
+def check_row(row, workload):
+    mode, domain, values = row["mode"], row["domain"], row["measurements"]
+    metrics = {"total_ms"}
+    if mode not in ("version","cli"):
+        metrics.update(SOCKET_TIMINGS)
+    if mode == "timed":
+        metrics.update(PHASES)
+    if not isinstance(values,dict) or set(values) != metrics | ({"count","ids_sha256"} if mode!="version" else set()):
+        raise ValueError("unexpected attribution measurements")
+    if any(type(values[k]) not in (float,int) or not math.isfinite(values[k]) or values[k]<0 for k in metrics):
+        raise ValueError("invalid attribution timings")
+    if mode != "version" and (type(values["count"]) is not int or
+            any(values[k] != v for k,v in workload[domain].items())):
+        raise ValueError("desktop query identity changed")
+    if mode not in ("version","cli"):
+        total, first = values["total_ms"], values["first_byte_ms"]
+        if (values["connect_ms"] + values["client_send_ms"] > first + 1e-9 or
+                not math.isclose(first + values["receive_tail_ms"], total, rel_tol=0, abs_tol=1e-9)):
+            raise ValueError("inconsistent socket timings")
+        if mode=="timed" and sum(values[k] for k in PHASES) > total + 1e-9:
+            raise ValueError("server phases exceed client interval")
+
+
 def run_block(name, root, round_index, args, report, output):
     ref, modes = VARIANTS[name]
     binary = root/"bin/yabai"
@@ -257,7 +324,7 @@ def run_block(name, root, round_index, args, report, output):
     if verify(root, ref) != report["builds"][name]["binary_sha256"]:
         raise RuntimeError("binary changed since build")
     # Same inert startup configuration and quiet logging on every stage.
-    child = subprocess.Popen([str(binary), "--config", str(ROOT/"scripts/qualification.yabairc")],
+    child = subprocess.Popen([str(binary), "--config", str(root/"scripts/qualification.yabairc")],
                              cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=qualification_environment())
     block = {"variant": name, "round": round_index+1, "status": "incomplete", "rows": []}
     report["blocks"].append(block)
@@ -282,11 +349,13 @@ def run_block(name, root, round_index, args, report, output):
                 for mode in modes:
                     if mode not in ("cli", "legacy"):
                         socket_query(domain, mode)
-        counts = {domain: socket_query(domain, "legacy")["count"] for domain in DOMAINS}
+        workload = block["workload"] = workload_snapshot()
+        counts = block["counts"] = {k:v["count"] for k,v in workload.items()}
         if report["counts"] is None:
-            report["counts"] = counts
+            report.update(counts=counts, workload=workload)
         check_counts(counts, report["counts"])
-        block["counts"] = counts
+        if workload != report["workload"]:
+            raise RuntimeError("desktop identity differs between blocks")
         time.sleep(3)
         for i, (mode, domain) in enumerate(schedule(modes, args.samples, args.seed+round_index)):
             if i % 50 == 0:
@@ -294,40 +363,61 @@ def run_block(name, root, round_index, args, report, output):
             if mode == "version":
                 values = cli_query(binary)
             elif mode == "cli":
-                values = cli_query(binary, domain)
+                values = cli_query(binary, domain, identify=True)
             else:
-                values = socket_query(domain, mode)
-            if mode != "version" and values["count"] != counts[domain]:
-                raise RuntimeError("desktop query count changed mid-block")
-            block["rows"].append({"mode": mode, "domain": domain, "measurements": values})
+                values = socket_query(domain, mode, identify=True)
+            row = {"mode": mode, "domain": domain, "measurements": values}
+            block["rows"].append(row)
+            check_row(row, workload)
             # A fixed minimum gap avoids sustained saturation; no outlier deletion.
             time.sleep(args.gap)
         check_identity(child, binary)
+        block["end_workload"] = workload_snapshot()
+        if block["end_workload"] != workload:
+            raise RuntimeError("desktop identity changed after sampling")
         if config_snapshot(binary) != config:
             raise RuntimeError("configuration changed mid-block")
         if verify(root, ref) != report["builds"][name]["binary_sha256"]:
             raise RuntimeError("binary changed during measurement")
-        block["summary"] = summarize(block["rows"])
-        block["status"] = "measured"
+        check_identity(child, binary)
+        summary = summarize(block["rows"])
     finally:
-        stop_child(child)
-        block["daemon_exit"] = child.returncode
-        write_private(output, report)
+        try:
+            stop_child(child)
+        finally:
+            block["daemon_exit"] = child.returncode
+            write_private(output, report)
     inspect_idle()
+    if child.returncode not in (0, -signal.SIGINT):
+        raise RuntimeError("unexpected daemon termination")
+    block.update(summary=summary, status="measured")
+    write_private(output, report)
 
 
 def completed_prefix(report, protocol, host):
     """Validate completed balanced blocks; never pool interrupted observations."""
-    if (report.get("schema") != 1 or report.get("status") != "incomplete"
+    if (type(report.get("schema")) is not int or report["schema"] != 2 or report.get("status") != "incomplete"
             or report.get("protocol") != protocol or report.get("host") != host
             or set(report.get("builds", {})) != set(VARIANTS)):
         raise ValueError("resume report schema, host, protocol or builds mismatch")
     for name, (ref, _) in VARIANTS.items():
-        if report["builds"][name]["checkout"] != ref:
+        if (report["builds"][name]["checkout"] != ref or
+                not valid_hash(report["builds"][name].get("binary_sha256"))):
             raise ValueError("resume revision mismatch")
+    if report.get("config") is not None:
+        config = report["config"]
+        if (not isinstance(config,dict) or any(config.get(k) not in ("on","off") for k in CONFIG_FLAGS)
+                or type(config.get("window_reconciliation_interval")) is not int):
+            raise ValueError("incomplete attribution configuration")
+    if report.get("workload") is not None:
+        check_workload(report["workload"])
+        if report["counts"] != {k:v["count"] for k,v in report["workload"].items()}:
+            raise ValueError("resume workload counts disagree")
     expected = [(i+1, name) for i in range(2) for name in order_for(i)]
     complete, interrupted = [], []
     for block in report["blocks"]:
+        if type(block.get("round")) is not int:
+            raise ValueError("invalid round")
         if block["status"] == "incomplete":
             interrupted.append(block)
             continue
@@ -339,11 +429,16 @@ def completed_prefix(report, protocol, host):
         order = schedule(modes, protocol["samples_per_round"], protocol["seed"]+block["round"]-1)
         if [(r["mode"], r["domain"]) for r in rows] != order:
             raise ValueError("resume block is not a complete scheduled block")
-        if block["counts"] != report["counts"] or block["config"] != report["config"]:
-            raise ValueError("resume block workload mismatch")
-        if any(r["mode"] != "version" and r["measurements"]["count"] != report["counts"][r["domain"]]
-               for r in rows):
-            raise ValueError("resume query count mismatch")
+        sa = block.get("sa_status")
+        if not isinstance(sa,dict) or type(sa.get("exit")) is not int or not isinstance(sa.get("message"),str):
+            raise ValueError("missing SA status")
+        if (not report.get("workload") or not report["config"] or block["counts"] != report["counts"]
+                or block.get("workload") != report["workload"] or block.get("end_workload") != report["workload"]
+                or block["config"] != report["config"] or type(block.get("daemon_exit")) is not int
+                or block["daemon_exit"] not in (0, -signal.SIGINT)):
+            raise ValueError("resume block workload or shutdown mismatch")
+        for row in rows:
+            check_row(row, report["workload"])
         if summarize(rows) != block["summary"]:
             raise ValueError("resume summary does not match observations")
         complete.append(block)
@@ -352,6 +447,20 @@ def completed_prefix(report, protocol, host):
                 interrupted[0]["round"], interrupted[0]["variant"]) != expected[len(complete)]:
             raise ValueError("unexpected interrupted block")
     return complete, interrupted
+
+
+def read_resume(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("expected a private attribution file")
+        raw = stream.read(MAX_REPORT_BYTES + 1)
+    if len(raw) > MAX_REPORT_BYTES:
+        raise ValueError("resume report exceeds size limit")
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    json.dumps(data, allow_nan=False)
+    return data, hashlib.sha256(raw).hexdigest()
 
 
 def main():
@@ -373,7 +482,7 @@ def main():
     inspect_idle()
     if not args.resume:
         workspace.mkdir(mode=0o700, parents=True)
-    report = {"schema": 1, "status": "incomplete", "builds": {}, "blocks": [],
+    report = {"schema": 2, "status": "incomplete", "builds": {}, "blocks": [],
               "host": {"macos": platform.mac_ver()[0], "arch": platform.machine(),
                        "build": command(["sw_vers", "-buildVersion"]).stdout.strip(),
                        "model": command(["sysctl", "-n", "hw.model"]).stdout.strip(),
@@ -381,11 +490,10 @@ def main():
               "protocol": {"samples_per_round": args.samples, "gap_s": args.gap,
                            "seed": args.seed, "order": [order_for(i) for i in range(2)],
                            "logging": "quiet", "warmups": 3, "sa_mutations": False},
-              "counts": None, "config": None}
+              "counts": None, "config": None, "workload": None}
     try:
         if args.resume:
-            prior_path = args.resume.expanduser().resolve()
-            prior = json.loads(prior_path.read_text())
+            prior, source_hash = read_resume(args.resume.expanduser())
             complete, interrupted = completed_prefix(prior, report["protocol"], report["host"])
             roots = {name: workspace/name for name in VARIANTS}
             for name, (ref, _) in VARIANTS.items():
@@ -395,7 +503,7 @@ def main():
             report["blocks"] = complete
             report["interrupted_blocks"] = prior.get("interrupted_blocks", []) + interrupted
             report["resume_history"] = prior.get("resume_history", []) + [{
-                "source_sha256": digest(prior_path), "retained_blocks": len(complete),
+                "source_sha256": source_hash, "retained_blocks": len(complete),
                 "previous_error": prior.get("error"), "resumed_at_unix": time.time()}]
             report.pop("error", None)
             report.pop("summary", None)
@@ -411,6 +519,9 @@ def main():
                     continue
                 print(f"Measuring round {round_index+1}/2: {name}", flush=True)
                 run_block(name, roots[name], round_index, args, report, output)
+        completed, interrupted = completed_prefix(report, report["protocol"], report["host"])
+        if len(completed) != len(VARIANTS)*2 or interrupted:
+            raise ValueError("incomplete balanced attribution")
         report["summary"] = {name: summarize([row for block in report["blocks"]
                                if block["variant"] == name for row in block["rows"]])
                              for name in VARIANTS}
