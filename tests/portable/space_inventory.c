@@ -1,0 +1,67 @@
+// Exercise production enumeration against an independent, fallible inventory.
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef long CFIndex;
+typedef const void *CFTypeRef, *CFArrayRef, *CFStringRef, *CFUUIDRef;
+static int objects[5], refs[5], rows, reported, step, fail;
+static uint32_t storage[2];
+int g_connection;
+static const void *acquire(int index)
+{
+    if (index == fail) return NULL;
+    ++refs[index];
+    return objects + index;
+}
+void CFRelease(const void *p)
+{
+    assert(p && --refs[(const int *)p - objects] == 0);
+}
+#define SLSCopyManagedDisplayForSpace(...) NULL
+#define CFUUIDCreateFromString(...) NULL
+#define CGDisplayGetDisplayIDFromUUID(...) 0
+#define SLSSpaceGetType(...) 0
+#define display_space_id(...) 0
+#define cfarray_of_cfnumbers(...) acquire(1)
+#define SLSCopyWindowsWithOptionsAndTags(...) acquire(2)
+#define CFArrayGetCount(...) reported
+#define SLSWindowQueryWindows(...) acquire(3)
+#define SLSWindowQueryResultCopyWindows(...) acquire(4)
+#define SLSWindowIteratorAdvance(...) (step++ < rows)
+#define SLSWindowIteratorGetTags(...) 1
+#define SLSWindowIteratorGetAttributes(...) 2
+#define SLSWindowIteratorGetParentID(...) 0
+#define SLSWindowIteratorGetWindowID(...) (100+step)
+#define SLSWindowIteratorGetLevel(...) 0
+#define ts_alloc_list(type,n) (assert((n)<=2),storage)
+#define ts_resize(ptr,old,size) (ptr)
+#define window_manager_find_window(...) NULL
+#define window_check_flag(...) false
+struct diag_span {int value;};
+#define diag_span_begin() ((struct diag_span){0})
+#define diag_span_end(...) ((void)diagnostic_span)
+#include "../../src/space.c"
+
+static void check(int failure,int count,int delivered,bool expected)
+{
+    fail=failure; reported=count; rows=delivered; step=0;
+    int n=-1;
+    uint32_t *list=storage;
+    assert(space_window_inventory(10,&list,&n)==expected);
+    assert(n==(expected?count:0));
+    if(!n) assert(!list);
+    for(int i=0;i<n;++i) assert(list[i]==101u+i);
+    for(int i=1;i<=4;++i) assert(!refs[i]);
+}
+int main(void)
+{
+    for(int i=1;i<=4;++i) check(i,2,2,false);
+    check(0,0,0,true);
+    check(0,2,2,true);
+    check(0,2,1,false);
+    check(0,2,3,false);
+    check(0,65537,0,false);
+    check(0,1,1,true);
+}

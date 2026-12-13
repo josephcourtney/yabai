@@ -14,33 +14,42 @@ inline uint32_t space_display_id(uint64_t sid)
     return id;
 }
 
-uint32_t *space_window_list_for_connection(uint64_t *space_list, int space_count, int cid, int *count, bool include_minimized)
+static uint32_t *space_read_windows(uint64_t *space_list, int space_count, int cid,
+                                    int *count, bool include_minimized, bool *complete)
 {
+    *count = 0;
+    *complete = false;
     uint32_t *window_list = NULL;
     uint64_t set_tags = 0;
     uint64_t clear_tags = 0;
     uint32_t options = include_minimized ? 0x7 : 0x2;
 
     CFArrayRef space_list_ref = cfarray_of_cfnumbers(space_list, sizeof(uint64_t), space_count, kCFNumberSInt64Type);
+    if (!space_list_ref) return NULL;
     struct diag_span diagnostic_span=diag_span_begin();
     CFArrayRef window_list_ref = SLSCopyWindowsWithOptionsAndTags(g_connection, cid, space_list_ref, options, &set_tags, &clear_tags);
     diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_LIST,window_list_ref?0:-1);
     if (!window_list_ref) goto err;
 
-    *count = CFArrayGetCount(window_list_ref);
-    if (!*count) goto out;
+    CFIndex capacity = CFArrayGetCount(window_list_ref);
+    if (!capacity) { *complete = true; goto out; }
+    if (capacity < 0 || capacity > 65536) goto out;
 
     diagnostic_span=diag_span_begin();
-    CFTypeRef query = SLSWindowQueryWindows(g_connection, window_list_ref, *count);
+    CFTypeRef query = SLSWindowQueryWindows(g_connection, window_list_ref, (int)capacity);
     diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_QUERY,query?0:-1);
+    if (!query) goto out;
     diagnostic_span=diag_span_begin();
     CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
     diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_ITERATOR,iterator?0:-1);
 
+    if (!iterator) { CFRelease(query); goto out; }
     int window_count = 0;
-    window_list = ts_alloc_list(uint32_t, *count);
+    CFIndex visited = 0;
+    window_list = ts_alloc_list(uint32_t, capacity);
 
     while (SLSWindowIteratorAdvance(iterator)) {
+        if (++visited > capacity) break;
         uint64_t tags = SLSWindowIteratorGetTags(iterator);
         uint64_t attributes = SLSWindowIteratorGetAttributes(iterator);
         uint32_t parent_wid = SLSWindowIteratorGetParentID(iterator);
@@ -74,7 +83,10 @@ uint32_t *space_window_list_for_connection(uint64_t *space_list, int space_count
         }
     }
 
-    window_list = ts_resize(window_list, sizeof(uint32_t) * *count, sizeof(uint32_t) * window_count);
+    // A racing close can shorten the query. Read-only callers can use
+    // positive rows, but destructive reconciliation requires a complete list.
+    *complete = visited == capacity;
+    window_list = ts_resize(window_list, sizeof(uint32_t) * capacity, sizeof(uint32_t) * window_count);
     *count = window_count;
 
     CFRelease(query);
@@ -84,6 +96,20 @@ out:
 err:
     CFRelease(space_list_ref);
     return window_list;
+}
+
+uint32_t *space_window_list_for_connection(uint64_t *space_list, int space_count, int cid, int *count, bool include_minimized)
+{
+    bool complete;
+    return space_read_windows(space_list, space_count, cid, count, include_minimized, &complete);
+}
+
+bool space_window_inventory(uint64_t sid, uint32_t **windows, int *count)
+{
+    bool complete;
+    *windows = space_read_windows(&sid, 1, 0, count, false, &complete);
+    if (!complete) { *windows = NULL; *count = 0; }
+    return complete;
 }
 
 inline uint32_t *space_window_list(uint64_t sid, int *count, bool include_minimized)

@@ -2854,7 +2854,11 @@ void window_manager_validate_and_check_for_windows_on_space(struct space_manager
     if (view->layout == VIEW_FLOAT) return;
 
     int window_count = 0;
-    uint32_t *window_list = space_window_list(sid, &window_count, false);
+    uint32_t *window_list;
+    if (!space_window_inventory(sid, &window_list, &window_count)) {
+        debug("Space %llu inventory incomplete, keeping current tree\n", sid);
+        return;
+    }
     window_manager_validate_windows_on_space(wm, view, window_list, window_count);
     window_manager_check_for_windows_on_space(wm, view, window_list, window_count);
 
