@@ -377,3 +377,11 @@ Guest-only accessory fixture on 26B123 with two owned windows and no running dae
 * The fixture supplies identity generations and group continuity. No daemon integration or tab management occurred. A post-run checksum invocation from the parent directory compared the original helper with the full helper digest and failed. Running in each artifact's own directory verified all seven digests and signatures.
 
 Private evidence-22.tgz SHA-256 `1a2e60dd0b28b75cb92031734854364ea23815e8148ab030864592db874b3fee` and evidence-23.tgz SHA-256 `2a0025f79b56b296d29659e7429efb0ff543d3b3aac48324ed9a239cc4f0def7` preserve source, controller, logs, test deltas and receipts.
+
+## Combined checkpoint · f5a01f6f0892c413f07299e9cfbc8ecf5041d0da
+
+A fresh detached Tart checkout passed 1,292 tests with four skips, 56 native cases, the portable and sanitizer gates, and 483 separate dashboard cases. The signed suite's five executable digests matched 1ac836e4, including daemon `22dd02b5dba24f1d35f25c7c59fc664cbc558a9b3b1e9391e31a1f1c9f9956cc`. Preflight, supervised smoke, 12 transport checks and visibility collection completed. One empty float Space remained. The daemon exited on supervised SIGINT and no replacement or recent invalid-window messages appeared. Private evidence-24.tgz SHA-256 `2c841867e014cd9a1df418d416b7d950935f22c3c7bc9d1664ff8a79b8ee5142`.
+
+All 24 private archives under the ignored archive/tart-2026-12-13 directory passed SHA256SUMS. Both task-created clones were stopped and deleted. Retain the external base image. A later session needs a fresh guest, toolchain, signed build and scope checks. The GitHub API confirmed main 66fbf253 and remote development a1e2efbe after SSH agent authentication failed. No push or promotion.
+
+The earlier Q1 failure remains. No timing retry or automatic notification load trial. [O05](o05-coverage.md#pending-controlled-qualification) calls for separate permission before the native delivery experiment. Start with the isolated small baseline if authorized. Remaining operator and platform dependencies include permission transitions, physical multi-display and multi-Space behavior, genuine missed admission, supported SA build, G1 publication and pixel consent. Q2–Q6 and the dependent architecture sequence remain open.
