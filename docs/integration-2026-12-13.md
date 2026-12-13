@@ -43,3 +43,7 @@ Read-only just qualify-preflight verified the stamp and refused PID 25784, ident
 | O7/O8 | [10ecfd03](o7-history.md) checkpoint/delta inspection and [7396e86c](o8-replay.md) passive replay | Periodic capture, dashboard integration, native archives and effect replay |
 
 Prior gate results refer only to their stated revisions. D0–D5 and promotion remain gated.
+
+## Combined candidate 49a5824d000e12af66e7024f7728d6a7b086ce0b
+
+On macOS 27.0.1 (26A434), just test-local passed 389 Python and 56 native cases plus all portable gates, including geometry, learning, group membership and topology. One optional Textual pilot skipped. The signed arm64 yabai-v7.1.25 Apple Development build verified at SHA-256 `de88c7c2fbce972ccc203d21b843dfa929158e0dc4cec6c5a2046d5e38c77f08` and the observer at `b5844153220037594c4c65f2a4011b1ccc09e10f5e726a10fb71cc09f81bfcb2`. Both used clean tracked inputs. Untracked GQ4 development files were outside build and test collection. Temporary logs were collected in `/private/tmp/yabai-gate.UXcSQ1`. Read-only preflight verified the build and refused the existing separate PID 25784. No candidate was launched. Earlier failed performance gates and the need for an isolated operator session stand.
