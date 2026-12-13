@@ -21,6 +21,7 @@ enum window_op_error
     WINDOW_OP_ERROR_DEMINIMIZE_FAILED,
     WINDOW_OP_ERROR_MAX_STACK,
     WINDOW_OP_ERROR_SAME_STACK,
+    WINDOW_OP_ERROR_SPACE_UNCONFIRMED,
 };
 
 enum purify_mode
@@ -156,7 +157,7 @@ struct window *window_manager_focused_window(struct window_manager *wm);
 struct application *window_manager_focused_application(struct window_manager *wm);
 struct view *window_manager_find_managed_window(struct window_manager *wm, struct window *window);
 void window_manager_remove_managed_window(struct window_manager *wm, uint32_t wid);
-void window_manager_add_managed_window(struct window_manager *wm, struct window *window, struct view *view);
+bool window_manager_add_managed_window(struct window_manager *wm, struct window *window, struct view *view);
 bool window_manager_find_lost_front_switched_event(struct window_manager *wm, pid_t pid);
 void window_manager_remove_lost_front_switched_event(struct window_manager *wm, pid_t pid);
 void window_manager_add_lost_front_switched_event(struct window_manager *wm, pid_t pid);
@@ -190,7 +191,7 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
 enum window_op_error window_manager_minimize_window(struct window *window);
 enum window_op_error window_manager_deminimize_window(struct window *window);
 bool window_manager_close_window(struct window *window);
-void window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t sid, bool moved_by_rule);
+enum window_op_error window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t sid, bool moved_by_rule);
 struct window *window_manager_register_window(struct space_manager *sm, struct window_manager *wm,
     struct window *window, bool one_shot_rules);
 struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm, struct application *application, AXUIElementRef window_ref, uint32_t window_id, bool one_shot_rules);

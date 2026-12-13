@@ -145,8 +145,9 @@ void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struc
     if (effects->sid || effects->did) {
         if (!window_is_fullscreen(window) && !space_is_fullscreen(window_space(window->id))) {
             uint64_t sid = effects->sid ? effects->sid : display_space_id(effects->did);
-            window_manager_send_window_to_space(sm, wm, window, sid, true);
-            if (rule_effects_check_flag(effects, RULE_FOLLOW_SPACE) || effects->fullscreen == RULE_PROP_ON) {
+            enum window_op_error move = window_manager_send_window_to_space(sm, wm, window, sid, true);
+            if (move == WINDOW_OP_ERROR_SUCCESS &&
+                (rule_effects_check_flag(effects, RULE_FOLLOW_SPACE) || effects->fullscreen == RULE_PROP_ON)) {
                 space_manager_focus_space(sid);
             }
         }
@@ -363,17 +364,19 @@ void window_manager_remove_managed_window(struct window_manager *wm, uint32_t wi
     table_remove(&wm->managed_window, &wid);
 }
 
-void window_manager_add_managed_window(struct window_manager *wm, struct window *window, struct view *view)
+bool window_manager_add_managed_window(struct window_manager *wm, struct window *window, struct view *view)
 {
-    if (!window || !view || view->layout == VIEW_FLOAT) return;
+    if (!window || !view || view->layout == VIEW_FLOAT) return false;
+    struct view *previous = window_manager_find_managed_window(wm, window);
+    if (previous && previous != view) return false;
     if (!view_find_window_node(view, window->id)) {
-        if (window_manager_find_managed_window(wm, window) == view)
-            window_manager_remove_managed_window(wm, window->id);
+        if (previous == view) window_manager_remove_managed_window(wm, window->id);
         window_manager_adjust_layer(window, LAYER_NORMAL);
-        return;
+        return false;
     }
     table_add(&wm->managed_window, &window->id, view);
     window_manager_purify_window(wm, window);
+    return true;
 }
 
 enum window_op_error window_manager_adjust_window_ratio(struct window_manager *wm, struct window *window, int type, float ratio)
@@ -1975,6 +1978,74 @@ enum window_op_error window_manager_set_window_insertion(struct space_manager *s
     return WINDOW_OP_ERROR_SUCCESS;
 }
 
+// These checks run on the owner before removing a leaf, consuming an
+// insertion point or dispatching a move. A swap transfers entire stacks.
+static bool managed_stack_valid(struct window_manager *wm, struct view *view, struct window_node *node)
+{
+    if (!node || !window_node_is_leaf(node) ||
+        node->window_count < 1 || node->window_count > NODE_MAX_WINDOW_COUNT) return false;
+    for (int i = 0; i < node->window_count; ++i) {
+        struct window *w = window_manager_find_window(wm, node->window_list[i]);
+        if (!w || window_manager_find_managed_window(wm, w) != view) return false;
+        int order_count = 0;
+        for (int j = 0; j < node->window_count; ++j) {
+            if (j != i && node->window_list[j] == w->id) return false;
+            if (node->window_order[j] == w->id) ++order_count;
+        }
+        if (order_count != 1) return false;
+    }
+    return true;
+}
+
+static bool managed_stack_on_space(struct window_node *node, uint64_t sid)
+{
+    for (int i = 0; i < node->window_count; ++i)
+        if (!space_manager_confirm_window_on_space(sid, node->window_list[i])) return false;
+    return true;
+}
+
+static void managed_stack_request_move(struct window_manager *wm, struct window_node *node, uint64_t sid)
+{
+    for (int i = 0; i < node->window_count; ++i)
+        space_manager_move_window_to_space(sid, window_manager_find_window(wm, node->window_list[i]));
+}
+
+static void managed_stack_remap(struct window_manager *wm, struct view *view, struct window_node *node)
+{
+    for (int i = 0; i < node->window_count; ++i) {
+        struct window *w = window_manager_find_window(wm, node->window_list[i]);
+        window_manager_remove_managed_window(wm, w->id);
+        window_manager_add_managed_window(wm, w, view);
+    }
+}
+
+static void managed_stack_swap(struct window_manager *wm,
+                               struct view *a_view, struct window_node *a_node, uint32_t a,
+                               struct view *b_view, struct window_node *b_node, uint32_t b)
+{
+    // Sample both before changing either: two Spaces can both have feedback.
+    bool a_insert = window_node_contains_window(a_node, a_view->insertion_point);
+    bool b_insert = window_node_contains_window(b_node, b_view->insertion_point);
+    if (a_insert) a_view->insertion_point = b;
+    if (b_insert) b_view->insertion_point = a;
+    window_node_swap_window_list(a_node, b_node);
+    if (a_view != b_view) {
+        managed_stack_remap(wm, a_view, a_node);
+        managed_stack_remap(wm, b_view, b_node);
+    }
+}
+
+// Request just once. A delayed, conflicting or unavailable observation
+// cannot authorize destination effects. Reuse the bounded membership
+// probes for eventual convergence, never issue a compensating move here.
+static bool managed_move_confirmed(struct window *window, uint64_t sid)
+{
+    space_manager_move_window_to_space(sid, window);
+    if (space_manager_confirm_window_on_space(sid, window->id)) return true;
+    space_membership_probe_schedule();
+    return false;
+}
+
 enum window_op_error window_manager_stack_window(struct space_manager *sm, struct window_manager *wm, struct window *a, struct window *b)
 {
     TIME_FUNCTION;
@@ -1984,23 +2055,40 @@ enum window_op_error window_manager_stack_window(struct space_manager *sm, struc
     struct view *a_view = window_manager_find_managed_window(wm, a);
     if (!a_view) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
     struct window_node *a_node = view_find_window_node(a_view, a->id);
-    if (!a_node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    if (!managed_stack_valid(wm, a_view, a_node)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
     if (!view_stack_has_room(a_node, b->id)) return WINDOW_OP_ERROR_MAX_STACK;
+    if (!space_manager_confirm_window_on_space(a_view->sid, a->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     struct view *b_view = window_manager_find_managed_window(wm, b);
     if (b_view) {
+        if (!managed_stack_valid(wm, b_view, view_find_window_node(b_view, b->id)))
+            return WINDOW_OP_ERROR_INVALID_DST_NODE;
+        if (!space_manager_confirm_window_on_space(b_view->sid, b->id) ||
+            (a_view != b_view && !managed_move_confirmed(b, a_view->sid)))
+            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
         space_manager_untile_window(b_view, b);
         window_manager_remove_managed_window(wm, b->id);
         window_manager_purify_window(wm, b);
     } else if (window_check_flag(b, WINDOW_FLOAT)) {
         if (!window_manager_is_window_eligible(b)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+        if (window_check_flag(b, WINDOW_STICKY)) {
+            // Keep FLOAT set so unstick cannot first tile b on the active Space.
+            window_manager_make_window_sticky(sm, wm, b, false);
+            if (window_check_flag(b, WINDOW_STICKY)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
+        }
+        if (!space_manager_confirm_window_on_space(a_view->sid, b->id)) {
+            uint64_t sid = window_space(b->id);
+            if (!sid || !space_manager_confirm_window_on_space(sid, b->id) ||
+                !managed_move_confirmed(b, a_view->sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+        }
         window_manager_set_float_state(b, FLOAT_NONE, 0, FLOAT_USER);
-        if (window_check_flag(b, WINDOW_STICKY)) window_manager_make_window_sticky(sm, wm, b, false);
+    } else if (!space_manager_confirm_window_on_space(a_view->sid, b->id)) {
+        return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
     }
 
     a_node = view_find_window_node(a_view, a->id);
     if (!a_node || !view_stack_window_node(a_node, b)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
-    window_manager_add_managed_window(wm, b, a_view);
+    if (!window_manager_add_managed_window(wm, b, a_view)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
     window_manager_adjust_layer(b, LAYER_BELOW);
     scripting_addition_order_window(b->id, 1, a_node->window_order[1]);
 
@@ -2015,21 +2103,23 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
 
     if (a->id == b->id) return WINDOW_OP_ERROR_SAME_WINDOW;
 
-    uint64_t a_sid = window_space(a->id);
-    struct view *a_view = space_manager_find_view(sm, a_sid);
-    if (a_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
-
-    uint64_t b_sid = window_space(b->id);
-    struct view *b_view = space_manager_find_view(sm, b_sid);
-    if (b_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
-
+    struct view *a_view = window_manager_find_managed_window(wm, a);
+    struct view *b_view = window_manager_find_managed_window(wm, b);
+    if (!a_view || !a_view->sid || a_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
+    if (!b_view || !b_view->sid || b_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
+    if (table_find(&sm->view, &a_view->sid) != a_view) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
+    if (table_find(&sm->view, &b_view->sid) != b_view) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
     struct window_node *a_node = view_find_window_node(a_view, a->id);
-    if (!a_node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
-
     struct window_node *b_node = view_find_window_node(b_view, b->id);
-    if (!b_node) return WINDOW_OP_ERROR_INVALID_DST_NODE;
+    if (!managed_stack_valid(wm, a_view, a_node)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    if (!managed_stack_valid(wm, b_view, b_node)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
+    if (!space_manager_confirm_window_on_space(a_view->sid, a->id) ||
+        !space_manager_confirm_window_on_space(b_view->sid, b->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     if (a_node == b_node) return WINDOW_OP_ERROR_SAME_STACK;
+    if (b_node->insert_dir == STACK && !view_stack_has_room(b_node, a->id))
+        return WINDOW_OP_ERROR_MAX_STACK;
+    if (a_view != b_view && view_find_window_node(b_view, a->id)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
 
     if (a_node->parent && b_node->parent &&
         a_node->parent == b_node->parent &&
@@ -2040,8 +2130,9 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
 
             view_remove_window_node(a_view, a);
             window_manager_remove_managed_window(wm, a->id);
-            window_manager_add_managed_window(wm, a, b_view);
             struct window_node *a_node_add = view_add_window_node_with_insertion_point(b_view, a, b->id);
+            if (!a_node_add || !window_manager_add_managed_window(wm, a, b_view))
+                return WINDOW_OP_ERROR_INVALID_DST_NODE;
 
             struct window_capture *window_list = NULL;
             if (a_node_add) window_node_capture_windows(a_node_add, &window_list);
@@ -2099,6 +2190,7 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
 
             window_manager_animate_window_list(window_list, ts_buf_len(window_list));
         } else {
+            if (!managed_move_confirmed(a, b_view->sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
             if (wm->focused_window_id == a->id) {
                 struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, a_view->sid, 1, a->id);
                 if (next) {
@@ -2118,9 +2210,8 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
 
             space_manager_untile_window(a_view, a);
             window_manager_remove_managed_window(wm, a->id);
-            window_manager_add_managed_window(wm, a, b_view);
-            space_manager_move_window_to_space(b_view->sid, a);
-            space_manager_tile_window_on_space_with_insertion_point(sm, a, b_view->sid, b->id);
+            struct view *placed = space_manager_tile_window_on_space_with_insertion_point(sm, a, b_view->sid, b->id);
+            if (!window_manager_add_managed_window(wm, a, placed)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
         }
     }
 
@@ -2133,17 +2224,19 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
 
     if (a->id == b->id) return WINDOW_OP_ERROR_SAME_WINDOW;
 
-    uint64_t a_sid = window_space(a->id);
-    struct view *a_view = space_manager_find_view(sm, a_sid);
-
-    uint64_t b_sid = window_space(b->id);
-    struct view *b_view = space_manager_find_view(sm, b_sid);
-
+    struct view *a_view = window_manager_find_managed_window(wm, a);
+    struct view *b_view = window_manager_find_managed_window(wm, b);
+    if (!a_view || !a_view->sid) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
+    if (!b_view || !b_view->sid) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
+    if (table_find(&sm->view, &a_view->sid) != a_view) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
+    if (table_find(&sm->view, &b_view->sid) != b_view) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
     struct window_node *a_node = view_find_window_node(a_view, a->id);
-    if (!a_node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
-
     struct window_node *b_node = view_find_window_node(b_view, b->id);
-    if (!b_node) return WINDOW_OP_ERROR_INVALID_DST_NODE;
+    if (!managed_stack_valid(wm, a_view, a_node)) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    if (!managed_stack_valid(wm, b_view, b_node)) return WINDOW_OP_ERROR_INVALID_DST_NODE;
+    if (a_view == b_view &&
+        (!space_manager_confirm_window_on_space(a_view->sid, a->id) ||
+         !space_manager_confirm_window_on_space(b_view->sid, b->id))) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     if (a_node == b_node) {
         int a_list_index = 0;
@@ -2185,30 +2278,22 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
     if (a_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
     if (b_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
 
-    if (window_node_contains_window(a_node, a_view->insertion_point)) {
-        a_view->insertion_point = b->id;
-    } else if (window_node_contains_window(b_node, b_view->insertion_point)) {
-        b_view->insertion_point = a->id;
-    }
-
     bool a_visible = space_is_visible(a_view->sid);
     bool b_visible = space_is_visible(b_view->sid);
 
-    if (a_view->sid != b_view->sid) {
-        for (int i = 0; i < a_node->window_count; ++i) {
-            struct window *window = window_manager_find_window(wm, a_node->window_list[i]);
-            window_manager_remove_managed_window(wm, a_node->window_list[i]);
-            space_manager_move_window_to_space(b_view->sid, window);
-            window_manager_add_managed_window(wm, window, b_view);
+    if (a_view != b_view) {
+        if (!managed_stack_on_space(a_node, a_view->sid) || !managed_stack_on_space(b_node, b_view->sid))
+            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+        managed_stack_request_move(wm, a_node, b_view->sid);
+        managed_stack_request_move(wm, b_node, a_view->sid);
+        if (!managed_stack_on_space(a_node, b_view->sid) || !managed_stack_on_space(b_node, a_view->sid)) {
+            space_membership_probe_schedule();
+            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
         }
+    }
+    managed_stack_swap(wm, a_view, a_node, a->id, b_view, b_node, b->id);
 
-        for (int i = 0; i < b_node->window_count; ++i) {
-            struct window *window = window_manager_find_window(wm, b_node->window_list[i]);
-            window_manager_remove_managed_window(wm, b_node->window_list[i]);
-            space_manager_move_window_to_space(a_view->sid, window);
-            window_manager_add_managed_window(wm, window, a_view);
-        }
-
+    if (a_view != b_view) {
         if (a_visible && !b_visible && a->id == wm->focused_window_id) {
             window_manager_focus_window_with_raise(&b->application->psn, b->id, b->ref);
         } else if (b_visible && !a_visible && b->id == wm->focused_window_id) {
@@ -2216,7 +2301,6 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
         }
     }
 
-    window_node_swap_window_list(a_node, b_node);
     struct window_capture *window_list = NULL;
 
     if (a_visible) {
@@ -2270,12 +2354,19 @@ bool window_manager_close_window(struct window *window)
     return true;
 }
 
-void window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t dst_sid, bool moved_by_rule)
+enum window_op_error window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t dst_sid, bool moved_by_rule)
 {
     TIME_FUNCTION;
 
     uint64_t src_sid = window_space(window->id);
-    if (src_sid == dst_sid) return;
+    if (!dst_sid) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
+    if (!space_manager_confirm_window_on_space(src_sid, window->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    if (src_sid == dst_sid) return WINDOW_OP_ERROR_SUCCESS;
+    struct view *destination = space_manager_find_view(sm, dst_sid);
+    bool manage = destination->layout != VIEW_FLOAT && window_manager_should_manage_window(window);
+    if (manage && destination->layout == VIEW_STACK && !view_stack_has_room(destination->root, window->id))
+        return WINDOW_OP_ERROR_MAX_STACK;
+    if (!managed_move_confirmed(window, dst_sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     if ((space_is_visible(src_sid) && (moved_by_rule || wm->focused_window_id == window->id))) {
         struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, src_sid, 1, window->id);
@@ -2293,13 +2384,13 @@ void window_manager_send_window_to_space(struct space_manager *sm, struct window
         window_manager_purify_window(wm, window);
     }
 
-    space_manager_move_window_to_space(dst_sid, window);
     SLSSpaceSetFrontPSN(g_connection, dst_sid, window->application->psn);
 
-    if (window_manager_should_manage_window(window)) {
-        struct view *view = space_manager_tile_window_on_space(sm, window, dst_sid);
-        window_manager_add_managed_window(wm, window, view);
+    if (manage) {
+        struct view *placed = space_manager_tile_window_on_space(sm, window, dst_sid);
+        if (!window_manager_add_managed_window(wm, window, placed)) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
     }
+    return WINDOW_OP_ERROR_SUCCESS;
 }
 
 enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h)
@@ -2736,7 +2827,7 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm, 
         // changed. Do not retain a stale BSP node on that basis alone.
         struct window *managed_window = window_manager_find_window(wm, view_window_list[i]);
         if (found && managed_window && !mouse_is_active_move(&g_mouse_state, managed_window)) {
-            uint64_t actual_sid = window_space(managed_window->id);
+            uint64_t actual_sid = window_single_space(managed_window->id);
             if (actual_sid && actual_sid != view->sid) found = false;
         }
 
@@ -2793,7 +2884,8 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,
 
         // During a Mission Control drag, the window list can contain a window
         // whose actual space association has not yet finished changing.
-        if (window_space(window->id) != view->sid) continue;
+        if (!space_manager_confirm_window_on_space(view->sid, window->id)) continue;
+        if (view->layout == VIEW_STACK && !view_stack_has_room(view->root, window->id)) continue;
 
         struct view *existing_view = window_manager_find_managed_window(wm, window);
         if (existing_view && existing_view->layout != VIEW_FLOAT && existing_view != view) {
@@ -2840,9 +2932,9 @@ static void window_manager_check_for_windows_on_space(struct window_manager *wm,
             // This is necessary to make sure that we do not call the AX API for each modification to the tree.
             //
 
-            view_add_window_node(view, window);
+            if (!view_add_window_node(view, window)) continue;
+            if (!window_manager_add_managed_window(wm, window, view)) continue;
             window_manager_adjust_layer(window, LAYER_BELOW);
-            window_manager_add_managed_window(wm, window, view);
             view_set_flag(view, VIEW_IS_DIRTY);
         }
     }

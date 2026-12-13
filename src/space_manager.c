@@ -707,6 +707,11 @@ void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list
     }
 }
 
+bool space_manager_confirm_window_on_space(uint64_t sid, uint32_t wid)
+{
+    return sid && window_single_space(wid) == sid;
+}
+
 void space_manager_move_window_to_space(uint64_t sid, struct window *window)
 {
     if (SLSPerformAsynchronousBridgedWindowManagementOperation) {

@@ -125,6 +125,15 @@ err:
     return space_list;
 }
 
+// window_space() can fall back to a display's current Space. Existing
+// windows require positive membership, including when another Space is active.
+uint64_t window_single_space(uint32_t id)
+{
+    int count = 0;
+    uint64_t *spaces = window_space_list(id, &count);
+    return spaces && count == 1 ? spaces[0] : 0;
+}
+
 static inline const char *window_layer(int level)
 {
     if (level == g_layer_below_window_level)  return layer_str[LAYER_BELOW];

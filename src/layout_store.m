@@ -402,7 +402,11 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
         }
 
         int total_windows = 0;
-        uint32_t *raw_list = space_window_list(sid, &total_windows, false);
+        uint32_t *raw_list;
+        if (!space_window_inventory(sid, &raw_list, &total_windows)) {
+            snprintf(err_msg, err_size, "layout inventory unavailable");
+            return false;
+        }
         struct window *avail[256];
         bool used[256] = {false};
         struct layout_match_key keys[256];
@@ -413,6 +417,11 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
             if (w && window_manager_is_window_eligible(w) && !window_check_flag(w, WINDOW_FLOAT)) {
                 if (avail_count == 256) {
                     snprintf(err_msg, err_size, "layout restore exceeds window capacity");
+                    return false;
+                }
+                struct view *owner = window_manager_find_managed_window(&g_window_manager, w);
+                if ((owner && owner != view) || !space_manager_confirm_window_on_space(sid, w->id)) {
+                    snprintf(err_msg, err_size, "window %u has conflicting or unknown Space membership", w->id);
                     return false;
                 }
                 avail[avail_count++] = w;
@@ -436,12 +445,14 @@ bool layout_store_restore(uint64_t sid, const char *name_or_path, char *out_path
             window_node_destroy(view->root);
         }
         view->root = new_root;
+        view->insertion_point = 0;
 
         for (int i = 0; i < avail_count; ++i) {
-            if (!used[i]) {
-                view_add_window_node_with_insertion_point(view, avail[i], 0);
+            if ((!used[i] && !view_add_window_node_with_insertion_point(view, avail[i], 0)) ||
+                !window_manager_add_managed_window(&g_window_manager, avail[i], view)) {
+                snprintf(err_msg, err_size, "partial layout restore at window %u", avail[i]->id);
+                return false;
             }
-            window_manager_add_managed_window(&g_window_manager, avail[i], view);
         }
 
         if (root_dict[@"top_padding"])    view->top_padding    = [root_dict[@"top_padding"] intValue];
@@ -498,7 +509,8 @@ static NSDictionary *layout_store_build_session_dict(void)
             }
 
             int w_count = 0;
-            uint32_t *w_list = space_window_list(sid, &w_count, false);
+            uint32_t *w_list;
+            if (!space_window_inventory(sid, &w_list, &w_count)) return nil;
             NSMutableArray *win_arr = [NSMutableArray array];
             for (int k = 0; k < w_count; ++k) {
                 struct window *w = window_manager_find_window(&g_window_manager, w_list[k]);
@@ -610,6 +622,7 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
         int display_count = 0;
         uint32_t *display_list = display_manager_active_display_list(&display_count);
         struct window *all_windows[512];
+        uint64_t sources[512], targets[512];
         struct layout_match_key all_keys[512];
         bool globally_used[512] = {false};
         int all_count = 0;
@@ -624,7 +637,11 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                 if (!space_is_user(sid)) continue;
 
                 int w_count = 0;
-                uint32_t *w_list = space_window_list(sid, &w_count, false);
+                uint32_t *w_list;
+                if (!space_window_inventory(sid, &w_list, &w_count)) {
+                    snprintf(err_msg, err_size, "session inventory unavailable on Space %llu", sid);
+                    return false;
+                }
                 for (int k = 0; k < w_count; ++k) {
                     struct window *w = window_manager_find_window(&g_window_manager, w_list[k]);
                     if (w && window_manager_is_window_eligible(w) && !window_check_flag(w, WINDOW_FLOAT)) {
@@ -632,6 +649,11 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                             snprintf(err_msg, err_size, "session restore exceeds window capacity");
                             return false;
                         }
+                        if (!space_manager_confirm_window_on_space(sid, w->id)) {
+                            snprintf(err_msg, err_size, "unknown session source for window %u", w->id);
+                            return false;
+                        }
+                        sources[all_count] = sid;
                         all_windows[all_count] = w;
                         all_count++;
                     }
@@ -644,6 +666,7 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
          * Restoration remains nontransactional if the OS rejects a later move. */
         layout_store_snapshot_keys(all_windows, all_keys, all_count);
         NSMutableDictionary *planned_windows = [NSMutableDictionary dictionary];
+        NSMutableDictionary *planned_spaces = [NSMutableDictionary dictionary];
         for (NSDictionary *s_dict in spaces_arr) {
             if (![s_dict isKindOfClass:[NSDictionary class]]) {
                 snprintf(err_msg, err_size, "invalid space entry in session");
@@ -702,10 +725,12 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                              status == LAYOUT_MATCH_MISSING ? "no exact match" : "invalid key");
                     return false;
                 }
+                targets[index] = sid;
                 globally_used[index] = true;
                 [indexes addObject:@((int) index)];
             }
             planned_windows[@(mci)] = indexes;
+            planned_spaces[@(mci)] = @(sid);
 
             /* Validate the saved BSP tree against the planned occupants,
              * including title identity and leaf cardinality, before changes. */
@@ -740,9 +765,29 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             }
         }
 
+        // A submitted Space move can still be pending. Never rebuild a tree
+        // from requested membership or retry through a second backend.
+        for (int i = 0; i < all_count; ++i) {
+            struct window *w = all_windows[i];
+            if (sources[i] != targets[i] && !space_manager_confirm_window_on_space(sources[i], w->id)) {
+                snprintf(err_msg, err_size, "session source changed at window %u, earlier moves may be partial", w->id);
+                return false;
+            }
+            bool confirmed = sources[i] != targets[i] ? managed_move_confirmed(w, targets[i]) :
+                             space_manager_confirm_window_on_space(targets[i], w->id);
+            if (!confirmed) {
+                snprintf(err_msg, err_size, "session membership unconfirmed at window %u, moves may be partial", w->id);
+                return false;
+            }
+        }
+
         for (NSDictionary *s_dict in spaces_arr) {
             int mci = [s_dict[@"index"] intValue];
             uint64_t sid = space_manager_mission_control_space(mci);
+            if (sid != [planned_spaces[@(mci)] unsignedLongLongValue]) {
+                snprintf(err_msg, err_size, "session Space index %d changed during restore, result may be partial", mci);
+                return false;
+            }
             struct view *view = space_manager_find_view(&g_space_manager, sid);
             NSArray *indexes = planned_windows[@(mci)];
 
@@ -762,9 +807,6 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
                 if (src_view && src_view->sid != sid) {
                     space_manager_untile_window(src_view, w);
                     window_manager_remove_managed_window(&g_window_manager, w->id);
-                    space_manager_move_window_to_space(sid, w);
-                } else if (!src_view) {
-                    space_manager_move_window_to_space(sid, w);
                 }
             }
 
@@ -772,6 +814,7 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             enum view_type new_layout = VIEW_BSP;
             if ([layout_str isEqualToString:@"stack"]) new_layout = VIEW_STACK;
             else if ([layout_str isEqualToString:@"float"]) new_layout = VIEW_FLOAT;
+            view->insertion_point = 0;
             view->layout = new_layout;
 
             if (s_dict[@"top_padding"])    view->top_padding    = [s_dict[@"top_padding"] intValue];
@@ -780,51 +823,30 @@ bool layout_store_restore_session(const char *name_or_path, char *out_path, size
             if (s_dict[@"right_padding"])  view->right_padding  = [s_dict[@"right_padding"] intValue];
             if (s_dict[@"window_gap"])     view->window_gap     = [s_dict[@"window_gap"] intValue];
 
-            if (view->layout == VIEW_BSP) {
+            if (view->layout == VIEW_BSP || view->layout == VIEW_STACK) {
                 NSDictionary *tree_dict = s_dict[@"tree"];
-                if (tree_dict && [tree_dict isKindOfClass:[NSDictionary class]] && space_win_count > 0) {
-                    struct window_node *new_root = layout_store_reconstruct_node(
+                struct window_node *new_root;
+                if (view->layout == VIEW_BSP && tree_dict && space_win_count > 0) {
+                    new_root = layout_store_reconstruct_node(
                         tree_dict, space_windows, space_keys, space_used, space_win_count,
                         NULL, CHILD_NONE, err_msg, err_size);
-                    if (new_root) {
-                        if (view->root) {
-                            insert_feedback_destroy(view->root);
-                            window_node_destroy(view->root);
-                        }
-                        view->root = new_root;
-
-                        for (int k = 0; k < space_win_count; ++k) {
-                            if (!space_used[k]) {
-                                view_add_window_node_with_insertion_point(view, space_windows[k], 0);
-                            }
-                            window_manager_add_managed_window(&g_window_manager, space_windows[k], view);
-                        }
-                    }
+                    if (!new_root) return false;
                 } else {
-                    if (view->root) {
-                        insert_feedback_destroy(view->root);
-                        window_node_destroy(view->root);
-                    }
-                    view->root = malloc(sizeof(struct window_node));
-                    memset(view->root, 0, sizeof(struct window_node));
-                    for (int k = 0; k < space_win_count; ++k) {
-                        view_add_window_node_with_insertion_point(view, space_windows[k], 0);
-                        window_manager_add_managed_window(&g_window_manager, space_windows[k], view);
+                    new_root = calloc(1, sizeof(*new_root));
+                    if (!new_root) {
+                        snprintf(err_msg, err_size, "out of memory during session restore, result may be partial");
+                        return false;
                     }
                 }
-                view_update(view);
-                view_flush(view);
-            } else if (view->layout == VIEW_STACK) {
-                if (view->root) {
-                    insert_feedback_destroy(view->root);
-                    window_node_destroy(view->root);
-                }
-                view->root = malloc(sizeof(struct window_node));
-                memset(view->root, 0, sizeof(struct window_node));
+                if (view->root) window_node_destroy(view->root);
+                view->root = new_root;
                 for (int k = 0; k < space_win_count; ++k) {
-                    view_add_window_node(view, space_windows[k]);
-                    window_manager_adjust_layer(space_windows[k], LAYER_BELOW);
-                    window_manager_add_managed_window(&g_window_manager, space_windows[k], view);
+                    if ((!space_used[k] && !view_add_window_node(view, space_windows[k])) ||
+                        !window_manager_add_managed_window(&g_window_manager, space_windows[k], view)) {
+                        snprintf(err_msg, err_size, "partial session restore at window %u", space_windows[k]->id);
+                        return false;
+                    }
+                    if (view->layout == VIEW_STACK) window_manager_adjust_layer(space_windows[k], LAYER_BELOW);
                 }
                 view_update(view);
                 view_flush(view);

@@ -1,0 +1,139 @@
+#include <stdint.h>
+#include <assert.h>
+static uint64_t locations[128];
+static int membership_count = 1;
+static unsigned moves, probes, delayed;
+unsigned char __src_osax_payload[1], __src_osax_loader[1];
+unsigned int __src_osax_payload_len, __src_osax_loader_len;
+#include "manifest.m"
+
+static void check_tree(bool valid)
+{
+    diag_capture(&diag_snapshot);
+    assert(!diag_snapshot.truncated);
+    assert((diag_snapshot.violations == 0) == valid);
+}
+
+int main(void)
+{
+    struct window_manager *wm = &g_window_manager;
+    struct space_manager *sm = &g_space_manager;
+    assert(ts_init(1024 * 1024));
+    table_init(&sm->view, 8, hash_view, compare_view);
+    table_init(&wm->window, 8, hash_wm, compare_wm);
+    table_init(&wm->managed_window, 8, hash_wm, compare_wm);
+    sm->split_ratio = 0.5f;
+    sm->split_type = SPLIT_AUTO;
+    struct view left = {.sid = 0x100000001ULL, .layout = VIEW_BSP, .root = calloc(1, sizeof(struct window_node))};
+    struct view right = {.sid = 0x200000001ULL, .layout = VIEW_BSP, .root = calloc(1, sizeof(struct window_node))};
+    left.root->area = right.root->area = (struct area){0,0,1000,800};
+    table_add(&sm->view, &left.sid, &left);
+    table_add(&sm->view, &right.sid, &right);
+    struct window a = {.id=1}, b = {.id=2}, c = {.id=3};
+    table_add(&wm->window, &a.id, &a);
+    table_add(&wm->window, &b.id, &b);
+    table_add(&wm->window, &c.id, &c);
+    locations[1] = locations[2] = left.sid;
+    locations[3] = right.sid;
+    assert(!window_manager_add_managed_window(wm, &a, &left));
+    assert(!window_manager_find_managed_window(wm, &a));
+    assert(view_add_window_node(&left, &a));
+    assert(window_manager_add_managed_window(wm, &a, &left));
+    assert(view_add_window_node(&left, &b));
+    assert(window_manager_add_managed_window(wm, &b, &left));
+    assert(view_add_window_node(&right, &c));
+    assert(window_manager_add_managed_window(wm, &c, &right));
+    check_tree(true);
+
+    left.insertion_point = b.id;
+    view_find_window_node(&left, b.id)->insert_dir = STACK;
+    assert(window_manager_warp_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);
+    assert(left.insertion_point == 0 && left.root->window_count == 2);
+    check_tree(true);
+    uint32_t list[] = {a.id,b.id};
+    window_manager_check_for_windows_on_space(wm, &left, list, 2);
+    assert(window_node_is_leaf(left.root) && left.root->window_count == 2);
+    window_manager_remove_managed_window(wm, a.id);
+    check_tree(false);
+    window_manager_check_for_windows_on_space(wm, &left, list, 2);
+    assert(window_node_is_leaf(left.root) && left.root->window_count == 2);
+    check_tree(true);
+
+    left.insertion_point = b.id;
+    right.insertion_point = c.id;
+    table_remove(&wm->window, &b.id);
+    assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_INVALID_SRC_NODE);
+    assert(!moves);
+    table_add(&wm->window, &b.id, &b);
+    assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_SUCCESS);
+    assert(moves == 3 && !probes);
+    assert(left.insertion_point == c.id && right.insertion_point == a.id);
+    assert(window_manager_find_managed_window(wm, &b) == &right);
+    check_tree(true);
+
+    membership_count = 2;
+    assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(moves == 3);
+    membership_count = 1;
+    delayed = c.id;
+    assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(moves == 4 && probes == 1 && left.root->window_count == 1);
+    check_tree(true);
+    delayed = 0;
+    assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SUCCESS);
+    assert(moves == 5 && !left.root->window_count);
+    assert(window_manager_find_managed_window(wm, &c) == &right);
+    check_tree(true);
+
+    // A duplicate leaf and a map-only entry must both be detected.
+    left.root->window_list[0] = left.root->window_order[0] = a.id;
+    left.root->window_count = 1;
+    check_tree(false);
+    left.root->window_count = 0;
+    struct window_node *leaf = view_find_window_node(&right,c.id);
+    leaf->window_count = 0;
+    check_tree(false);
+    leaf->window_count = 1;
+    check_tree(true);
+
+    uint32_t orphan = 120;
+    table_add(&wm->managed_window, &orphan, &left);
+    check_tree(false);
+    table_remove(&wm->managed_window, &orphan);
+    check_tree(true);
+
+    struct window more[NODE_MAX_WINDOW_COUNT] = {0};
+    left.layout = VIEW_STACK;
+    for (unsigned i = 0; i < NODE_MAX_WINDOW_COUNT; ++i) {
+        more[i].id = 10+i;
+        locations[10+i] = left.sid;
+        table_add(&wm->window, &more[i].id, &more[i]);
+        assert(view_add_window_node(&left, &more[i]));
+        assert(window_manager_add_managed_window(wm, &more[i], &left));
+    }
+    assert(!view_add_window_node(&left, &a));
+    assert(window_manager_send_window_to_space(sm, wm, &a, left.sid, false) == WINDOW_OP_ERROR_MAX_STACK);
+    assert(moves == 5 && window_manager_find_managed_window(wm, &a) == &right);
+    check_tree(true);
+    locations[a.id] = left.sid;
+    window_manager_check_for_windows_on_space(wm, &left, &a.id, 1);
+    assert(window_manager_find_managed_window(wm, &a) == &right);
+    locations[a.id] = right.sid;
+    left.layout = VIEW_BSP;
+    left.insertion_point = more[0].id;
+    left.root->insert_dir = STACK;
+    assert(window_manager_warp_window(sm, wm, &a, &more[0]) == WINDOW_OP_ERROR_MAX_STACK);
+    assert(moves == 5 && left.insertion_point == more[0].id);
+    check_tree(true);
+    delayed = more[0].id;
+    assert(window_manager_swap_window(sm, wm, &a, &more[0]) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(moves == 5 + NODE_MAX_WINDOW_COUNT + 2 && probes == 2);
+    assert(left.insertion_point == more[0].id && left.root->window_count == NODE_MAX_WINDOW_COUNT);
+    check_tree(true);
+    view_destroy(&left);
+    view_destroy(&right);
+    table_free(&wm->managed_window);
+    table_free(&wm->window);
+    table_free(&sm->view);
+    return 0;
+}

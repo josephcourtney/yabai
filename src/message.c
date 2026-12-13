@@ -2602,6 +2602,17 @@ static void refresh_untracked_windows(FILE *rsp)
     fprintf(rsp, "queued %d previously untracked window(s)\n", queued);
 }
 
+static void message_send_window_to_space(FILE *rsp, struct window *window, uint64_t sid)
+{
+    enum window_op_error result = window_manager_send_window_to_space(&g_space_manager, &g_window_manager, window, sid, false);
+    if (result == WINDOW_OP_ERROR_SPACE_UNCONFIRMED)
+        daemon_fail(rsp, "Space membership unconfirmed, placement may be partial.\n");
+    else if (result == WINDOW_OP_ERROR_MAX_STACK)
+        daemon_fail(rsp, "destination stack is full.\n");
+    else if (result != WINDOW_OP_ERROR_SUCCESS)
+        daemon_fail(rsp, "could not place window on destination Space.\n");
+}
+
 static void handle_domain_window(FILE *rsp, struct token domain, char *message)
 {
     TIME_FUNCTION;
@@ -2716,7 +2727,7 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                 if (space_is_fullscreen(sid)) {
                     daemon_fail(rsp, "can not move window to a macOS fullscreen space!\n");
                 } else {
-                    window_manager_send_window_to_space(&g_space_manager, &g_window_manager, acting_window, sid, false);
+                    message_send_window_to_space(rsp, acting_window, sid);
                 }
             }
         } else if (token_equals(command, COMMAND_WINDOW_SPACE)) {
@@ -2725,14 +2736,16 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                 if (space_is_fullscreen(selector.sid)) {
                     daemon_fail(rsp, "can not move window to a macOS fullscreen space!\n");
                 } else {
-                    window_manager_send_window_to_space(&g_space_manager, &g_window_manager, acting_window, selector.sid, false);
+                    message_send_window_to_space(rsp, acting_window, selector.sid);
                 }
             }
         } else if (token_equals(command, COMMAND_WINDOW_SWAP)) {
             struct selector selector = parse_window_selector(rsp, &message, acting_window, false);
             if (selector.did_parse && selector.window) {
                 enum window_op_error result = window_manager_swap_window(&g_space_manager, &g_window_manager, acting_window, selector.window);
-                if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
+                if (result == WINDOW_OP_ERROR_SPACE_UNCONFIRMED) {
+                    daemon_fail(rsp, "Space membership unconfirmed after swap, placement may be partial.\n");
+                } else if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "the acting window is not within a bsp space.\n");
                 } else if (result == WINDOW_OP_ERROR_INVALID_DST_VIEW) {
                     daemon_fail(rsp, "the selected window is not within a bsp space.\n");
@@ -2750,7 +2763,9 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_window_selector(rsp, &message, acting_window, false);
             if (selector.did_parse && selector.window) {
                 enum window_op_error result = window_manager_warp_window(&g_space_manager, &g_window_manager, acting_window, selector.window);
-                if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
+                if (result == WINDOW_OP_ERROR_SPACE_UNCONFIRMED) {
+                    daemon_fail(rsp, "Space membership unconfirmed after warp, placement may be partial.\n");
+                } else if (result == WINDOW_OP_ERROR_INVALID_SRC_VIEW) {
                     daemon_fail(rsp, "the acting window is not within a bsp space.\n");
                 } else if (result == WINDOW_OP_ERROR_INVALID_DST_VIEW) {
                     daemon_fail(rsp, "the selected window is not within a bsp space.\n");
@@ -2758,6 +2773,8 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                     daemon_fail(rsp, "the acting window is not managed.\n");
                 } else if (result == WINDOW_OP_ERROR_INVALID_DST_NODE) {
                     daemon_fail(rsp, "the selected window is not managed.\n");
+                } else if (result == WINDOW_OP_ERROR_MAX_STACK) {
+                    daemon_fail(rsp, "cannot warp into a full stack.\n");
                 } else if (result == WINDOW_OP_ERROR_SAME_STACK) {
                     daemon_fail(rsp, "cannot warp a window with a window in the same stack.\n");
                 } else if (result == WINDOW_OP_ERROR_SAME_WINDOW) {
@@ -2768,8 +2785,12 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_window_selector(rsp, &message, acting_window, false);
             if (selector.did_parse && selector.window) {
                 enum window_op_error result = window_manager_stack_window(&g_space_manager, &g_window_manager, acting_window, selector.window);
-                if (result == WINDOW_OP_ERROR_INVALID_SRC_NODE) {
+                if (result == WINDOW_OP_ERROR_SPACE_UNCONFIRMED) {
+                    daemon_fail(rsp, "Space membership unconfirmed after stack, placement may be partial.\n");
+                } else if (result == WINDOW_OP_ERROR_INVALID_SRC_NODE) {
                     daemon_fail(rsp, "the acting window is not managed.\n");
+                } else if (result == WINDOW_OP_ERROR_INVALID_DST_NODE) {
+                    daemon_fail(rsp, "the selected window cannot be stacked.\n");
                 } else if (result == WINDOW_OP_ERROR_MAX_STACK) {
                     daemon_fail(rsp, "cannot stack window, max capacity of %d reached.\n", NODE_MAX_WINDOW_COUNT);
                 } else if (result == WINDOW_OP_ERROR_SAME_WINDOW) {

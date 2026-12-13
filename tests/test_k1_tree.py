@@ -1,0 +1,54 @@
+"""Exercise actual tree, table, placement, validation and diagnostic code on macOS."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS frameworks")
+def test_managed_placement(tmp_path):
+    src = Path(__file__).resolve().parents[1] / "src"
+    # In this temporary unity build, replace only the external boundaries.
+    # Fail before running if any adapter failed to match its definition.
+    adapters = {
+        "window.c": {
+            "window_space_list": "*count = membership_count; return &locations[wid];",
+            "window_space": "return locations[wid];",
+        },
+        "space.c": {"space_is_user": "return false;", "space_is_visible": "return false;"},
+        "view.c": {"view_update": "return;", "insert_feedback_show": "return;"},
+        "event_loop.c": {"space_membership_probe_schedule": "++probes;"},
+        "space_manager.c": {
+            "space_manager_move_window_to_space":
+                "++moves; if (window->id != delayed) locations[window->id] = sid;",
+        },
+        "window_manager.c": {
+            "window_manager_should_manage_window": "return true;",
+            "window_manager_purify_window": "return;",
+            "window_manager_adjust_layer": "return;",
+            "window_manager_animate_window_list": "return;",
+        },
+    }
+    manifest = (src / "manifest.m").read_text()
+    for name, replacements in adapters.items():
+        assert manifest.count(f'#include "{name}"') == 1
+        content = (src / name).read_text()
+        for function, body in replacements.items():
+            pattern = rf"(^[\w *]+\b{function}\([^\n]*\)\n\{{).*?^\}}"
+            content, count = re.subn(pattern, rf"\1 {body} }}", content, flags=re.M | re.S)
+            assert count == 1, function
+        (tmp_path / name).write_text(content)
+    (tmp_path / "manifest.m").write_text(manifest)
+    binary = tmp_path / "placement"
+    fixture = Path(__file__).parent / "native" / "k1_tree.m"
+    subprocess.run([
+        "clang", "-DTESTS", "-DPROFILE=1", "-I", str(tmp_path), "-I", str(src),
+        "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+        str(fixture), "-o", str(binary),
+        "-F/System/Library/PrivateFrameworks", "-framework", "Carbon",
+        "-framework", "Cocoa", "-framework", "CoreServices", "-framework",
+        "CoreVideo", "-framework", "SkyLight",
+    ], check=True, timeout=90)
+    subprocess.run([binary], check=True, timeout=20)

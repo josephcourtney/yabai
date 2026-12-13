@@ -176,25 +176,8 @@ void mouse_drop_action_stack(struct window_manager *wm, struct view *src_view, s
 
 void mouse_drop_action_swap(struct window_manager *wm, struct view *src_view, struct window_node *src_node, struct window *src_window, struct view *dst_view, struct window_node *dst_node, struct window *dst_window)
 {
-    if (window_node_contains_window(src_node, src_view->insertion_point)) {
-        src_view->insertion_point = dst_window->id;
-    } else if (window_node_contains_window(dst_node, dst_view->insertion_point)) {
-        dst_view->insertion_point = src_window->id;
-    }
-
-    window_node_swap_window_list(src_node, dst_node);
-
-    if (src_view->sid != dst_view->sid) {
-        for (int i = 0; i < src_node->window_count; ++i) {
-            window_manager_remove_managed_window(wm, src_node->window_list[i]);
-            window_manager_add_managed_window(wm, window_manager_find_window(wm, src_node->window_list[i]), src_view);
-        }
-
-        for (int i = 0; i < dst_node->window_count; ++i) {
-            window_manager_remove_managed_window(wm, dst_node->window_list[i]);
-            window_manager_add_managed_window(wm, window_manager_find_window(wm, dst_node->window_list[i]), dst_view);
-        }
-    }
+    if (!managed_stack_valid(wm, src_view, src_node) || !managed_stack_valid(wm, dst_view, dst_node)) return;
+    managed_stack_swap(wm, src_view, src_node, src_window->id, dst_view, dst_node, dst_window->id);
 
     struct window_capture *window_list = NULL;
     window_node_capture_windows(src_node, &window_list);
@@ -204,6 +187,12 @@ void mouse_drop_action_swap(struct window_manager *wm, struct view *src_view, st
 
 void mouse_drop_action_warp(struct window_manager *wm, struct view *src_view, struct window_node *src_node, struct window *src_window, struct view *dst_view, struct window_node *dst_node, struct window *dst_window, enum window_node_split split, enum window_node_child child)
 {
+    if (!managed_stack_valid(wm, src_view, src_node) || !managed_stack_valid(wm, dst_view, dst_node)) return;
+    if ((dst_view->layout == VIEW_STACK || dst_node->insert_dir == STACK) &&
+        !view_stack_has_room(dst_node, src_window->id)) {
+        window_node_flush(src_node);
+        return;
+    }
     if ((src_node->parent && dst_node->parent) &&
         (src_node->parent == dst_node->parent) &&
         (src_node->window_count == 1)) {
@@ -241,7 +230,8 @@ void mouse_drop_action_warp(struct window_manager *wm, struct view *src_view, st
 
 void mouse_drop_no_target(struct space_manager *sm, struct window_manager *wm, struct view *src_view, struct view *dst_view, struct window *window, struct window_node *node)
 {
-    if (src_view->sid == dst_view->sid) {
+    if (src_view->sid == dst_view->sid || !dst_view->sid ||
+        (dst_view->layout == VIEW_STACK && !view_stack_has_room(dst_view->root, window->id))) {
         window_node_flush(node);
     } else {
         space_manager_untile_window(src_view, window);

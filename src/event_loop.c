@@ -897,9 +897,12 @@ static EVENT_HANDLER(APPLICATION_VISIBLE)
             // This is necessary to make sure that we do not call the AX API for each modification to the tree.
             //
 
+            if (!view_add_window_node_with_insertion_point(view, window, prev_window_id) ||
+                !window_manager_add_managed_window(&g_window_manager, window, view)) {
+                debug("unhide: failed to insert window %u on Space %llu\n", window->id, view->sid);
+                continue;
+            }
             window_manager_adjust_layer(window, LAYER_BELOW);
-            view_add_window_node_with_insertion_point(view, window, prev_window_id);
-            window_manager_add_managed_window(&g_window_manager, window, view);
 
             view_set_flag(view, VIEW_IS_DIRTY);
             view_list[view_count++] = view;
@@ -1058,9 +1061,7 @@ static bool qualification_recovery_scope(struct application *app,struct space_la
 }
 static bool qualification_window_in_space(uint32_t id,uint64_t sid)
 {
-    int count=0;
-    uint64_t *spaces=window_space_list(id,&count);
-    return spaces && count==1 && spaces[0]==sid;
+    return space_manager_confirm_window_on_space(sid,id);
 }
 static bool qualification_recovery_matches(struct application *app,uint32_t id,uint64_t now,bool suppressing)
 {
@@ -1562,7 +1563,7 @@ static EVENT_HANDLER(WINDOW_RESIZED)
             struct view *view = window_manager_find_managed_window(&g_window_manager, window);
             if (!view) {
                 view = space_manager_tile_window_on_space(&g_space_manager, window, sid);
-                window_manager_add_managed_window(&g_window_manager, window, view);
+                if (!window_manager_add_managed_window(&g_window_manager, window, view)) view = NULL;
             }
 
             if (view && view->layout != VIEW_FLOAT) {
@@ -1694,7 +1695,8 @@ static EVENT_HANDLER(WINDOW_DEMINIMIZED)
             struct window *last_window = window_manager_find_window(&g_window_manager, g_window_manager.last_window_id);
             uint32_t insertion_point = last_window && last_window->application->pid != window->application->pid ? last_window->id : 0;
             struct view *view = space_manager_tile_window_on_space_with_insertion_point(&g_space_manager, window, sid, insertion_point);
-            window_manager_add_managed_window(&g_window_manager, window, view);
+            if (view && view->layout != VIEW_FLOAT && !window_manager_add_managed_window(&g_window_manager, window, view))
+                debug("deminimize: failed to insert window %u on Space %llu\n", window->id, sid);
         }
     } else {
         debug("%s: window %s %d is deminimized on inactive space\n", __FUNCTION__, window->application->name, window->id);

@@ -45,6 +45,38 @@ static int diag_capture_node(struct diag_snapshot *s,const struct window_node *n
     r->right=diag_capture_node(s,n->right,n,idx,sid,depth+1);
     return idx;
 }
+// Independent of placement helpers. Hash immutable rows so a duplicate
+// across leaves cannot hide a missing leaf by preserving total cardinality.
+// Skip negative conclusions on incomplete snapshots.
+static void diag_check_managed(struct diag_snapshot *s, unsigned mapped)
+{
+    if (s->truncated) return;
+    if (mapped != (unsigned)g_window_manager.managed_window.count) ++s->violations;
+    uint16_t index[2 * DIAG_WINDOW_CAP] = {0};
+    bool seen[DIAG_WINDOW_CAP] = {0};
+    for (unsigned i = 0; i < s->windows; ++i) {
+        unsigned slot = s->w[i].id % array_count(index);
+        while (index[slot]) slot = (slot + 1) % array_count(index);
+        index[slot] = i + 1;
+    }
+    for (unsigned i = 0; i < s->nodes; ++i) {
+        const struct diag_node_row *node = &s->n[i];
+        if (node->count > NODE_MAX_WINDOW_COUNT) continue;
+        for (int j = 0; j < node->count; ++j) {
+            uint32_t id = node->ids[j];
+            unsigned slot = id % array_count(index);
+            while (index[slot] && s->w[index[slot]-1].id != id)
+                slot = (slot + 1) % array_count(index);
+            if (!index[slot]) { ++s->violations; continue; }
+            unsigned k = index[slot] - 1;
+            if (seen[k] || !node->sid || s->w[k].sid != node->sid) ++s->violations;
+            seen[k] = true;
+        }
+    }
+    for (unsigned i = 0; i < s->windows; ++i)
+        if (s->w[i].sid && !seen[i]) ++s->violations;
+}
+
 static void diag_capture(struct diag_snapshot *s)
 {
     memset(s,0,sizeof *s);
@@ -52,11 +84,32 @@ static void diag_capture(struct diag_snapshot *s)
     s->focused=g_window_manager.focused_window_id; s->active_space=g_space_manager.current_space_id;
     s->gesture=g_mouse_state.current_action!=MOUSE_MODE_NONE || g_mouse_state.preview_resize_active;
     s->mission_control=g_mission_control_mode!=0;
+    struct view *live_views[DIAG_VIEW_CAP];
+    unsigned mapped = 0;
+    table_for (struct view *v,g_space_manager.view,{
+        if(s->views>=DIAG_VIEW_CAP) { s->truncated=true; break; }
+        live_views[s->views] = v;
+        struct diag_view_row *row=&s->v[s->views++];
+        *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags,
+            .padding={v->top_padding,v->right_padding,v->bottom_padding,v->left_padding},.gap=v->window_gap});
+        if(v->root) row->root=diag_capture_node(s,v->root,NULL,-1,v->sid,0);
+    })
     table_for (struct window *w,g_window_manager.window,{
         if(s->windows>=DIAG_WINDOW_CAP) { s->truncated=true; break; }
         struct view *v=table_find(&g_window_manager.managed_window,&w->id);
+        uint64_t sid = 0;
+        if (v) {
+            ++mapped;
+            // Never dereference a map value until it matches a live view.
+            for (unsigned j = 0; j < s->views; ++j) {
+                if (live_views[j] != v) continue;
+                if (s->v[j].layout != VIEW_FLOAT) sid = s->v[j].sid;
+                break;
+            }
+            if (!sid && !s->truncated) ++s->violations;
+        }
         s->w[s->windows++]=((struct diag_window_row){.id=w->id,.generation=w->event_token,
-            .sid=v?v->sid:0,.pid=w->application?w->application->pid:0,
+            .sid=sid,.pid=w->application?w->application->pid:0,
             .application_generation=w->application?w->application->reconcile_generation:0,
             .observer_async=w->application && w->application->observer_async,
             .creation_path=w->creation_path,
@@ -65,13 +118,7 @@ static void diag_capture(struct diag_snapshot *s)
             .float_revision=w->float_revision,.eligible=w->is_eligible,.frame=w->frame,.live_request=w->live_resize_has_request,
             .requested=w->live_resize_target_frame,.minimum=w->live_resize_minimum,.effect=w->layout_effect});
     })
-    table_for (struct view *v,g_space_manager.view,{
-        if(s->views>=DIAG_VIEW_CAP) { s->truncated=true; break; }
-        struct diag_view_row *row=&s->v[s->views++];
-        *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags,
-            .padding={v->top_padding,v->right_padding,v->bottom_padding,v->left_padding},.gap=v->window_gap});
-        if(v->root) row->root=diag_capture_node(s,v->root,NULL,-1,v->sid,0);
-    })
+    diag_check_managed(s, mapped);
     for(unsigned i=0;i<s->nodes;++i) if(diag_seen[i]->zoom) {
         s->n[i].zoom=-2;
         for(unsigned j=0;j<s->nodes;++j) if(diag_seen[i]->zoom==diag_seen[j]) { s->n[i].zoom=(int)j; break; }

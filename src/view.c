@@ -612,6 +612,7 @@ bool window_node_flush_direct(struct window_node *node)
 
 bool window_node_contains_window(struct window_node *node, uint32_t window_id)
 {
+    if (!node || node->window_count > NODE_MAX_WINDOW_COUNT) return false;
     for (int i = 0; i < node->window_count; ++i) {
         if (node->window_list[i] == window_id) return true;
     }
@@ -888,6 +889,7 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
         return NULL;
     }
 
+    if (view->insertion_point == window->id) view->insertion_point = 0;
     struct window_node *parent = node->parent;
     struct window_node *child  = window_node_is_right_child(node)
                                ? parent->left
@@ -1001,6 +1003,12 @@ bool view_stack_window_node(struct window_node *node, struct window *window)
 
 struct window_node *view_add_window_node_with_insertion_point(struct view *view, struct window *window, uint32_t insertion_point)
 {
+    if (!view || !view->root || !window || !window->id || view->layout == VIEW_FLOAT) return NULL;
+    // Validation may rediscover an existing leaf whose registration was lost.
+    // Reuse it without consuming the pending insertion or splitting again.
+    struct window_node *existing = view_find_window_node(view, window->id);
+    if (existing) return existing;
+
     if (!window_node_is_occupied(view->root) &&
         window_node_is_leaf(view->root)) {
         view->root->window_list[0] = window->id;
@@ -1021,6 +1029,8 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,
             view->insertion_point = prev_insertion_point;
 
             if (leaf) {
+                if (window_node_contains_window(leaf, view->insertion_point))
+                    view->insertion_point = 0;
                 bool do_stack = leaf->insert_dir == STACK && view_stack_has_room(leaf, window->id);
 
                 leaf->insert_dir = 0;
@@ -1042,6 +1052,7 @@ struct window_node *view_add_window_node_with_insertion_point(struct view *view,
             if (!leaf) leaf = view_find_min_depth_leaf_node(view->root);
         }
 
+        if (!leaf || leaf->window_count < 1 || leaf->window_count > NODE_MAX_WINDOW_COUNT) return NULL;
         window_node_split(view, leaf, window);
 
         if (view->auto_balance != SPLIT_NONE) {
