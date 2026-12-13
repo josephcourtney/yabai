@@ -296,6 +296,9 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert 'isEqualToString:command' in menu
     assert menu.count("AXUIElementPerformAction(")==1
     assert tab.count('fixture_file_command(pid,app,wid,@"New Tab")')==1
+    refused=tab.split("initial semantic tab selection unavailable",1)[1].split("return false;",1)[0]
+    assert 'before?"returned":"failed"' in refused
+    assert 'if(!interrupted&&front(pid)&&focused(app)==wid) log_chrome(app,win,pid,wid,"BEFORE");' in refused
     assert "observed&&observed!=wid" in tab and "i<12" in tab
     assert "ok=new_tab_menu(pid,app,win,wid," in c
     assert "tabs.count==old_tabs.count+1" in tab

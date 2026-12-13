@@ -348,7 +348,16 @@ class Session:
             raise Refused("target Space focus/visibility/label/layout changed")
         _,bounds,_,visible=self.desktop()
         pid=self.fixture.p.pid if self.fixture else -1
-        if any(w["pid"]!=pid or not inside(bounds,w["frame"]) for w in visible):
+        blocked=[w for w in visible if w["pid"]!=pid or not inside(bounds,w["frame"])]
+        if blocked:
+            # Cleanup can remove the evidence. Retain the original CG read
+            # without titles or pixels, separately from the later inventory.
+            self.report.setdefault("scope_refusal",{
+                "time_ns":time.monotonic_ns(),"space_id":s["id"],"bounds":bounds,
+                "fixture_pid":pid,"blocked_count":len(blocked),
+                "windows":[{"id":w["id"],"pid":w["pid"],"frame":w["frame"],
+                            "foreign":w["pid"]!=pid,"outside":not inside(bounds,w["frame"])}
+                           for w in blocked[:64]]})
             raise Refused("foreign or out-of-display ordinary window")
         tracked=scope(s,self.query("query","--windows"),pid)
         if empty and (tracked or visible):

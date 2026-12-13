@@ -165,3 +165,26 @@ def test_hold_spans_completed_observations(monkeypatch):
     assert completed[-1] - completed[0] >= 6
     assert result["samples"] == len(completed)
     assert result["span_seconds"] == pytest.approx(completed[-1] - completed[0])
+
+
+def test_guard_retains_first_bounded_obstruction_without_titles():
+    from types import SimpleNamespace
+    from qualify_float_recovery import Session
+
+    visible = [{"id":1, "pid":7, "frame":[0,0,100,100]},
+               {"id":2, "pid":7, "frame":[-1,0,100,100]}]
+    visible.extend({"id":i, "pid":8, "frame":[0,0,1,1], "title":"private"} for i in range(3,80))
+    session = SimpleNamespace(identity=lambda:None, expected_label="abc", report={},
+        space=lambda:{"id":3, "is-visible":True, "has-focus":True, "label":"abc", "type":"bsp"},
+        desktop=lambda:(None,[0,0,100,100],None,visible), fixture=SimpleNamespace(p=SimpleNamespace(pid=7)))
+    with pytest.raises(Refused, match="foreign or out-of-display"):
+        Session.guard(session)
+    record = session.report["scope_refusal"]
+    assert record["blocked_count"] == 78 and len(record["windows"]) == 64
+    assert record["windows"][0]["outside"] and not record["windows"][0]["foreign"]
+    assert record["windows"][1]["foreign"] and not record["windows"][1]["outside"]
+    assert "private" not in str(record)
+    visible.pop(1)
+    with pytest.raises(Refused):
+        Session.guard(session)
+    assert session.report["scope_refusal"]["windows"][0]["id"] == 2

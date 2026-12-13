@@ -535,7 +535,10 @@ static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_
     NSDictionary *before=selected_tabs(win,ui_now()+3000000000ULL);
     NSArray *old_tabs=before[@"tabs"],*old_selected=before[@"selected"];
     if(!before||old_selected.count!=1||!front(pid)||focused(app)!=wid) {
-        fprintf(stderr,"new-tab: initial semantic tab selection unavailable count=%lu\n",(unsigned long)old_selected.count); return false;
+        fprintf(stderr,"new-tab: initial semantic tab selection unavailable traversal=%s tabs=%lu count=%lu\n",
+                before?"returned":"failed",(unsigned long)old_tabs.count,(unsigned long)old_selected.count);
+        if(!interrupted&&front(pid)&&focused(app)==wid) log_chrome(app,win,pid,wid,"BEFORE");
+        return false;
     }
     id previous=old_selected[0], prior=attr(app,kAXFocusedUIElementAttribute);
     NSMutableArray *titles=[NSMutableArray array];
