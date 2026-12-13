@@ -1,0 +1,126 @@
+#include <assert.h>
+unsigned char __src_osax_payload[1], __src_osax_loader[1];
+unsigned int __src_osax_payload_len, __src_osax_loader_len;
+#include "manifest.m"
+
+static struct event_queue_item take(enum event_type type)
+{
+    struct event_queue_item event;
+    assert(event_queue_pop(&g_event_loop.queue, &event));
+    assert(event.type == type);
+    return event;
+}
+
+static void followups(uint32_t generation)
+{
+    for (int i = 1; i <= 3; ++i) {
+        struct event_queue_item event = take(MISSION_CONTROL_RECONCILE);
+        assert((uintptr_t)event.context == generation && event.param1 == i);
+        EVENT_HANDLER_MISSION_CONTROL_RECONCILE(event.context, event.param1);
+    }
+}
+
+int main(void)
+{
+    assert(event_queue_init(&g_event_loop.queue, g_event_loop.slots, EVENT_QUEUE_CAPACITY));
+    g_event_loop.semaphore = dispatch_semaphore_create(0);
+    g_window_manager.menubar_opacity = 1.0f;
+    table_init(&g_space_manager.view, 8, hash_view, compare_view);
+    void *a = (void *)UINT64_C(0x100000011);
+    void *b = (void *)UINT64_C(0x200000011);
+    void *ax = (void *)7;
+    g_mission_control_observer.generation = (uintptr_t)ax;
+    g_mission_control_observer.is_observing = true;
+
+    test_space_type = 3;
+    test_space_name = CFSTR("SpacesBarWindowController");
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    assert(!test_names); // not Golden Gate
+    _workspace_is_macos_version_goldengate = true;
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    assert(!test_enter); // no exit subscription
+    mission_control_destroy_subscribed = true;
+    test_space_name = NULL;
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    test_space_name = CFSTR("SpacesBarWindowControllerOther");
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    assert(!test_enter && !test_creates && !test_destroys);
+
+    // AX first, duplicate signal, two temporary Spaces sharing low bits.
+    mission_control_notification_handler(NULL, NULL, kAXExposeShowAllWindows, ax);
+    struct event_queue_item show = take(MISSION_CONTROL_SHOW_ALL_WINDOWS);
+    assert(show.context == ax);
+    EVENT_HANDLER_MISSION_CONTROL_SHOW_ALL_WINDOWS(show.context, 0);
+    test_space_name = CFSTR("SpacesBarWindowController");
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_SLS_SPACE_CREATED(b, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    assert(test_enter == 1 && !test_exit && g_mission_control_reconcile_generation == 1);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(b, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(b, 0);
+    assert(test_exit == 1 && test_immediate == 1 && g_mission_control_reconcile_generation == 2);
+    assert(mission_control_space_known((uintptr_t)a) && mission_control_space_known((uintptr_t)b));
+    assert(!test_creates && !test_destroys && !mission_control_is_active());
+
+    // SLS first. Stale probes and stale observer exits cannot terminate it.
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_MISSION_CONTROL_SHOW_ALL_WINDOWS(ax, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT((void *)6, 0);
+    followups(2);
+    assert(!test_followup && test_enter == 2 && mission_control_is_active());
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    followups(4);
+    assert(test_immediate == 2 && test_followup == 3 && test_exit == 2);
+
+    // Ordinary reuse follows normal view lifetime, including destruction.
+    test_space_type = 0;
+    struct view *normal = calloc(1, sizeof(*normal));
+    normal->sid = (uintptr_t)a;
+    table_add(&g_space_manager.view, &normal->sid, normal);
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    assert(test_creates == 1 && test_destroys == 1 && !g_space_manager.view.count);
+    assert(!mission_control_space_known((uintptr_t)a));
+
+    // AX-only desktop/front modes have no Space reconciliation.
+    EVENT_HANDLER_MISSION_CONTROL_SHOW_DESKTOP((void *)6, 0);
+    assert(!mission_control_is_active());
+    EVENT_HANDLER_MISSION_CONTROL_SHOW_FRONT_WINDOWS(ax, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT((void *)6, 0);
+    assert(mission_control_is_active());
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    assert(test_enter == 3 && test_exit == 3 && test_immediate == 2);
+
+    // Legacy fallback. A failed CG observation must not imply an exit.
+    EVENT_HANDLER_MISSION_CONTROL_ENTER(NULL, 0);
+    EVENT_HANDLER_MISSION_CONTROL_ENTER(NULL, 0);
+    struct event_queue_item poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
+    test_cg_failure = true;
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    assert(test_overlay_reads == 1 && mission_control_is_active());
+    poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
+    test_cg_failure = false;
+    test_cg_visible = true;
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    assert(test_overlay_reads == 2 && mission_control_is_active());
+    poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
+    test_cg_visible = false;
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    assert(test_exit == 4 && test_overlay_reads == 3);
+    followups(8);
+    EVENT_HANDLER_MISSION_CONTROL_SHOW_DESKTOP(ax, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    assert(test_overlay_reads == 3 && mission_control_is_active());
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    assert(test_enter == 5 && test_exit == 5 && test_immediate == 3 && test_followup == 6);
+    struct event_queue_item extra;
+    assert(!event_queue_pop(&g_event_loop.queue, &extra));
+    table_free(&g_space_manager.view);
+    dispatch_release(g_event_loop.semaphore);
+    return 0;
+}

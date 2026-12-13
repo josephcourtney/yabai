@@ -3005,6 +3005,9 @@ void window_manager_correct_for_mission_control_changes(struct space_manager *sm
 
         uint64_t sid = display_space_id(did);
         for (int j = 0; j < space_count; ++j) {
+            // A just-destroyed Mission Control marker can still be present
+            // in a lagging inventory. Do not recreate it during an exit pass.
+            if (mission_control_space_known(space_list[j])) continue;
             if (space_list[j] == sid) {
                 // A space can retain its ID while moving between displays.
                 // Force recalculation of its cached display-relative frame.

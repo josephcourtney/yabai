@@ -41,6 +41,8 @@ static CONNECTION_CALLBACK(connection_handler)
 }
 #pragma clang diagnostic pop
 
+static bool mission_control_destroy_subscribed;
+
 // Startup owns registration. Only mark a successful registration, so
 // another attempted registration after failure may retry.
 static CGError connection_register_notification(uint32_t type)
@@ -49,8 +51,10 @@ static CGError connection_register_notification(uint32_t type)
     if (type >= sizeof(registered)/sizeof(registered[0])) return kCGErrorIllegalArgument;
     if (registered[type]) return kCGErrorSuccess;
     CGError err = SLSRegisterConnectionNotifyProc(g_connection, connection_handler, type, NULL);
-    if (err == kCGErrorSuccess) registered[type] = true;
-    else fprintf(stderr, "yabai: SLS notification %u registration failed (%d)\n", type, err);
+    if (err == kCGErrorSuccess) {
+        registered[type] = true;
+        if (type == 1328) mission_control_destroy_subscribed = true;
+    } else fprintf(stderr, "yabai: SLS notification %u registration failed (%d)\n", type, err);
     return err;
 }
 
@@ -75,7 +79,62 @@ static struct {
     AXUIElementRef ref;
     AXObserverRef observer_ref;
     bool is_observing;
+    uintptr_t generation;
 } g_mission_control_observer;
+
+// Owner only. Concurrent display markers share the same lifecycle. Keep
+// recently retired IDs until reuse so duplicate destroys never touch a view.
+static struct {
+    uint64_t sid;
+    bool active;
+} mission_control_spaces[32];
+
+static bool mission_control_space_known(uint64_t sid)
+{
+    if (!sid) return false;
+    for (int i = 0; i < array_count(mission_control_spaces); ++i)
+        if (mission_control_spaces[i].sid == sid) return true;
+    return false;
+}
+
+static bool mission_control_has_marker(void)
+{
+    for (int i = 0; i < array_count(mission_control_spaces); ++i)
+        if (mission_control_spaces[i].active) return true;
+    return false;
+}
+
+static bool mission_control_track_space(uint64_t sid)
+{
+    static unsigned next;
+    for (int i = 0; i < array_count(mission_control_spaces); ++i) {
+        if (mission_control_spaces[i].sid == sid) {
+            mission_control_spaces[i].active = true;
+            return true;
+        }
+    }
+    for (int i = 0; i < array_count(mission_control_spaces); ++i) {
+        unsigned slot = next++ % array_count(mission_control_spaces);
+        if (mission_control_spaces[slot].active) continue;
+        mission_control_spaces[slot].sid = sid;
+        mission_control_spaces[slot].active = true;
+        return true;
+    }
+    debug("MC_TRACE temporary Space capacity exhausted\n");
+    return false;
+}
+
+static bool mission_control_marker_name(CFStringRef name)
+{
+    return name && CFGetTypeID(name) == CFStringGetTypeID() &&
+           CFEqual(name, CFSTR("SpacesBarWindowController"));
+}
+
+static bool mission_control_current_observer(void *token)
+{
+    return g_mission_control_observer.is_observing &&
+           (uintptr_t)token == g_mission_control_observer.generation;
+}
 
 static CFStringRef kAXExposeShowAllWindows   = CFSTR("AXExposeShowAllWindows");
 static CFStringRef kAXExposeShowFrontWindows = CFSTR("AXExposeShowFrontWindows");
@@ -91,13 +150,13 @@ static OBSERVER_CALLBACK(mission_control_notification_handler)
           CFEqual(notification, kAXExposeShowFrontWindows),
           CFEqual(notification, kAXExposeShowDesktop), CFEqual(notification, kAXExposeExit));
     if (CFEqual(notification, kAXExposeShowAllWindows)) {
-        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_ALL_WINDOWS, NULL, 0);
+        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_ALL_WINDOWS, context, 0);
     } else if (CFEqual(notification, kAXExposeShowFrontWindows)) {
-        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_FRONT_WINDOWS, NULL, 0);
+        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_FRONT_WINDOWS, context, 0);
     } else if (CFEqual(notification, kAXExposeShowDesktop)) {
-        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_DESKTOP, NULL, 0);
+        event_loop_post(&g_event_loop, MISSION_CONTROL_SHOW_DESKTOP, context, 0);
     } else if (CFEqual(notification, kAXExposeExit)) {
-        event_loop_post(&g_event_loop, MISSION_CONTROL_EXIT, NULL, 0);
+        event_loop_post(&g_event_loop, MISSION_CONTROL_EXIT, context, 0);
     }
 }
 #pragma clang diagnostic pop
@@ -128,17 +187,30 @@ void mission_control_observe(void)
         return;
     }
 
+    // AX delivers the registration token verbatim. Queued notifications from
+    // the previous Dock must not affect a new observer or session.
+    if (!++g_mission_control_observer.generation) abort();
+    void *token = (void *)g_mission_control_observer.generation;
     AXError show_all = AXObserverAddNotification(g_mission_control_observer.observer_ref,
-                                                g_mission_control_observer.ref, kAXExposeShowAllWindows, NULL);
+                                                g_mission_control_observer.ref, kAXExposeShowAllWindows, token);
     AXError front = AXObserverAddNotification(g_mission_control_observer.observer_ref,
-                                             g_mission_control_observer.ref, kAXExposeShowFrontWindows, NULL);
+                                             g_mission_control_observer.ref, kAXExposeShowFrontWindows, token);
     AXError desktop = AXObserverAddNotification(g_mission_control_observer.observer_ref,
-                                               g_mission_control_observer.ref, kAXExposeShowDesktop, NULL);
+                                               g_mission_control_observer.ref, kAXExposeShowDesktop, token);
     AXError exit_status = AXObserverAddNotification(g_mission_control_observer.observer_ref,
-                                                   g_mission_control_observer.ref, kAXExposeExit, NULL);
+                                                   g_mission_control_observer.ref, kAXExposeExit, token);
     debug("MC_TRACE observer notifications all=%d front=%d desktop=%d exit=%d\n",
           show_all, front, desktop, exit_status);
 
+    if (exit_status != kAXErrorSuccess ||
+        (show_all != kAXErrorSuccess && front != kAXErrorSuccess && desktop != kAXErrorSuccess)) {
+        // Do not activate enter-only notifications with no way to exit.
+        CFRelease(g_mission_control_observer.observer_ref);
+        CFRelease(g_mission_control_observer.ref);
+        g_mission_control_observer.observer_ref = NULL;
+        g_mission_control_observer.ref = NULL;
+        return;
+    }
     g_mission_control_observer.is_observing = true;
     CFRunLoopAddSource(CFRunLoopGetMain(),
                        AXObserverGetRunLoopSource(g_mission_control_observer.observer_ref),
@@ -158,6 +230,8 @@ void mission_control_unobserve(void)
         CFRunLoopSourceInvalidate(AXObserverGetRunLoopSource(g_mission_control_observer.observer_ref));
         CFRelease(g_mission_control_observer.observer_ref);
         CFRelease(g_mission_control_observer.ref);
+        g_mission_control_observer.observer_ref = NULL;
+        g_mission_control_observer.ref = NULL;
     }
 }
 

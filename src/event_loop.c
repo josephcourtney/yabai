@@ -1961,12 +1961,47 @@ static EVENT_HANDLER(SLS_WINDOW_DESTROYED)
     EVENT_HANDLER_WINDOW_DESTROYED((void *)window->event_token, 0);
 }
 
+static void mission_control_finish(void);
+static void float_recovery_pump(void);
+
+static bool mission_control_begin(enum mission_control_mode mode)
+{
+    if (mission_control_is_active()) {
+        // A named Spaces bar can clarify an earlier AX notification.
+        // Preserve one enter signal and one generation for the whole session.
+        if (mode == MISSION_CONTROL_MODE_SHOW_ALL_WINDOWS)
+            g_mission_control_mode = mode;
+        return false;
+    }
+    ++g_mission_control_reconcile_generation;
+    g_mission_control_mode = mode;
+    mouse_abort_bsp_preview_gesture(&g_mouse_state);
+    event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void *)(uintptr_t)mode);
+    return true;
+}
+
 static EVENT_HANDLER(SLS_SPACE_CREATED)
 {
     uint64_t sid = (uint64_t)(intptr_t) context;
+    if (!sid) return;
     int type = SLSSpaceGetType(g_connection, sid);
 
+    if (type == 3 && workspace_is_macos_goldengate()) {
+        CFStringRef name = SLSSpaceCopyName(g_connection, sid);
+        bool marker = mission_control_marker_name(name);
+        if (name) CFRelease(name);
+        debug("MC_TRACE temporary Space sid=%llu marker=%d destroy_subscription=%d\n",
+              sid, marker, mission_control_destroy_subscribed);
+        if (marker && mission_control_destroy_subscribed && mission_control_track_space(sid))
+            mission_control_begin(MISSION_CONTROL_MODE_SHOW_ALL_WINDOWS);
+        return;
+    }
     if (type == 0 || type == 4) {
+        for (int i = 0; i < array_count(mission_control_spaces); ++i) {
+            if (mission_control_spaces[i].sid != sid) continue;
+            if (mission_control_spaces[i].active) return;
+            mission_control_spaces[i].sid = 0;
+        }
         debug("%s: %lld, %d\n", __FUNCTION__, sid, type);
         space_manager_find_view(&g_space_manager, sid);
         event_signal_push(SIGNAL_SPACE_CREATED, context);
@@ -1975,10 +2010,19 @@ static EVENT_HANDLER(SLS_SPACE_CREATED)
 
 static EVENT_HANDLER(SLS_SPACE_DESTROYED)
 {
-    mouse_abort_bsp_preview_gesture(&g_mouse_state);
     uint64_t sid = (uint64_t)(intptr_t) context;
+    if (!sid) return;
+    for (int i = 0; i < array_count(mission_control_spaces); ++i) {
+        if (mission_control_spaces[i].sid != sid) continue;
+        if (!mission_control_spaces[i].active) return;
+        mission_control_spaces[i].active = false;
+        debug("MC_TRACE temporary Space destroyed sid=%llu\n", sid);
+        if (!mission_control_has_marker()) mission_control_finish();
+        return;
+    }
     struct view *view = table_find(&g_space_manager.view, &sid);
     if (view) {
+        mouse_abort_bsp_preview_gesture(&g_mouse_state);
         debug("%s: %lld\n", __FUNCTION__, sid);
         space_manager_remove_label_for_space(&g_space_manager, sid);
         table_remove(&g_space_manager.view, &sid);
@@ -1994,7 +2038,7 @@ static EVENT_HANDLER(SPACE_CHANGED)
     focus_reconcile_pending=false;
     uint64_t sid=space_manager_active_space();
     uint32_t did=sid?space_display_id(sid):0;
-    if(!sid || !did || display_space_id(did)!=sid) return;
+    if(!sid || !did || mission_control_space_known(sid) || display_space_id(did)!=sid) return;
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
     if(g_display_manager.current_display_id!=did) {
         g_display_manager.last_display_id=g_display_manager.current_display_id;
@@ -2043,7 +2087,7 @@ static EVENT_HANDLER(DISPLAY_CHANGED)
     uint32_t new_did=display_manager_active_display_id();
     uint64_t new_sid=new_did?display_space_id(new_did):0;
     // Validate the pair before publishing either cached field.
-    if(!new_did || !new_sid || space_display_id(new_sid)!=new_did) return;
+    if(!new_did || !new_sid || mission_control_space_known(new_sid) || space_display_id(new_sid)!=new_did) return;
     if(g_display_manager.current_display_id==new_did && g_space_manager.current_space_id==new_sid) return;
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
     if(g_display_manager.current_display_id!=new_did) {
@@ -2591,90 +2635,59 @@ out:
 
 static EVENT_HANDLER(MISSION_CONTROL_SHOW_ALL_WINDOWS)
 {
-    debug("%s:\n", __FUNCTION__);
-    ++g_mission_control_reconcile_generation;
-    g_mission_control_mode = MISSION_CONTROL_MODE_SHOW_ALL_WINDOWS;
-    event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void*)(uintptr_t)g_mission_control_mode);
+    if (mission_control_current_observer(context))
+        mission_control_begin(MISSION_CONTROL_MODE_SHOW_ALL_WINDOWS);
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_SHOW_FRONT_WINDOWS)
 {
-    debug("%s:\n", __FUNCTION__);
-    ++g_mission_control_reconcile_generation;
-    g_mission_control_mode = MISSION_CONTROL_MODE_SHOW_FRONT_WINDOWS;
-    event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void*)(uintptr_t)g_mission_control_mode);
+    if (mission_control_current_observer(context))
+        mission_control_begin(MISSION_CONTROL_MODE_SHOW_FRONT_WINDOWS);
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_SHOW_DESKTOP)
 {
-    debug("%s:\n", __FUNCTION__);
-    ++g_mission_control_reconcile_generation;
-    g_mission_control_mode = MISSION_CONTROL_MODE_SHOW_DESKTOP;
-    event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void*)(uintptr_t)g_mission_control_mode);
+    if (mission_control_current_observer(context))
+        mission_control_begin(MISSION_CONTROL_MODE_SHOW_DESKTOP);
+}
+
+static void mission_control_schedule_exit_poll(uint32_t generation)
+{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        event_loop_post(&g_event_loop, MISSION_CONTROL_CHECK_FOR_EXIT, (void *)(uintptr_t)generation, 0);
+    });
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_ENTER)
 {
-    debug("%s:\n", __FUNCTION__);
-    ++g_mission_control_reconcile_generation;
-    g_mission_control_mode = MISSION_CONTROL_MODE_SHOW;
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.1f * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        event_loop_post(&g_event_loop, MISSION_CONTROL_CHECK_FOR_EXIT, NULL, 0);
-    });
-
-    event_signal_push(SIGNAL_MISSION_CONTROL_ENTER, (void*)(uintptr_t)g_mission_control_mode);
+    if (mission_control_begin(MISSION_CONTROL_MODE_SHOW))
+        mission_control_schedule_exit_poll(g_mission_control_reconcile_generation);
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_CHECK_FOR_EXIT)
 {
-    debug("MC_TRACE exit_poll active=%d mode=%d\n", mission_control_is_active(), g_mission_control_mode);
-    if (!mission_control_is_active()) return;
-
-    CFArrayRef window_list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0);
-    int window_count = CFArrayGetCount(window_list);
-    bool found = false;
-
-    for (int i = 0; i < window_count; ++i) {
-        CFDictionaryRef dictionary = CFArrayGetValueAtIndex(window_list, i);
-
-        CFStringRef name = CFDictionaryGetValue(dictionary, kCGWindowName);
-        if (name) continue;
-
-        CFStringRef owner = CFDictionaryGetValue(dictionary, kCGWindowOwnerName);
-        if (!owner) continue;
-
-        CFNumberRef layer_ref = CFDictionaryGetValue(dictionary, kCGWindowLayer);
-        if (!layer_ref) continue;
-
-        uint64_t layer = 0;
-        CFNumberGetValue(layer_ref, CFNumberGetType(layer_ref), &layer);
-        if (layer != 18) continue;
-
-        if (CFEqual(CFSTR("Dock"), owner)) {
-            found = true;
-            break;
-        }
-    }
-
-    debug("MC_TRACE exit_poll dock_layer18=%d window_count=%d\n", found, window_count);
-    if (found) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.1f * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            event_loop_post(&g_event_loop, MISSION_CONTROL_CHECK_FOR_EXIT, NULL, 0);
-        });
+    uint32_t generation = (uint32_t)(uintptr_t)context;
+    if (!mission_control_is_active() || generation != g_mission_control_reconcile_generation ||
+        mission_control_has_marker()) return;
+    // Only one legacy poll can be pending. A failed CG observation defers
+    // exit just as it defers the membership probes.
+    if (space_membership_probe_dock_overlay()) {
+        mission_control_schedule_exit_poll(generation);
     } else {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.0f), dispatch_get_main_queue(), ^{
-            event_loop_post(&g_event_loop, MISSION_CONTROL_EXIT, NULL, 0);
-        });
+        mission_control_finish();
     }
-
-    CFRelease(window_list);
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_EXIT)
 {
-    debug("%s:\n", __FUNCTION__);
+    // Once a named Space is known, an AX exit may be early or delayed from
+    // an older session. Only the last corresponding destruction closes it.
+    if (mission_control_current_observer(context) && !mission_control_has_marker())
+        mission_control_finish();
+}
 
+static void mission_control_finish(void)
+{
     // Dock can emit both an AX exit notification and a fallback poll result.
     // Do not let a duplicate exit cancel the follow-up checks.
     if (!mission_control_is_active()) {
@@ -2701,6 +2714,9 @@ static EVENT_HANDLER(MISSION_CONTROL_EXIT)
     if (reconcile_spaces) {
         mission_control_schedule_space_reconcile(generation);
     }
+    // All three sources share the exit observation, including a direct
+    // SLS destruction that never passes through an AX exit event.
+    float_recovery_pump();
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_RECONCILE)
@@ -2728,6 +2744,11 @@ static EVENT_HANDLER(DOCK_DID_RESTART)
         workspace_is_macos_sequoia() ||
         (workspace_is_macos_tahoe() || workspace_is_macos_goldengate())) {
         mission_control_unobserve();
+        // The old Dock cannot complete its lifecycle. Retire its markers and
+        // invalidate pending work without claiming a successful Space move.
+        for (int i = 0; i < array_count(mission_control_spaces); ++i)
+            mission_control_spaces[i].active = false;
+        if (mission_control_is_active()) mission_control_finish();
         mission_control_observe();
     }
 
@@ -3228,7 +3249,7 @@ static void *event_loop_run(void *context)
                 case APPLICATION_LAUNCHED: case APPLICATION_OBSERVER_RESULT:
                 case APPLICATION_VISIBLE: case WINDOW_FOCUSED: case WINDOW_MOVED:
                 case WINDOW_RESIZED: case WINDOW_DEMINIMIZED: case SLS_WINDOW_ORDERED:
-                case SPACE_CHANGED: case DISPLAY_CHANGED: case MISSION_CONTROL_EXIT:
+                case SPACE_CHANGED: case DISPLAY_CHANGED:
                 case MOUSE_UP: case WINDOW_RECONCILE: case DIAGNOSTIC_TICK:
                     float_recovery_pump(); break;
                 default: break;
