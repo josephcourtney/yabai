@@ -193,25 +193,18 @@ static inline int window_node_get_gap(struct view *view)
 
 static void area_make_pair(enum window_node_split split, int gap, float ratio, struct area *parent_area, struct area *left_area, struct area *right_area)
 {
+    *left_area = *right_area = *parent_area;
+    // Keep the original whole-point rounding without narrowing an
+    // oversized or negative padded extent to a signed integer.
+    float extent = fmaxf(0, truncf(split == SPLIT_Y ? parent_area->w : parent_area->h));
+    float used_gap = fminf(fmaxf(0,gap),extent);
+    float available = extent - used_gap;
+    float first = truncf(available * ratio + 0.5f);
     if (split == SPLIT_Y) {
-        *left_area  = *parent_area;
-        *right_area = *parent_area;
-
-        int extent = max(0, (int)parent_area->w);
-        int used_gap = min(max(0, gap), extent);
-        int available = extent - used_gap;
-        int first = (int)(available * ratio + 0.5f);
         left_area->w = first;
         right_area->w = available - first;
         right_area->x += first + used_gap;
     } else {
-        *left_area  = *parent_area;
-        *right_area = *parent_area;
-
-        int extent = max(0, (int)parent_area->h);
-        int used_gap = min(max(0, gap), extent);
-        int available = extent - used_gap;
-        int first = (int)(available * ratio + 0.5f);
         left_area->h = first;
         right_area->h = available - first;
         right_area->y += first + used_gap;
@@ -809,22 +802,15 @@ static inline bool area_is_in_direction(struct area *r1, CGPoint r1_max, struct 
 
 static inline int area_distance_in_direction(struct area *r1, CGPoint r1_max, struct area *r2, CGPoint r2_max, int direction)
 {
+    double distance;
     switch (direction) {
-    case DIR_NORTH: {
-        return r2_max.y > r1->y ? r2_max.y - r1->y : r1->y - r2_max.y;
-    } break;
-    case DIR_EAST: {
-        return r2->x < r1_max.x ? r1_max.x - r2->x : r2->x - r1_max.x;
-    } break;
-    case DIR_SOUTH: {
-        return r2->y < r1_max.y ? r1_max.y - r2->y : r2->y - r1_max.y;
-    } break;
-    case DIR_WEST: {
-        return r2_max.x > r1->x ? r2_max.x - r1->x : r1->x - r2_max.x;
-    } break;
+    case DIR_NORTH: distance = fabs(r2_max.y - r1->y); break;
+    case DIR_EAST:  distance = fabs(r2->x - r1_max.x); break;
+    case DIR_SOUTH: distance = fabs(r2->y - r1_max.y); break;
+    case DIR_WEST:  distance = fabs(r2_max.x - r1->x); break;
+    default: return INT_MAX;
     }
-
-    return INT_MAX;
+    return distance < INT_MAX ? (int)distance : INT_MAX;
 }
 
 struct window_node *view_find_window_node_in_direction(struct view *view, struct window_node *source, int direction)
@@ -1261,9 +1247,9 @@ void view_update(struct view *view)
 
     if (view_check_flag(view, VIEW_ENABLE_PADDING)) {
         view->root->area.x += view->left_padding;
-        view->root->area.w -= (view->left_padding + view->right_padding);
+        view->root->area.w -= ((double)view->left_padding + view->right_padding);
         view->root->area.y += view->top_padding;
-        view->root->area.h -= (view->top_padding + view->bottom_padding);
+        view->root->area.h -= ((double)view->top_padding + view->bottom_padding);
     }
 
     window_node_update(view, view->root);

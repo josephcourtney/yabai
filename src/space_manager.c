@@ -274,16 +274,21 @@ void space_manager_set_layout_for_space(struct space_manager *sm, uint64_t sid, 
     }
 }
 
+static bool space_relative_spacing(int current, int *delta)
+{
+    int64_t value = (int64_t)current + *delta;
+    if (value > INT_MAX) return false;
+    *delta = value <= 0 ? 0 : (int)value;
+    return true;
+}
+
 bool space_manager_set_gap_for_space(struct space_manager *sm, uint64_t sid, int type, int gap)
 {
     struct view *view = space_manager_find_view(sm, sid);
     if (view->layout == VIEW_FLOAT) return false;
 
-    if (type == TYPE_ABS) {
-        view->window_gap = gap;
-    } else if (type == TYPE_REL) {
-        view->window_gap = add_and_clamp_to_zero(view->window_gap, gap);
-    }
+    if (type == TYPE_REL && !space_relative_spacing(view->window_gap,&gap)) return false;
+    view->window_gap = gap;
 
     view_update(view);
     view_flush(view);
@@ -417,17 +422,15 @@ bool space_manager_set_padding_for_space(struct space_manager *sm, uint64_t sid,
     struct view *view = space_manager_find_view(sm, sid);
     if (view->layout == VIEW_FLOAT) return false;
 
-    if (type == TYPE_ABS) {
-        view->top_padding    = top;
-        view->bottom_padding = bottom;
-        view->left_padding   = left;
-        view->right_padding  = right;
-    } else if (type == TYPE_REL) {
-        view->top_padding    = add_and_clamp_to_zero(view->top_padding, top);
-        view->bottom_padding = add_and_clamp_to_zero(view->bottom_padding, bottom);
-        view->left_padding   = add_and_clamp_to_zero(view->left_padding, left);
-        view->right_padding  = add_and_clamp_to_zero(view->right_padding, right);
-    }
+    // Validate every edge before changing the first one.
+    if (type == TYPE_REL && (!space_relative_spacing(view->top_padding,&top) ||
+                             !space_relative_spacing(view->bottom_padding,&bottom) ||
+                             !space_relative_spacing(view->left_padding,&left) ||
+                             !space_relative_spacing(view->right_padding,&right))) return false;
+    view->top_padding = top;
+    view->bottom_padding = bottom;
+    view->left_padding = left;
+    view->right_padding = right;
 
     view_update(view);
     view_flush(view);

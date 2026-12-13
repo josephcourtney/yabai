@@ -359,7 +359,27 @@ int main(int argc, char **argv)
     assert(argc == 2 && ts_init(1024 * 1024));
     table_init(&g_window_manager.window, 8, hash_wm, compare_wm);
     table_init(&g_window_manager.managed_window, 8, hash_wm, compare_wm);
-    if (!strcmp(argv[1], "cadence")) cadence();
+    if (!strcmp(argv[1], "spacing")) {
+        setup();
+        struct space_manager *sm = &g_space_manager;
+        table_init(&sm->view,8,hash_view,compare_view);
+        table_add(&sm->view,&view.sid,&view);
+        assert(!space_manager_set_padding_for_space(sm,view.sid,TYPE_REL,1,2,3,INT_MAX));
+        assert(view.top_padding==10 && view.bottom_padding==10 && view.left_padding==10 && view.right_padding==10);
+        assert(!space_manager_set_gap_for_space(sm,view.sid,TYPE_REL,INT_MAX));
+        assert(view.window_gap==10 && !writes && !animations);
+        assert(space_manager_set_gap_for_space(sm,view.sid,TYPE_REL,INT_MIN));
+        assert(view.window_gap==0);
+        assert(space_manager_set_padding_for_space(sm,view.sid,TYPE_REL,INT_MIN,2,3,-1));
+        assert(view.top_padding==0 && view.bottom_padding==12 && view.left_padding==13 && view.right_padding==9);
+        view.left_padding = view.right_padding = INT_MAX;
+        view.top_padding = view.bottom_padding = INT_MIN;
+        view_update(&view);
+        assert(isfinite(root.area.h) && (double)root.area.h>INT32_MAX && left.area.w==0);
+        assert(area_distance_in_direction(&upper.area,area_max_point(upper.area),
+                                          &right.area,CGPointMake(0,1e20),DIR_NORTH)==INT_MAX);
+        table_free(&sm->view);
+    } else if (!strcmp(argv[1], "cadence")) cadence();
     else if (!strcmp(argv[1], "restart")) restart();
     else if (!strcmp(argv[1], "mission")) mission();
     else if (!strcmp(argv[1], "resize")) resize();

@@ -90,7 +90,7 @@ static CGPoint sample;
         "-framework", "Cocoa", "-framework", "CoreServices", "-framework",
         "CoreVideo", "-framework", "SkyLight",
     ], check=True, timeout=90)
-    for mode in ["cadence", "restart", "mission", "resize", "preview", "transfer",
+    for mode in ["spacing", "cadence", "restart", "mission", "resize", "preview", "transfer",
                  "release-live", "release-preview", "release-classic", "release-floating", "release-guards",
                  "release-classic-guards"]:
         subprocess.run([binary, mode], check=True, timeout=20)

@@ -140,8 +140,8 @@ CGRect display_bounds_constrained(uint32_t did, bool ignore_external_bar)
     if (display_manager_menu_bar_hidden()) {
         int notch_height = workspace_display_notch_height(did);
         if (notch_height > effective_ext_top_padding) {
-             frame.origin.y    += (notch_height - effective_ext_top_padding);
-             frame.size.height -= (notch_height - effective_ext_top_padding);
+             frame.origin.y    += ((double)notch_height - effective_ext_top_padding);
+             frame.size.height -= ((double)notch_height - effective_ext_top_padding);
         }
     } else {
         CGRect menu = display_manager_menu_bar_rect(did);

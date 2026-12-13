@@ -2223,9 +2223,9 @@ enum window_op_error window_manager_warp_window(struct space_manager *sm, struct
             struct area cf, cs;
             area_make_pair(window_node_get_split(b_view, b_node), window_node_get_gap(b_view), window_node_get_ratio(b_node), &b_node->area, &cf, &cs);
 
-            CGPoint ca = { (int)(0.5f + a_node->area.x + a_node->area.w / 2.0f), (int)(0.5f + a_node->area.y + a_node->area.h / 2.0f) };
-            float dcf = powf((ca.x - (int)(0.5f + cf.x + cf.w / 2.0f)), 2.0f) + powf((ca.y - (int)(0.5f + cf.y + cf.h / 2.0f)), 2.0f);
-            float dcs = powf((ca.x - (int)(0.5f + cs.x + cs.w / 2.0f)), 2.0f) + powf((ca.y - (int)(0.5f + cs.y + cs.h / 2.0f)), 2.0f);
+            CGPoint ca = { truncf(0.5f + a_node->area.x + a_node->area.w / 2.0f), truncf(0.5f + a_node->area.y + a_node->area.h / 2.0f) };
+            float dcf = powf((ca.x - truncf(0.5f + cf.x + cf.w / 2.0f)), 2.0f) + powf((ca.y - truncf(0.5f + cf.y + cf.h / 2.0f)), 2.0f);
+            float dcs = powf((ca.x - truncf(0.5f + cs.x + cs.w / 2.0f)), 2.0f) + powf((ca.y - truncf(0.5f + cs.y + cs.h / 2.0f)), 2.0f);
 
             if (dcf < dcs) {
                 b_node->child = CHILD_FIRST;
@@ -2477,9 +2477,9 @@ enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct 
     if (dview) {
         if (view_check_flag(dview, VIEW_ENABLE_PADDING)) {
             bounds.origin.x    += dview->left_padding;
-            bounds.size.width  -= (dview->left_padding + dview->right_padding);
+            bounds.size.width  -= ((double)dview->left_padding + dview->right_padding);
             bounds.origin.y    += dview->top_padding;
-            bounds.size.height -= (dview->top_padding + dview->bottom_padding);
+            bounds.size.height -= ((double)dview->top_padding + dview->bottom_padding);
         }
 
         if (view_check_flag(dview, VIEW_ENABLE_GAP)) {
@@ -2777,9 +2777,9 @@ void window_manager_toggle_window_pip(struct space_manager *sm, struct window *w
     CGRect bounds = display_bounds_constrained(did, false);
     if (dview && view_check_flag(dview, VIEW_ENABLE_PADDING)) {
         bounds.origin.x    += dview->left_padding;
-        bounds.size.width  -= (dview->left_padding + dview->right_padding);
+        bounds.size.width  -= ((double)dview->left_padding + dview->right_padding);
         bounds.origin.y    += dview->top_padding;
-        bounds.size.height -= (dview->top_padding + dview->bottom_padding);
+        bounds.size.height -= ((double)dview->top_padding + dview->bottom_padding);
     }
 
     scripting_addition_scale_window(window->id, bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
