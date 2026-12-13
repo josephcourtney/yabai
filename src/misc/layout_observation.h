@@ -153,7 +153,9 @@ static inline enum lg_status lg_relative_split(const struct lg_node *split,
         first.size[d]+second.size[d]!=parent.size[d]-split->gap ||
         second.origin[d]!=parent.origin[d]+first.size[d]+split->gap) return LG_INVALID;
     float available=parent.size[d]-split->gap;
-    float base=fabsf(first.size[d]-available*split->ratio)<1.0f ?
+    // The planner prefers the larger extent on a tie. Only retain
+    // fractional intent when ordinary rounding explains the partition.
+    float base=first.size[d]==roundf(available*split->ratio) ?
         split->ratio : first.size[d]/available;
     *ratio=delta ? fmaxf(0.1f,fminf(0.9f,base+delta/available)) : split->ratio;
     return LG_OK;

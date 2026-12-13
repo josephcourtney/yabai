@@ -65,6 +65,23 @@ int main(void)
     assert(candidate==0.1f);
     assert(lg_relative_split(next+2,frames[2],frames[0],frames[1],51,51,INT32_MAX,&candidate)==LG_OK);
     assert(candidate==0.9f);
+    // A constraint can change the nearest integer by less than a point.
+    rows[1].axis[0].lower.value=51;
+    next[2].ratio=0.5025f;
+    assert(lg_plan_observed(proposed,e,limits,&work,frames)==LG_OK);
+    assert(frames[0].size[0]==51);
+    assert(lg_relative_split(next+2,frames[2],frames[0],frames[1],51,51,0,&candidate)==LG_OK);
+    assert(candidate==next[2].ratio);
+    assert(lg_relative_split(next+2,frames[2],frames[0],frames[1],51,51,1,&candidate)==LG_OK);
+    next[2].ratio=candidate;
+    assert(lg_plan_observed(proposed,e,limits,&work,frames)==LG_OK);
+    assert(frames[0].size[0]==52);
+    // With ordinary nearest rounding, keep the fractional intent.
+    next[2].ratio=0.5075f;
+    assert(lg_plan_observed(proposed,e,limits,&work,frames)==LG_OK);
+    assert(frames[0].size[0]==51);
+    assert(lg_relative_split(next+2,frames[2],frames[0],frames[1],51,51,1,&candidate)==LG_OK);
+    assert(candidate==next[2].ratio+0.01f);
     rows[1].axis[0]=(struct lg_axis_report){.fixed=true,.fixed_extent=43};
     check(LG_OK);
     assert(frames[0].size[0]==43);
