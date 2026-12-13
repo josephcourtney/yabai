@@ -458,16 +458,59 @@ out:
 void display_manager_set_active_display_id(uint32_t did)
 {
     CFStringRef uuid = display_uuid(did);
+    if (!uuid) return;
     SLSSetActiveMenuBarDisplayIdentifier(g_connection, uuid, uuid);
     CFRelease(uuid);
+}
+
+// Preserve WindowServer rank among eligible windows. An overlay on several
+// Spaces can otherwise activate its application's window on another Space.
+// A failed inventory or unknown membership cannot justify the empty fallback.
+static bool display_manager_focus_target(uint64_t sid, struct window **target)
+{
+    uint32_t *ids;
+    int count;
+    *target = NULL;
+    if (!space_window_inventory(sid, &ids, &count)) {
+        debug("display focus: incomplete inventory sid=%llu\n", (unsigned long long)sid);
+        return false;
+    }
+    bool complete = true;
+    int probes = 0;
+    for (int i = 0; i < count; ++i) {
+        struct window *window = window_manager_find_window(&g_window_manager, ids[i]);
+        if (!window || !window->is_eligible || window->application->is_hidden ||
+            window_check_flag(window, WINDOW_MINIMIZE) || window_check_flag(window, WINDOW_STICKY)) continue;
+        if (__atomic_load_n(&window->id_ptr, __ATOMIC_ACQUIRE) != &window->id) continue;
+        // Bound synchronous membership reads on the event owner.
+        if (++probes > 64) {
+            debug("display focus: membership budget exhausted sid=%llu\n", (unsigned long long)sid);
+            return false;
+        }
+        int memberships;
+        uint64_t *spaces = window_space_list(window->id, &memberships);
+        if (!spaces || memberships < 1) {
+            complete = false;
+            continue;
+        }
+        if (memberships != 1 || spaces[0] != sid) continue;
+        *target = window;
+        return true;
+    }
+    if (!complete) debug("display focus: unknown membership sid=%llu\n", (unsigned long long)sid);
+    return complete;
 }
 
 // Never synthesize a desktop click: on current macOS it can invoke Show Desktop.
 // A windowless destination may not be able to acquire real window focus.
 bool display_manager_focus_display(uint32_t did, uint64_t sid)
 {
-    struct window *window = window_manager_find_window_on_space_by_rank_filtering_window(&g_window_manager, sid, 1, 0);
+    struct window *window;
+    if (!did || !sid || mission_control_is_active() || display_space_id(did) != sid ||
+        space_display_id(sid) != did || !display_manager_focus_target(sid, &window) ||
+        display_space_id(did) != sid) return false;
     if (window) {
+        if (__atomic_load_n(&window->id_ptr, __ATOMIC_ACQUIRE) != &window->id) return false;
         window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
         window_manager_center_mouse(&g_window_manager, window);
         display_manager_set_active_display_id(did);
@@ -477,7 +520,8 @@ bool display_manager_focus_display(uint32_t did, uint64_t sid)
     CGPoint point = display_center(did);
     CGWarpMouseCursorPosition(point);
     display_manager_set_active_display_id(did);
-    bool observed=space_manager_active_space()==sid && display_space_id(did)==sid;
+    bool observed=display_manager_active_display_id()==did &&
+                  space_manager_active_space()==sid && display_space_id(did)==sid;
     debug("display focus: windowless did=%u sid=%llu observed=%d (no desktop click)\n",
           did,(unsigned long long)sid,observed);
     return observed;
