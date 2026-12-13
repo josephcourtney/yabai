@@ -71,8 +71,8 @@ After source gates and operator isolation, record the helper digest, OS
 build and architecture. In a disposable macOS session only, use a supervised
 subprocess with an external timeout and private output to run
 `"$tmp/g1" --verify-fixture EXACT_BUILD` with the previously checked build.
-It rejects mismatched builds and arbitrary window IDs. This is the only
-mode that calls the private function. It uses two asymmetric min/max
+It rejects mismatched builds and arbitrary window IDs. Only exact-build
+fixture modes call the private function. The original mode uses two asymmetric min/max
 controls and a fixed control on its own unshown windows. It does not
 order windows front, activate the app, enumerate desktop windows or issue
 AX effects. The process has a five-second alarm. Stop after the first
@@ -104,4 +104,8 @@ The supervisor was tested against fake reports and short shell subprocesses, inc
 
 The [immediate unshown fixture](tart-qualification-2026-12-13.md) reported four zero limits. A separate timing hypothesis is that a pending AppKit update has not run. The opt-in `--after-run-loop` argument requires the exact-build `--disposable-fixture` gate. It schedules a run-loop witness and services default mode for 250 ms before taking a single observation of each owned unshown window. It checks elapsed monotonic time (at least 200 ms), window identity, visibility, style and AppKit limits. The original five-second alarm, outer timeout, output guards and stop-on-first-mismatch rule remain in force. Never use it as an automated retry. Immediate and delayed observations are distinguishable in the retained report. Neither can establish visible-window publication. The guest source copy passed 31 focused tests including delayed, early, missing and wrong-mode controls.
 
-At [9152123 on Tart](tart-qualification-2026-12-13.md#deferred-publication-and-guarded-drag-on-9152123), the witnessed delay left all four limits unpublished. Do not retry either unshown condition on that build. A visible-window trial would require a separate scoped fixture and safety review. Keep geometry consumers disconnected.
+At [9152123 on Tart](tart-qualification-2026-12-13.md#deferred-publication-and-guarded-drag-on-9152123), the witnessed delay left all four limits unpublished. Do not retry either unshown condition on that build. A visible-window trial requires the separate scope below. Keep geometry consumers disconnected.
+
+### Visible publication experiment
+
+Only in a disposable single-display login with an independently verified empty desktop, preflight and the same exact-build symbol check, use `--disposable-fixture EXACT_BUILD --after-run-loop --show-controls` in a separate session. Do not run this automatically on failure. This changes the presentation of the same three controls. Accessory activation policy must succeed. Each control ignores mouse input and is centered within the visible display and ordered front without activating the application or posting input. Its frame must remain unchanged and contained at both checks. Before showing a control the helper checks the on-screen CG list for absence of ordinary windows. It checks the sole ordinary window's PID, ID and AppKit visibility on both sides of the one-shot read. It closes its own window and requires an empty inventory before proceeding. No pixel capture or external WID selection. The supervisor requires the visibility bit and delayed run-loop timing on every successful row. Independently check cleanup after exit even on failure. This cannot establish publication for arbitrary applications.

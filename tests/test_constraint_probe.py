@@ -25,6 +25,7 @@ def test_capabilities_are_not_abi_evidence(tmp_path):
     assert data["observations"] == [] and data["os_build"]
     assert isinstance(data["symbol_present"], bool)
     for args in [[], ["--verify-fixture", "wrong-build"], ["--verify-deferred-fixture","wrong-build"],
+                 ["--verify-visible-fixture","wrong-build"], ["--verify-visible-fixture"],
                  ["--verify-deferred-fixture"], ["--wid", "42"]]:
         assert subprocess.run([probe, *args], timeout=10).returncode == 2
 

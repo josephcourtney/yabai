@@ -1,5 +1,5 @@
 // G1 ABI experiment, built separately from yabai. No arbitrary window target.
-// Only exact-build fixture modes invoke SkyLight, on unshown windows we own.
+// Only exact-build fixture modes invoke SkyLight, on windows we own.
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
 #include <float.h>
@@ -148,14 +148,50 @@ static int emit(NSDictionary *object, int status)
     return status;
 }
 
+static BOOL isolated_inventory(id list, uint32_t expected)
+{
+    if (![list isKindOfClass:NSArray.class] || ![list count] || [list count] > 4096) return NO;
+    BOOL found = NO;
+    for (id entry in list) {
+        if (![entry isKindOfClass:NSDictionary.class]) return NO;
+        NSNumber *layer = entry[(__bridge NSString *)kCGWindowLayer];
+        if (![layer isKindOfClass:NSNumber.class] ||
+            CFGetTypeID((__bridge CFTypeRef)layer) != CFNumberGetTypeID() ||
+            ![layer isEqual:@(layer.intValue)]) return NO;
+        if (![layer isEqual:@0]) continue;
+        if (!expected || found ||
+            ![entry[(__bridge NSString *)kCGWindowOwnerPID] isEqual:@(getpid())] ||
+            ![entry[(__bridge NSString *)kCGWindowNumber] isEqual:@(expected)] ||
+            ![entry[(__bridge NSString *)kCGWindowIsOnscreen] isEqual:@YES]) return NO;
+        found = YES;
+    }
+    return found == (expected != 0);
+}
+
 #ifndef G1_SYNTHETIC
-static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferred)
+// Require an empty ordinary desktop, or exactly our one visible control.
+static BOOL isolated(uint32_t expected)
+{
+    if (NSScreen.screens.count != 1) return NO;
+    id list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+        kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    return isolated_inventory(list, expected);
+}
+
+static BOOL visible_control(NSWindow *window, NSRect frame, uint32_t wid)
+{
+    return window.ignoresMouseEvents && NSEqualRects(window.frame, frame) &&
+           NSContainsRect(NSScreen.mainScreen.visibleFrame, frame) && isolated(wid);
+}
+
+static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferred, BOOL visible)
 {
     [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    if (![NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]) return NO;
     // Two distinct, asymmetric controls, then an independent fixed frame.
-    // No orderFront, activation, input, external window discovery or AX writes.
+    // No activation, input, external target or AX writes.
     for (unsigned i = 0; i < 3; ++i) {
+        if (visible && !isolated(0)) return NO;
         BOOL canResize = i != 2;
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 521, 337)
             styleMask:NSWindowStyleMaskTitled | (canResize ? NSWindowStyleMaskResizable : 0)
@@ -170,6 +206,17 @@ static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferre
             window.maxSize = hi;
         }
         NSInteger wid = window.windowNumber;
+        NSRect centered = NSZeroRect;
+        if (visible) {
+            window.ignoresMouseEvents = YES;
+            [window center];
+            centered = window.frame;
+            if (!NSContainsRect(NSScreen.mainScreen.visibleFrame, window.frame) || !isolated(0)) {
+                [window close];
+                return NO;
+            }
+            [window orderFront:nil];
+        }
         uint64_t elapsed = 0;
         if (deferred) {
             // Single read after an AppKit run-loop interval, never a retry
@@ -185,19 +232,22 @@ static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferre
             }
             elapsed = end-start;
         }
-        BOOL valid = wid > 0 && wid <= UINT32_MAX && !window.visible && wid == window.windowNumber &&
+        BOOL valid = wid > 0 && wid <= UINT32_MAX && window.visible == visible && wid == window.windowNumber &&
+            (!visible || visible_control(window, centered, (uint32_t)wid)) &&
             ((window.styleMask & NSWindowStyleMaskResizable) != 0) == canResize &&
             (!canResize || (CGSizeEqualToSize(window.minSize, lo) && CGSizeEqualToSize(window.maxSize, hi)));
         if (valid) {
             CGSize frame = window.frame.size;
             NSMutableDictionary *sample = [observe(api, (uint32_t)wid, i+1, frame, canResize, lo, hi) mutableCopy];
             sample[@"run_loop_ns"] = @(elapsed);
+            sample[@"visible"] = @(visible);
             [rows addObject:sample];
             valid = [sample[@"matches_control"] boolValue] && wid == window.windowNumber &&
-                    CGSizeEqualToSize(frame, window.frame.size) && !window.visible;
+                    CGSizeEqualToSize(frame, window.frame.size) && window.visible == visible &&
+                    (!visible || visible_control(window, centered, (uint32_t)wid));
         }
         [window close];
-        if (!valid) return NO;
+        if (!valid || (visible && !isolated(0))) return NO;
     }
     return YES;
 }
@@ -205,7 +255,8 @@ static BOOL verify_fixture(struct g1_api api, NSMutableArray *rows, BOOL deferre
 int main(int argc, char **argv)
 {
     @autoreleasepool {
-        BOOL deferred = argc == 3 && !strcmp(argv[1], "--verify-deferred-fixture");
+        BOOL visible = argc == 3 && !strcmp(argv[1], "--verify-visible-fixture");
+        BOOL deferred = visible || (argc == 3 && !strcmp(argv[1], "--verify-deferred-fixture"));
         BOOL fixture = deferred || (argc == 3 && !strcmp(argv[1], "--verify-fixture"));
         if (!fixture && !(argc == 2 && !strcmp(argv[1], "--capabilities"))) return 2;
         char build[64] = {0};
@@ -217,7 +268,7 @@ int main(int argc, char **argv)
         struct g1_api api = resolve_api();
         NSMutableArray *rows = [NSMutableArray array];
         BOOL supported = available(api);
-        BOOL matched = fixture && supported && verify_fixture(api, rows, deferred);
+        BOOL matched = fixture && supported && verify_fixture(api, rows, deferred, visible);
         NSString *state = !supported ? @"unsupported" : !fixture ? @"unverified" :
                           matched ? @"fixture_matched" : @"inconclusive";
         return emit(@{@"schema":@1, @"source":@"SLSWindowIteratorGetConstraints",

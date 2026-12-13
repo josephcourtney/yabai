@@ -25,14 +25,21 @@ def control(i,lo,hi):
 @pytest.mark.parametrize("case",["symbols","match","wrong_build","wrong_arch","unsupported","occupied",
     "late_conflict","timeout","signal","partial","failed_exit","order","false_zero","mismatch",
     "out_of_bounds","zero_frame","wrong_state","identity","nonfinite","missing_fixed",
-    "deferred","too_early","wrong_mode","missing_delay"])
+    "deferred","too_early","wrong_mode","missing_delay","visible","unshown","unexpected_visible","no_visibility"])
 def test_supervision(case):
     report = dict(os_build="26A434",architecture="arm64")
     caps = dict(report,schema=1,source="SLSWindowIteratorGetConstraints",symbol_present=True,
                 dependencies_present=True,abi="unverified",observations=[])
     rows = [control(1,[201,143],[813,541]),control(2,[243,175],[723,612]),control(3,[0,0],[0,0])]
     fixture = dict(caps,observations=rows,abi="fixture_matched")
-    deferred = case in ("deferred","too_early","missing_delay")
+    visible = case in ("visible","unshown")
+    for row in rows:
+        row["visible"]=visible
+    if case in ("unshown","unexpected_visible"):
+        rows[1]["visible"]=not visible
+    if case=="no_visibility":
+        del rows[0]["visible"]
+    deferred = visible or case in ("deferred","too_early","missing_delay")
     if deferred or case=="wrong_mode":
         for row in rows:
             row["run_loop_ns"]=250_000_000
@@ -72,6 +79,8 @@ def test_supervision(case):
             if args==("--capabilities",):
                 return caps
             mode="--verify-deferred-fixture" if deferred else "--verify-fixture"
+            if visible:
+                mode="--verify-visible-fixture"
             assert args==(mode,"26A434") and options["failure_report"]
             if case=="timeout":
                 raise subprocess.TimeoutExpired(args,7)
@@ -82,11 +91,11 @@ def test_supervision(case):
         if case=="occupied" or (case=="late_conflict" and len(calls)==2):
             raise RuntimeError
     requested = {"symbols":None,"wrong_build":"wrong"}.get(case,"26A434")
-    if case in ("match","symbols","deferred"):
-        assert g.supervise(Pin(),report,requested,check,deferred=deferred)==("fixture_matched" if requested else "symbols_only")
+    if case in ("match","symbols","deferred","visible"):
+        assert g.supervise(Pin(),report,requested,check,deferred=deferred,visible=visible)==("fixture_matched" if requested else "symbols_only")
     else:
         with pytest.raises((ValueError,RuntimeError,subprocess.SubprocessError)):
-            g.supervise(Pin(),report,requested,check,deferred=deferred)
+            g.supervise(Pin(),report,requested,check,deferred=deferred,visible=visible)
     assert len(calls)==(1 if case in ("symbols","occupied","wrong_arch","wrong_build","unsupported") else 2)
     if case=="failed_exit":
         assert report["fixture_exit"]==1 and report["fixture"]==fixture
@@ -106,3 +115,10 @@ def test_subprocess_exit_contract(tmp_path,code):
             pin.run(failure_report=True)
     else:
         assert pin.run(failure_report=True)==(code,{"schema":1})
+
+
+@pytest.mark.parametrize("args",[[],["--after-run-loop"],["--disposable-fixture","26B123"]])
+def test_visible_requires_both_gates(tmp_path,args):
+    with pytest.raises(SystemExit) as failure:
+        g.main(["--directory",str(tmp_path),"--show-controls",*args])
+    assert failure.value.code==2 and not list(tmp_path.iterdir())

@@ -58,7 +58,8 @@ def validate(reply, build, arch, fixture):
             require(fixed or lo[i] <= size[i] <= hi[i])
 
 
-def supervise(pin, report, requested, check, *, deferred=False):
+def supervise(pin, report, requested, check, *, deferred=False, visible=False):
+    require(not visible or deferred)
     require(not deferred or requested is not None)
     build,arch = report["os_build"],report["architecture"]
     report["capabilities"] = pin.run("--capabilities", timeout=7, limit=65536)
@@ -67,8 +68,11 @@ def supervise(pin, report, requested, check, *, deferred=False):
         return "symbols_only"
     require(requested == build)
     check()
-    print("G1 ready. Checking three unshown fixture windows once.", flush=True)
+    scope = "visible" if visible else "unshown"
+    print(f"G1 ready. Checking three {scope} fixture windows once.", flush=True)
     mode = "--verify-deferred-fixture" if deferred else "--verify-fixture"
+    if visible:
+        mode = "--verify-visible-fixture"
     report["fixture_mode"] = mode
     code, reply = pin.run(mode,build,timeout=7,limit=65536,failure_report=True)
     report.update(fixture_exit=code,fixture=reply)
@@ -76,6 +80,7 @@ def supervise(pin, report, requested, check, *, deferred=False):
     require(code == 0)
     validate(reply,build,arch,True)
     for row in reply["observations"]:
+        require(row.get("visible") is visible)
         elapsed = row.get("run_loop_ns")
         require(type(elapsed) is int and (200_000_000 <= elapsed < 5_000_000_000 if deferred else elapsed == 0))
     return "fixture_matched"
@@ -87,7 +92,11 @@ def main(argv=None):
     parser.add_argument("--disposable-fixture",metavar="EXACT_BUILD")
     parser.add_argument("--after-run-loop",action="store_true",
                         help="sample unshown controls once after servicing the AppKit run loop")
+    parser.add_argument("--show-controls",action="store_true",
+                        help="show one nonactivating control at a time on an empty disposable single display")
     args = parser.parse_args(argv)
+    if args.show_controls and not args.after_run_loop:
+        parser.error("--show-controls requires --after-run-loop and --disposable-fixture EXACT_BUILD")
     if args.after_run_loop and not args.disposable_fixture:
         parser.error("--after-run-loop requires --disposable-fixture EXACT_BUILD")
     if sys.platform != "darwin":
@@ -107,7 +116,8 @@ def main(argv=None):
             def check():
                 require(clean_revision()==head and fingerprint(SOURCE)==report["source_sha256"])
                 inspect_idle()
-            outcome = supervise(pin,report,args.disposable_fixture,check,deferred=args.after_run_loop)
+            outcome = supervise(pin,report,args.disposable_fixture,check,deferred=args.after_run_loop,
+                                visible=args.show_controls)
             require(clean_revision()==head and fingerprint(SOURCE)==report["source_sha256"])
             report["outcome"] = outcome
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError,KeyboardInterrupt) as exc:

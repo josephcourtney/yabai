@@ -58,6 +58,23 @@ static void constraints(CFTypeRef it, CGSize *lo, CGSize *hi, CGSize *third, CGS
 int main(void)
 {
     @autoreleasepool {
+        NSString *layer = (__bridge NSString *)kCGWindowLayer;
+        NSString *pid = (__bridge NSString *)kCGWindowOwnerPID;
+        NSDictionary *background = @{layer:@20};
+        NSDictionary *owned = @{layer:@0, pid:@(getpid()),
+            (__bridge NSString *)kCGWindowNumber:@42, (__bridge NSString *)kCGWindowIsOnscreen:@YES};
+        NSMutableDictionary *foreign = [owned mutableCopy];
+        foreign[pid] = @(getpid()+1);
+        assert(isolated_inventory(@[background], 0));
+        assert(isolated_inventory((@[background,owned]), 42));
+        assert(!isolated_inventory(@[], 0));
+        assert(!isolated_inventory(@[owned], 0));
+        assert(!isolated_inventory(@[owned], 41));
+        assert(!isolated_inventory(@[foreign], 42));
+        assert(!isolated_inventory((@[owned,owned]), 42));
+        assert(!isolated_inventory(@[@{}], 0));
+        assert(!isolated_inventory(@[@{layer:@YES}], 0));
+        assert(!isolated_inventory(@[@{layer:@0.5}], 0));
         NSMutableDictionary *cases = [NSMutableDictionary dictionary];
         for (NSString *name in @[@"positive", @"missing", @"query", @"iterator", @"duplicate",
                                 @"advance", @"wrong_id", @"guard", @"shifted", @"partial",
