@@ -1,5 +1,53 @@
 # C3 window transfer audit and acceptance plan
 
+## Ordinary single-window sends
+
+The first expanded [move fixture](../tests/native/c3_move.m) failed 25 of
+51 cases against the previous implementation. It allowed sends after losing
+the application registration and accepted local effects after a display
+change, an expired clock or invalidation during focus selection. Three
+additional failures during development exposed a destination withdrawn
+during membership readback and a destroyed or reused focus candidate.
+
+The ordinary send now uses one three-second budget from the initial source
+lookup through authorization of dependent effects. A regressed clock fails
+the check. The owner records the following evidence for this call only.
+
+- Capture the moving window pointer, event token, PID and application
+  generation. Verify both registrations, atomic liveness, WindowServer
+  ownership, managed mapping and initial leaf consistency.
+- Bind both Space IDs to their displays, table entries and view UUID
+  references. Reject retiring or replaced views, topology epoch changes
+  and Mission Control transitions. A rule can still move a window before
+  its first managed placement. An absent destination view is created
+  during tiling only after confirmation.
+- Recheck exact source membership before dispatch, including for the
+  same-Space case. Use the existing batch executor once. After focus rank
+  lookup, verify any selected candidate, exact destination membership,
+  destination validity and both endpoints before changing focus, front
+  process, layers or tree. A lost acknowledgement can succeed only with
+  positive independent evidence. Partial or refused requests stop.
+  Uncertainty after a request schedules one reconciliation probe without
+  dispatching another move.
+
+The following offline run passed 61 pytest cases. The 57 move and window
+swap scenarios use ASan and UBSan, synthetic native observations and a
+linkage check before execution. Controls include one nanosecond inside the
+deadline, expiry during late reads, lazy destination success and refusal,
+rule admission and stale same-Space requests.
+
+```
+python3 -m pytest -q tests/test_c3_move.py tests/test_k1_tree.py \
+  tests/test_space_swap.py tests/test_s01_executor.py tests/test_c1_membership.py
+```
+
+The deadline cannot interrupt native calls or roll back effects already
+underway. Separate reads still race server changes. Reuse of a display ID
+requires a visible epoch or view change to distinguish the replacement.
+An empty focus result still follows the existing Finder fallback. Later
+rule effects, independent stack, warp and window swap checks, and live Q3
+qualification remain outside this change.
+
 ## Cross-display swap follow-up
 
 The initial review below describes a historical baseline. The shared
@@ -47,7 +95,7 @@ python3 -m pytest -q tests/test_space_swap.py tests/test_k1_tree.py \
 These checks cannot make separate native reads atomic or preempt an
 already-running OS or backend call. A server-side change can still race
 the final observation. Late settlement and supersession across owner events
-remain open. Ordinary window send, stack, warp and swap paths still need
+remain open. Stack, warp and window swap paths still need
 independent incarnation and aggregate-deadline coverage. No Q3 or exact
 build acceptance is inferred.
 

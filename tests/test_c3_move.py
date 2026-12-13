@@ -24,7 +24,7 @@ def move(tmp_path_factory):
         },
         "view.c": {
             "view_update": "abort();",
-            "view_create": "abort();",
+            "view_create": "return test_new_view(sid);",
             "insert_feedback_show": "abort();",
             "insert_feedback_destroy": "assert(!node->feedback_window.id);",
             "insert_feedback_rekey": "assert(!node->feedback_window.id);",
@@ -36,7 +36,7 @@ def move(tmp_path_factory):
             "window_manager_adjust_layer": "++layers;",
             "window_manager_animate_window_list": "++animations;",
             "window_manager_focus_window_with_raise": "++focuses;",
-            "window_manager_find_window_on_space_by_rank_filtering_window": "return sibling;",
+            "window_manager_find_window_on_space_by_rank_filtering_window": "return test_focus_candidate();",
         },
     }
     for name, replacements in adapters.items():
@@ -66,6 +66,8 @@ def move(tmp_path_factory):
         "SLSSetWindowListWorkspace": "test_move",
     })
     wrap("window_manager.c", {
+        "creation_server_owner": "test_owner",
+        "diag_now": "test_now",
         "SLSSpaceSetFrontPSN": "test_front",
         "_SLPSSetFrontProcessWithOptions": "test_finder",
     })
@@ -100,6 +102,12 @@ def move(tmp_path_factory):
     "swap", "swap-first", "swap-second", "swap-regress", "swap-cleanup", "swap-missing",
     "duplicate", "fractional", "bad-readback", "lost-delayed", "swap-lost", "swap-withdrawn-first",
     "withdrawn", "swap-withdrawn",
+    "before-registration", "before-owner", "before-deadline", "before-source", "before-target",
+    "before-reused", "before-same", "before-membership", "retired", "generation", "owner",
+    "destroyed", "reused", "source-display", "target-display", "source-retired", "target-retired",
+    "source-replaced", "target-replaced", "epoch", "mission", "expired", "inside", "regressed",
+    "late-membership", "late-rank", "destroyed-rank", "rule",
+    "unmapped-rule", "lazy", "lazy-expired", "withdrawn-readback", "dead-candidate", "reused-candidate",
 ])
 def test_move(move, mode):
     subprocess.run([move, mode], check=True, timeout=10)

@@ -2448,22 +2448,135 @@ bool window_manager_close_window(struct window *window)
     return true;
 }
 
+// Owner-local witnesses only. A reconnect can reuse a numeric Space ID and
+// a retired process can leave a window ID visible through a late reply.
+struct window_send_endpoint {
+    uint64_t sid;
+    uint32_t did;
+    struct view *view;
+    CFStringRef uuid;
+};
+
+struct window_send_identity {
+    struct window *window;
+    uint32_t wid;
+    uintptr_t token;
+    pid_t pid;
+    uint64_t generation;
+};
+
+struct window_send {
+    uint64_t start, epoch;
+    uint32_t mission;
+    struct window_send_identity moving;
+    struct view *mapped;
+    struct window_send_endpoint src, dst;
+};
+
+static struct window_send_identity window_send_identify(struct window *w)
+{
+    struct window_send_identity id = {0};
+    if (w) {
+        id.window = w;
+        id.wid = w->id;
+        id.token = w->event_token;
+        if (w->application) {
+            id.pid = w->application->pid;
+            id.generation = w->application->reconcile_generation;
+        }
+    }
+    return id;
+}
+
+static bool window_send_registered(struct window_manager *wm, struct window_send_identity id)
+{
+    struct window *w = window_manager_find_window(wm,id.wid);
+    if (!w || w != id.window || w->id != id.wid || !id.token ||
+        w->event_token != id.token || !id.generation || id.pid <= 0 ||
+        __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE) != &w->id) return false;
+    struct application *app = window_manager_find_application(wm,id.pid);
+    return app && w->application == app && app->pid == id.pid &&
+           app->reconcile_generation == id.generation;
+}
+
+static bool window_send_endpoint_current(struct space_manager *sm, struct window_send_endpoint *end)
+{
+    struct view *v = table_find(&sm->view,&end->sid);
+    return v == end->view && (!v || (v->sid == end->sid && v->uuid == end->uuid &&
+                                   !v->retirement_token && v->root));
+}
+
+static bool window_send_current(struct space_manager *sm, struct window_manager *wm, struct window_send *send)
+{
+    if (!reconcile_before(diag_now(),send->start,UINT64_C(3000000000)) ||
+        diag_epoch != send->epoch || g_mission_control_reconcile_generation != send->mission ||
+        mission_control_is_active() || !window_send_endpoint_current(sm,&send->src) ||
+        !window_send_endpoint_current(sm,&send->dst)) return false;
+    return window_send_registered(wm,send->moving) &&
+           window_manager_find_managed_window(wm,send->moving.window) == send->mapped;
+}
+
+static bool window_send_confirmed(struct space_manager *sm, struct window_manager *wm,
+                                  struct window_send *send, uint64_t expected)
+{
+    return window_send_current(sm,wm,send) &&
+           creation_server_owner(send->moving.wid,send->moving.pid) &&
+           space_manager_confirm_window_on_space(expected,send->moving.wid) &&
+           space_transfer_destination_valid(send->dst.sid) &&
+           space_display_id(send->src.sid) == send->src.did &&
+           space_display_id(send->dst.sid) == send->dst.did &&
+           window_send_current(sm,wm,send);
+}
+
 enum window_op_error window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t dst_sid, bool moved_by_rule)
 {
     TIME_FUNCTION;
 
-    uint64_t src_sid = window_space(window->id);
     if (!dst_sid) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
-    if (!space_manager_confirm_window_on_space(src_sid, window->id)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-    if (src_sid == dst_sid) return WINDOW_OP_ERROR_SUCCESS;
-    struct view *destination = space_manager_find_view(sm, dst_sid);
-    bool manage = destination->layout != VIEW_FLOAT && window_manager_should_manage_window(window);
-    if (manage && destination->layout == VIEW_STACK && !view_stack_has_room(destination->root, window->id))
+    if (!window || !window->id) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
+    struct window_send send = {
+        .start=diag_now(), .epoch=diag_epoch, .mission=g_mission_control_reconcile_generation,
+        .moving=window_send_identify(window), .mapped=window_manager_find_managed_window(wm,window)
+    };
+    uint64_t src_sid = window_single_space(send.moving.wid);
+    if (!src_sid) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    struct view *source = table_find(&sm->view,&src_sid);
+    struct view *destination = table_find(&sm->view,&dst_sid);
+    send.src = (struct window_send_endpoint){.sid=src_sid,.view=source,.uuid=source ? source->uuid : NULL};
+    send.dst = (struct window_send_endpoint){.sid=dst_sid,.view=destination,.uuid=destination ? destination->uuid : NULL};
+    if (src_sid != dst_sid && destination && destination->layout == VIEW_STACK && destination->root &&
+        !view_stack_has_room(destination->root,send.moving.wid) && window_manager_should_manage_window(window))
         return WINDOW_OP_ERROR_MAX_STACK;
-    if (!managed_move_confirmed(window, dst_sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    if (!window_send_current(sm,wm,&send) ||
+        (send.mapped && (send.mapped != source || !view_find_window_node(source,send.moving.wid))) ||
+        (src_sid != dst_sid && destination && view_find_window_node(destination,send.moving.wid)))
+        return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    send.src.did = space_display_id(src_sid);
+    send.dst.did = space_display_id(dst_sid);
+    if (!send.src.did || !send.dst.did) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
-    if ((space_is_visible(src_sid) && (moved_by_rule || wm->focused_window_id == window->id))) {
-        struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, src_sid, 1, window->id);
+    // A missing destination has no occupied stack. Leave creation to the
+    // normal tiling path after confirmation, including for rule-origin sends.
+    bool manage = src_sid != dst_sid &&
+        (destination ? destination->layout != VIEW_FLOAT : sm->layout != VIEW_FLOAT && space_is_user(dst_sid)) &&
+        window_manager_should_manage_window(window);
+    if (!window_send_confirmed(sm,wm,&send,src_sid)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
+    if (src_sid == dst_sid) return WINDOW_OP_ERROR_SUCCESS;
+
+    if (!managed_batch_requested(dst_sid,&send.moving.wid,1) || !window_send_current(sm,wm,&send))
+        goto uncertain;
+    bool refocus = (moved_by_rule || wm->focused_window_id == send.moving.wid) && space_is_visible(src_sid);
+    struct window *next = refocus ?
+        window_manager_find_window_on_space_by_rank_filtering_window(wm,src_sid,1,send.moving.wid) : NULL;
+
+    // Rank lookup also crosses the native boundary. Check the final
+    // membership and all owner witnesses after it, before any effects.
+    struct window_send_identity candidate = window_send_identify(next);
+    if (next && (!window_send_registered(wm,candidate) ||
+                 !creation_server_owner(candidate.wid,candidate.pid))) goto uncertain;
+    if (!window_send_confirmed(sm,wm,&send,dst_sid) ||
+        (next && !window_send_registered(wm,candidate))) goto uncertain;
+    if (refocus) {
         if (next) {
             window_manager_focus_window_with_raise(&next->application->psn, next->id, next->ref);
         } else {
@@ -2471,10 +2584,9 @@ enum window_op_error window_manager_send_window_to_space(struct space_manager *s
         }
     }
 
-    struct view *view = window_manager_find_managed_window(wm, window);
-    if (view) {
-        space_manager_untile_window(view, window);
-        window_manager_remove_managed_window(wm, window->id);
+    if (send.mapped) {
+        space_manager_untile_window(send.mapped, window);
+        window_manager_remove_managed_window(wm, send.moving.wid);
         window_manager_purify_window(wm, window);
     }
 
@@ -2485,6 +2597,10 @@ enum window_op_error window_manager_send_window_to_space(struct space_manager *s
         if (!window_manager_add_managed_window(wm, window, placed)) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
     }
     return WINDOW_OP_ERROR_SUCCESS;
+
+uncertain:
+    space_membership_probe_schedule();
+    return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 }
 
 enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h)

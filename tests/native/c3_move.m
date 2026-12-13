@@ -11,7 +11,15 @@ static unsigned probes, layers, animations, focuses, fronts, handshakes, writes,
 static bool swap;
 static const char *mode;
 #define CASE(s) (!strcmp(mode,s))
-static struct window *sibling;
+static struct window *sibling, *moving;
+static struct view *source_view, *target_view;
+static uint64_t clock_ns = 100;
+static unsigned observations, new_views;
+static bool withdrawn;
+static struct view *test_new_view(uint64_t sid);
+static bool test_owner(uint32_t id, pid_t pid);
+static uint64_t test_now(void);
+static struct window *test_focus_candidate(void);
 uint32_t test_display(uint64_t);
 static CFArrayRef test_membership(int, int, CFArrayRef);
 static bool test_workaround(void);
@@ -31,10 +39,34 @@ unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
 
+static uint64_t test_now(void) { return clock_ns; }
+
+static bool test_owner(uint32_t id, pid_t pid)
+{
+    assert(pid == 812 && (id == first_id || id == first_id+1));
+    return !CASE("before-owner") && !(CASE("owner") && moves);
+}
+
+static struct view *test_new_view(uint64_t sid)
+{
+    assert(CASE("lazy") && sid == target_sid && moves == 1 && !new_views);
+    ++new_views;
+    return target_view;
+}
+
+static struct window *test_focus_candidate(void)
+{
+    if (CASE("dead-candidate")) sibling->id_ptr = NULL;
+    if (CASE("late-rank")) clock_ns += UINT64_C(3000000000);
+    if (CASE("destroyed-rank")) moving->id_ptr = NULL;
+    return sibling;
+}
+
 uint32_t test_display(uint64_t sid)
 {
-    if (sid == source_sid) return 1;
-    if (sid != target_sid) return 0;
+    if (sid == source_sid) return CASE("source-display") && moves ? 3 : 1;
+    if (sid == target_sid && CASE("target-display") && moves) return 3;
+    if (sid != target_sid || withdrawn) return 0;
     if ((CASE("withdrawn") || CASE("swap-withdrawn-first")) && moves) return 0;
     if (CASE("swap-withdrawn") && moves == 2) return 0;
     return 2;
@@ -52,6 +84,15 @@ static CFArrayRef test_membership(int cid, int selector, CFArrayRef ids)
     assert(!cid && selector == 7 && CFArrayGetCount(ids) == 1);
     uint32_t i = decode(ids, 0) - first_id;
     assert(i < 4);
+    if (!i) {
+        ++observations;
+        if (CASE("before-deadline")) clock_ns += UINT64_C(3000000000);
+        if (CASE("before-reused")) ++moving->event_token;
+        if (CASE("before-membership") && observations == 2) locations[i] = target_sid;
+        if (CASE("late-membership") && moves) moving->id_ptr = NULL;
+        if (CASE("withdrawn-readback") && moves) withdrawn = true;
+        if (CASE("reused-candidate") && moves) ++sibling->event_token;
+    }
     if (CASE("empty")) return (CFArrayRef)[@[] retain];
     if (CASE("sticky")) return (CFArrayRef)[@[@(source_sid), @(target_sid)] retain];
     if (CASE("duplicate")) return (CFArrayRef)[@[@(source_sid), @(source_sid)] retain];
@@ -74,6 +115,19 @@ static void apply(uint64_t sid, const uint32_t *ids, unsigned n)
         locations[index]=sid;
     }
     if (CASE("swap-regress") && moves) locations[0]=source_sid;
+    if (CASE("retired")) table_remove(&g_window_manager.application,&moving->application->pid);
+    if (CASE("generation")) ++moving->application->reconcile_generation;
+    if (CASE("destroyed")) moving->id_ptr = NULL;
+    if (CASE("reused")) ++moving->event_token;
+    if (CASE("source-retired")) source_view->retirement_token = 1;
+    if (CASE("target-retired")) target_view->retirement_token = 1;
+    if (CASE("source-replaced")) source_view->uuid = CFSTR("changed");
+    if (CASE("target-replaced")) target_view->uuid = CFSTR("changed");
+    if (CASE("epoch")) ++diag_epoch;
+    if (CASE("mission")) ++g_mission_control_reconcile_generation;
+    if (CASE("expired") || CASE("lazy-expired")) clock_ns += UINT64_C(3000000000);
+    if (CASE("inside")) clock_ns += UINT64_C(2999999999);
+    if (CASE("regressed")) --clock_ns;
     ++moves;
 }
 
@@ -147,22 +201,33 @@ static int exercise(void)
     struct view a={.sid=source_sid,.layout=VIEW_BSP,.root=&roots[0]};
     struct view b={.sid=target_sid,.layout=VIEW_BSP,.root=&roots[1]};
     table_add(&sm->view,&a.sid,&a);
-    table_add(&sm->view,&b.sid,&b);
+    sm->layout = VIEW_BSP;
+    if (!CASE("lazy") && !CASE("lazy-expired")) table_add(&sm->view,&b.sid,&b);
     buf_push(sm->labels, ((struct space_label){source_sid, "source"}));
     buf_push(sm->labels, ((struct space_label){target_sid, "destination"}));
-    struct application app={.psn.lowLongOfPSN=9,.pid=812};
+    source_view = &a;
+    target_view = &b;
+    a.uuid = CFSTR("source");
+    b.uuid = CFSTR("target");
+    if (CASE("before-source")) a.retirement_token = 1;
+    if (CASE("before-target")) b.retirement_token = 1;
+    struct application app={.psn.lowLongOfPSN=9,.pid=812,.reconcile_generation=11};
+    table_init(&wm->application,8,hash_wm,compare_wm);
+    if (!CASE("before-registration") && !CASE("before-same")) table_add(&wm->application,&app.pid,&app);
     struct window w[4]={0};
     sibling=&w[1];
+    moving=&w[0];
     swap=!strncmp(mode,"swap",4);
     for (unsigned i=0;i<(swap?4:2);++i) {
         struct view *v=i<2?&a:&b;
-        unsigned j=i%2;
+        unsigned j=CASE("unmapped-rule") ? 0 : i%2;
         locations[i]=v->sid;
         w[i].id=first_id+i;
         w[i].id_ptr=&w[i].id;
         w[i].event_token=UINT64_C(0x400000000)|w[i].id;
         w[i].application=&app;
         table_add(&wm->window,&w[i].id,&w[i]);
+        if (CASE("unmapped-rule") && !i) continue;
         v->root->window_list[j]=v->root->window_order[j]=w[i].id;
         ++v->root->window_count;
         assert(window_manager_add_managed_window(wm,&w[i],v));
@@ -172,16 +237,17 @@ static int exercise(void)
         b.root->window_count=NODE_MAX_WINDOW_COUNT;
         for (int i=0;i<NODE_MAX_WINDOW_COUNT;++i) b.root->window_list[i]=b.root->window_order[i]=i+1;
     }
-    a.insertion_point=w[0].id;
+    a.insertion_point=CASE("unmapped-rule") ? w[1].id : w[0].id;
     if (swap) b.insertion_point=w[2].id;
-    wm->focused_window_id=w[0].id;
+    bool rule = CASE("rule") || CASE("unmapped-rule");
+    wm->focused_window_id=rule ? 0 : w[0].id;
     struct window_node prior[2];
     memcpy(prior,roots,sizeof prior);
     diag_owner=true;
     enum window_op_error result=swap?window_manager_swap_window(sm,wm,w,w+2):
-        window_manager_send_window_to_space(sm,wm,w,CASE("same")?source_sid:target_sid,false);
-    bool success=CASE("single") || CASE("direct") || CASE("lost-ack") || CASE("swap") || CASE("swap-lost");
-    bool noop=CASE("same") || CASE("sticky") || CASE("empty") || CASE("full") || CASE("swap-missing") ||
+        window_manager_send_window_to_space(sm,wm,w,(CASE("same")||CASE("before-same"))?source_sid:target_sid,rule);
+    bool success=rule || CASE("lazy") || CASE("inside") || CASE("single") || CASE("direct") || CASE("lost-ack") || CASE("swap") || CASE("swap-lost");
+    bool noop=!strncmp(mode,"before-",7) || CASE("same") || CASE("sticky") || CASE("empty") || CASE("full") || CASE("swap-missing") ||
               CASE("duplicate") || CASE("fractional");
     bool partial=CASE("cleanup") || CASE("swap-cleanup");
     unsigned expected=noop ? 0 : (swap && !CASE("swap-first") && !CASE("swap-withdrawn-first") && !partial) ? 2 : 1;
@@ -193,11 +259,12 @@ static int exercise(void)
         CASE("full") ? WINDOW_OP_ERROR_MAX_STACK : WINDOW_OP_ERROR_SPACE_UNCONFIRMED));
     CHECK(probes==(!success && !noop));
     CHECK(focuses==success && fronts==(success && !swap));
-    CHECK(animations==(success && swap) && layers==(success && !swap ? 2 : 0));
+    CHECK(animations==(success && swap) && layers==(success && !swap ? (CASE("unmapped-rule") ? 1 : 2) : 0));
     CHECK(a.insertion_point==(success ? (swap?w[2].id:w[1].id) : w[0].id));
     CHECK(b.insertion_point==(swap ? (success?w[0].id:w[2].id) : 0));
     CHECK(!view_is_dirty(&a) && view_is_dirty(&b)==success);
-    CHECK(table_find(&sm->view,&a.sid)==&a && table_find(&sm->view,&b.sid)==&b);
+    CHECK(new_views == CASE("lazy"));
+    CHECK(table_find(&sm->view,&a.sid)==&a && table_find(&sm->view,&b.sid)==(CASE("lazy-expired") ? NULL : &b));
     CHECK(sm->labels[0].sid==source_sid && sm->labels[1].sid==target_sid);
     if (!success) CHECK(!memcmp(prior,roots,sizeof prior));
     for (unsigned i=0;i<(swap?4:2);++i) {
@@ -205,6 +272,7 @@ static int exercise(void)
         if (success && (swap || i==0)) v=v==&a?&b:&a;
         CHECK(window_manager_find_managed_window(wm,&w[i])==v && view_find_window_node(v,w[i].id)==v->root);
     }
+    table_free(&wm->application);
     table_free(&wm->managed_window);
     table_free(&wm->window);
     table_free(&sm->view);
