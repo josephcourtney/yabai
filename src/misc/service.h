@@ -50,31 +50,14 @@
 //          4. Running (Start / Stop)
 //
 
-static int safe_exec(char *const argv[], bool suppress_output)
+static int safe_exec(char *const argv[])
 {
     pid_t pid;
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-
-    if (suppress_output) {
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY|O_APPEND, 0);
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY|O_APPEND, 0);
-    }
-
-    int status = posix_spawn(&pid, argv[0], &actions, NULL, argv, NULL);
-    if (status) return 1;
-
-    while ((waitpid(pid, &status, 0) == -1) && (errno == EINTR)) {
-        usleep(1000);
-    }
-
-    if (WIFSIGNALED(status)) {
-        return 1;
-    } else if (WIFSTOPPED(status)) {
-        return 1;
-    } else {
-        return WEXITSTATUS(status);
-    }
+    if (posix_spawn(&pid, argv[0], NULL, NULL, argv, NULL)) return 1;
+    int status;
+    pid_t result;
+    do { result = waitpid(pid, &status, 0); } while (result == -1 && errno == EINTR);
+    return result == pid && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 static char *populate_plist_path(void)
@@ -246,36 +229,160 @@ static enum service_plist_state service_read_plist_executable(const char *path,
     return service_read_plist(path, configured, capacity, NULL, NULL);
 }
 
-// launchctl's successful 'print' means the job is bootstrapped. Its PID is
-// present only when there is a running instance. The command is composed
-// entirely of constant text and a numeric UID (no user-controlled shell input).
-static bool service_launchd_job(const char *label, pid_t *running_pid)
-{
-    if (running_pid) *running_pid = 0;
-    char command[256];
-    int length = snprintf(command, sizeof(command),
-                          "/bin/launchctl print gui/%u/%s 2>/dev/null",
-                          (unsigned)getuid(), label);
-    if (length <= 0 || length >= (int)sizeof(command)) return false;
-    FILE *pipe = popen(command, "r");
-    if (!pipe) return false;
+enum service_job_state { SERVICE_JOB_UNKNOWN, SERVICE_JOB_ABSENT, SERVICE_JOB_LOADED };
+#define SERVICE_PRINT_LIMIT (128u*1024u)
 
-    char line[1024];
-    while (fgets(line, sizeof(line), pipe)) {
-        char *cursor = line;
-        while (*cursor == ' ' || *cursor == '\t') ++cursor;
-        if (strncmp(cursor, "pid = ", 6) == 0 && running_pid) {
-            char *end = NULL;
+// launchctl(1) explicitly makes no stability guarantee for print output.
+// Refuse unrecognized diagnostics, malformed PID lines and truncated jobs.
+static enum service_job_state service_parse_job(char *text, int code, const char *label, pid_t *pid)
+{
+    if (pid) *pid = 0;
+    char expected[256];
+    if (code == 113) {
+        const char bad_request[] = "Bad request.\n";
+        if (!strncmp(text, bad_request, sizeof(bad_request)-1)) text += sizeof(bad_request)-1;
+        int n = snprintf(expected, sizeof(expected),
+                         "Could not find service \"%s\" in domain for user gui: %u", label, (unsigned)getuid());
+        if (n > 0 && n < (int)sizeof(expected) && !strncmp(text, expected, n) &&
+            text[n+strspn(text+n,"\r\n")] == 0) return SERVICE_JOB_ABSENT;
+        return SERVICE_JOB_UNKNOWN;
+    }
+    if (code != 0) return SERVICE_JOB_UNKNOWN;
+    int n = snprintf(expected, sizeof(expected), "gui/%u/%s = {", (unsigned)getuid(), label);
+    if (n <= 0 || n >= (int)sizeof(expected) || strcmp(strsep(&text,"\n"), expected))
+        return SERVICE_JOB_UNKNOWN;
+
+    pid_t found = 0;
+    bool state_seen = false, running = false;
+    size_t indent = 0;
+    while (text) {
+        char *line = strsep(&text, "\n");
+        if (!*line) continue;
+        if (!strcmp(line,"}")) {
+            if (!state_seen || running != (found > 0) || (text && text[strspn(text,"\r\n")]))
+                return SERVICE_JOB_UNKNOWN;
+            if (pid) *pid = found;
+            return SERVICE_JOB_LOADED;
+        }
+        size_t spaces = strspn(line, " \t");
+        if (!indent) indent = spaces;
+        if (!spaces || spaces < indent) return SERVICE_JOB_UNKNOWN;
+        if (spaces > indent) continue;
+        line += spaces;
+        if (!strncmp(line, "state = ", 8)) {
+            if (state_seen || !line[8]) return SERVICE_JOB_UNKNOWN;
+            state_seen = true;
+            running = !strcmp(line+8, "running");
+            if (!running && strcmp(line+8, "not running") && strcmp(line+8, "spawn scheduled") &&
+                strcmp(line+8, "waiting") && strcmp(line+8, "exited")) return SERVICE_JOB_UNKNOWN;
+        } else if (!strncmp(line, "pid = ", 6)) {
+            if (found || line[6] < '1' || line[6] > '9') return SERVICE_JOB_UNKNOWN;
+            char *end;
             errno = 0;
-            long value = strtol(cursor + 6, &end, 10);
-            if (!errno && end != cursor + 6 && value > 0 && value <= INT_MAX &&
-                end[strspn(end, " \t\r\n")] == 0) {
-                *running_pid = (pid_t)value;
-            }
+            long value = strtol(line+6, &end, 10);
+            if (errno || value > INT_MAX || end[strspn(end," \t\r")]) return SERVICE_JOB_UNKNOWN;
+            found = (pid_t)value;
         }
     }
-    int status = pclose(pipe);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return SERVICE_JOB_UNKNOWN;
+}
+
+// Signal only our unreaped inspection child. Never wait indefinitely even
+// after a timeout if the OS has not yet completed termination.
+static void service_cancel_print(pid_t pid)
+{
+    int status;
+    pid_t child;
+    int retries = 3;
+    do { child = waitpid(pid, &status, WNOHANG); } while (child < 0 && errno == EINTR && --retries);
+    if (child != 0) return;
+    if (kill(pid, SIGKILL) != 0 && errno != ESRCH) return;
+    for (int i = 0; i < 50; ++i) {
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno != EINTR)) return;
+        usleep(1000);
+    }
+}
+
+static int service_read_print(pid_t pid, int fd, char *output, uint64_t deadline)
+{
+    size_t used = 0;
+    bool eof = false;
+    for (;;) {
+        uint64_t now = ipc_now_ms();
+        if (now >= deadline) break;
+        if (!eof) {
+            ssize_t n = read(fd, output + used, SERVICE_PRINT_LIMIT + 1 - used);
+            if (n > 0) {
+                if (memchr(output + used, 0, n)) break;
+                used += n;
+                if (used > SERVICE_PRINT_LIMIT) break;
+                continue;
+            }
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+                struct pollfd p = { .fd = fd, .events = POLLIN };
+                int ready = poll(&p, 1, (int)(deadline-now));
+                if (ready < 0 && errno == EINTR) continue;
+                if (ready <= 0 || (p.revents & (POLLERR | POLLNVAL))) break;
+                continue;
+            }
+            eof = true;
+            output[used] = 0;
+        }
+        int status;
+        pid_t finished = waitpid(pid, &status, WNOHANG);
+        if (finished == pid)
+            return WIFEXITED(status) && ipc_now_ms() < deadline ? WEXITSTATUS(status) : -1;
+        if (finished < 0 && errno != EINTR) return -1;
+        usleep(1000);
+    }
+    service_cancel_print(pid);
+    return -1;
+}
+
+static enum service_job_state service_inspect_job(const char *label, pid_t *pid, uint64_t deadline)
+{
+    if (pid) *pid = 0;
+    uint64_t now = ipc_now_ms();
+    if (now >= deadline) return SERVICE_JOB_UNKNOWN;
+    if (deadline-now > 2000) deadline = now+2000;
+    char target[192];
+    int n = snprintf(target, sizeof(target), "gui/%u/%s", (unsigned)getuid(), label);
+    if (n <= 0 || n >= (int)sizeof(target)) return SERVICE_JOB_UNKNOWN;
+    char *output = malloc(SERVICE_PRINT_LIMIT+1);
+    if (!output) return SERVICE_JOB_UNKNOWN;
+    enum service_job_state state = SERVICE_JOB_UNKNOWN;
+    int fds[2];
+    if (pipe(fds)) { free(output); return state; }
+    posix_spawn_file_actions_t actions;
+    if (fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0 && !posix_spawn_file_actions_init(&actions)) {
+        char *argv[] = { _PATH_LAUNCHCTL, "print", target, NULL };
+        char *env[] = { "LC_ALL=C", NULL };
+        pid_t child;
+        bool started = !posix_spawn_file_actions_addclose(&actions, fds[0]) &&
+            !posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO) &&
+            !posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO) &&
+            (fds[1] <= STDERR_FILENO || !posix_spawn_file_actions_addclose(&actions, fds[1])) &&
+            ipc_now_ms() < deadline && !posix_spawn(&child, argv[0], &actions, NULL, argv, env);
+        posix_spawn_file_actions_destroy(&actions);
+        close(fds[1]);
+        if (started) {
+            int code = service_read_print(child, fds[0], output, deadline);
+            if (code >= 0) state = service_parse_job(output, code, label, pid);
+        }
+    } else {
+        close(fds[1]);
+    }
+    close(fds[0]);
+    free(output);
+    return state;
+}
+
+static enum service_job_state service_launchd_job(const char *label, pid_t *pid)
+{
+    return service_inspect_job(label, pid, UINT64_MAX);
 }
 
 static bool service_message_socket_reachable(pid_t expected, uint64_t deadline)
@@ -318,7 +425,7 @@ static int service_wait_for_ready(pid_t previous_pid)
     uint64_t deadline = ipc_now_ms() + 30000;
     while (ipc_now_ms() < deadline) {
         pid_t pid = 0;
-        bool loaded = service_launchd_job(_NAME_YABAI_PLIST, &pid);
+        bool loaded = service_inspect_job(_NAME_YABAI_PLIST, &pid, deadline) == SERVICE_JOB_LOADED;
         char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
         bool running_matches = loaded && pid > 0 && pid != previous_pid &&
                                proc_pidpath(pid, running, sizeof(running)) > 0 &&
@@ -346,7 +453,8 @@ static int service_status(void)
     enum service_plist_state state = service_read_plist(
         path, configured, sizeof(configured), NULL, &arguments);
     pid_t pid = 0;
-    bool loaded = service_launchd_job(_NAME_YABAI_PLIST, &pid);
+    enum service_job_state job = service_launchd_job(_NAME_YABAI_PLIST, &pid);
+    bool loaded = job == SERVICE_JOB_LOADED;
     char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
     bool have_running = pid > 0 && proc_pidpath(pid, running, sizeof(running)) > 0;
     bool matching = state == SERVICE_PLIST_VALID && have_invoked &&
@@ -382,7 +490,7 @@ static int service_status(void)
     fprintf(stdout, "invoked-executable: %s\n",
             have_invoked ? invoked : "(unavailable)");
     fprintf(stdout, "executable-match: %s\n", matching ? "yes" : "no");
-    fprintf(stdout, "bootstrapped: %s\n", loaded ? "yes" : "no");
+    fprintf(stdout, "bootstrapped: %s\n", loaded ? "yes" : job == SERVICE_JOB_ABSENT ? "no" : "unknown");
     fprintf(stdout, "pid: %d\n", (int)pid);
     fprintf(stdout, "running-executable: %s\n",
             have_running ? running : "(unavailable)");
@@ -393,8 +501,10 @@ static int service_status(void)
     const char *other_labels[] = {"com.koekeishiya.yabai", "homebrew.mxcl.yabai"};
     bool conflict = false;
     for (int i = 0; i < (int)(sizeof(other_labels)/sizeof(other_labels[0])); ++i) {
-        if (service_launchd_job(other_labels[i], NULL)) {
-            fprintf(stdout, "competing-service: %s\n", other_labels[i]);
+        enum service_job_state other = service_launchd_job(other_labels[i], NULL);
+        if (other != SERVICE_JOB_ABSENT) {
+            fprintf(stdout, "competing-service: %s%s\n", other_labels[i],
+                    other == SERVICE_JOB_UNKNOWN ? " (unknown)" : "");
             conflict = true;
         }
     }
@@ -577,8 +687,13 @@ static int service_install(bool replace)
 
     bool same = state == SERVICE_PLIST_VALID &&
                 service_same_executable(configured, current);
+    enum service_job_state job = service_launchd_job(_NAME_YABAI_PLIST, NULL);
+    if (job == SERVICE_JOB_UNKNOWN) {
+        warn("yabai: cannot establish launchd job status; refusing installation\n");
+        free(path); [pool drain]; return 1;
+    }
     enum service_install_decision decision = service_install_decide(
-        state, same, replace, service_launchd_job(_NAME_YABAI_PLIST, NULL));
+        state, same, replace, job == SERVICE_JOB_LOADED);
     switch (decision) {
     case SERVICE_INSTALL_NOOP:
         printf("yabai: service already installed for %s\n", current);
@@ -623,9 +738,9 @@ static int service_uninstall(void)
 
 static int service_start(void)
 {
-    if (service_launchd_job("com.koekeishiya.yabai", NULL) ||
-        service_launchd_job("homebrew.mxcl.yabai", NULL)) {
-        warn("yabai: competing yabai launchd job is loaded; stop it before starting this service\n");
+    if (service_launchd_job("com.koekeishiya.yabai", NULL) != SERVICE_JOB_ABSENT ||
+        service_launchd_job("homebrew.mxcl.yabai", NULL) != SERVICE_JOB_ABSENT) {
+        warn("yabai: unable to rule out a competing yabai launchd job; refusing startup\n");
         return 1;
     }
     // Keep the historical auto-install behavior, but never start a plist
@@ -643,10 +758,14 @@ static int service_start(void)
     // NOTE(asmvik): Check if service is bootstrapped
     //
 
-    const char *const args[] = { _PATH_LAUNCHCTL, "print", service_target, NULL };
-    int is_bootstrapped = safe_exec((char *const*)args, true);
+    enum service_job_state job = service_launchd_job(_NAME_YABAI_PLIST, NULL);
+    if (job == SERVICE_JOB_UNKNOWN) {
+        warn("yabai: cannot establish launchd job status; no service action taken\n");
+        free(yabai_plist_path);
+        return 1;
+    }
 
-    if (is_bootstrapped != 0) {
+    if (job == SERVICE_JOB_ABSENT) {
 
         //
         // NOTE(asmvik): Service is not bootstrapped and could be disabled.
@@ -656,7 +775,8 @@ static int service_start(void)
         //
 
         const char *const args[] = { _PATH_LAUNCHCTL, "enable", service_target, NULL };
-        safe_exec((char *const*)args, false);
+        int result_code = safe_exec((char *const*)args);
+        if (result_code) { free(yabai_plist_path); return result_code; }
 
         //
         // NOTE(asmvik): Bootstrap service into the target domain.
@@ -664,7 +784,7 @@ static int service_start(void)
         //
 
         const char *const args2[] = { _PATH_LAUNCHCTL, "bootstrap", domain_target, yabai_plist_path, NULL };
-        int result = safe_exec((char *const*)args2, false);
+        int result = safe_exec((char *const*)args2);
         free(yabai_plist_path);
         return result ? result : service_wait_for_ready(0);
     } else {
@@ -676,7 +796,7 @@ static int service_start(void)
         //
 
         const char *const args[] = { _PATH_LAUNCHCTL, "kickstart", service_target, NULL };
-        int result = safe_exec((char *const*)args, false);
+        int result = safe_exec((char *const*)args);
         free(yabai_plist_path);
         return result ? result : service_wait_for_ready(0);
     }
@@ -684,9 +804,9 @@ static int service_start(void)
 
 static int service_restart(void)
 {
-    if (service_launchd_job("com.koekeishiya.yabai", NULL) ||
-        service_launchd_job("homebrew.mxcl.yabai", NULL)) {
-        warn("yabai: competing yabai launchd job is loaded; stop it before restarting\n");
+    if (service_launchd_job("com.koekeishiya.yabai", NULL) != SERVICE_JOB_ABSENT ||
+        service_launchd_job("homebrew.mxcl.yabai", NULL) != SERVICE_JOB_ABSENT) {
+        warn("yabai: unable to rule out a competing yabai launchd job; refusing restart\n");
         return 1;
     }
     char *yabai_plist_path = populate_plist_path();
@@ -709,7 +829,7 @@ static int service_restart(void)
 
     pid_t previous_pid = 0;
     char running[PROC_PIDPATHINFO_MAXSIZE] = {0};
-    if (!service_launchd_job(_NAME_YABAI_PLIST, &previous_pid) ||
+    if (service_launchd_job(_NAME_YABAI_PLIST, &previous_pid) != SERVICE_JOB_LOADED ||
         (previous_pid > 0 && (proc_pidpath(previous_pid, running, sizeof(running)) <= 0 ||
                               !service_same_executable(running, invoked)))) {
         warn("yabai: service job unavailable or running executable mismatch; check --service-status\n");
@@ -717,7 +837,7 @@ static int service_restart(void)
         return 1;
     }
     const char *const args[] = { _PATH_LAUNCHCTL, "kickstart", "-k", service_target, NULL };
-    int result = safe_exec((char *const*)args, false);
+    int result = safe_exec((char *const*)args);
     free(yabai_plist_path);
     return result ? result : service_wait_for_ready(previous_pid);
 }
@@ -739,10 +859,14 @@ static int service_stop(void)
     // NOTE(asmvik): Check if service is bootstrapped
     //
 
-    const char *const args[] = { _PATH_LAUNCHCTL, "print", service_target, NULL };
-    int is_bootstrapped = safe_exec((char *const*)args, true);
+    enum service_job_state job = service_launchd_job(_NAME_YABAI_PLIST, NULL);
+    if (job == SERVICE_JOB_UNKNOWN) {
+        warn("yabai: cannot establish launchd job status; no service action taken\n");
+        free(yabai_plist_path);
+        return 1;
+    }
 
-    if (is_bootstrapped != 0) {
+    if (job == SERVICE_JOB_ABSENT) {
 
         //
         // NOTE(asmvik): Service is not bootstrapped, but the program
@@ -751,7 +875,8 @@ static int service_stop(void)
         //
 
         const char *const args[] = { _PATH_LAUNCHCTL, "kill", "SIGTERM", service_target, NULL };
-        return safe_exec((char *const*)args, false);
+        free(yabai_plist_path);
+        return safe_exec((char *const*)args);
     } else {
 
         //
@@ -765,10 +890,12 @@ static int service_stop(void)
         //
 
         const char *const args[] = { _PATH_LAUNCHCTL, "bootout", domain_target, yabai_plist_path, NULL };
-        safe_exec((char *const*)args, false);
+        int result_code = safe_exec((char *const*)args);
+        if (result_code) { free(yabai_plist_path); return result_code; }
 
         const char *const args2[] = { _PATH_LAUNCHCTL, "disable", service_target, NULL };
-        return safe_exec((char *const*)args2, false);
+        free(yabai_plist_path);
+        return safe_exec((char *const*)args2);
     }
 }
 
