@@ -182,67 +182,6 @@ void window_manager_apply_manage_rule_effects_to_window(struct space_manager *sm
     }
 }
 
-void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struct window_manager *wm, struct window *window, struct rule_effects *effects)
-{
-    if (effects->sid || effects->did) {
-        if (!window_is_fullscreen(window) && !space_is_fullscreen(window_space(window->id))) {
-            uint64_t sid = effects->sid ? effects->sid : display_space_id(effects->did);
-            enum window_op_error move = window_manager_send_window_to_space(sm, wm, window, sid, true);
-            if (move == WINDOW_OP_ERROR_SUCCESS &&
-                (rule_effects_check_flag(effects, RULE_FOLLOW_SPACE) || effects->fullscreen == RULE_PROP_ON)) {
-                space_manager_focus_space(sid);
-            }
-        }
-    }
-
-    if (effects->sticky == RULE_PROP_ON) {
-        window_manager_make_window_sticky(sm, wm, window, true);
-    } else if (effects->sticky == RULE_PROP_OFF) {
-        window_manager_make_window_sticky(sm, wm, window, false);
-    }
-
-    if (effects->mff == RULE_PROP_ON) {
-        window_set_rule_flag(window, WINDOW_RULE_MFF);
-        window_set_rule_flag(window, WINDOW_RULE_MFF_VALUE);
-    } else if (effects->mff == RULE_PROP_OFF) {
-        window_set_rule_flag(window, WINDOW_RULE_MFF);
-        window_clear_rule_flag(window, WINDOW_RULE_MFF_VALUE);
-    }
-
-    if (effects->ffm == RULE_PROP_ON) {
-        window_set_rule_flag(window, WINDOW_RULE_FFM);
-        window_set_rule_flag(window, WINDOW_RULE_FFM_VALUE);
-    } else if (effects->ffm == RULE_PROP_OFF) {
-        window_set_rule_flag(window, WINDOW_RULE_FFM);
-        window_clear_rule_flag(window, WINDOW_RULE_FFM_VALUE);
-    }
-
-    if (rule_effects_check_flag(effects, RULE_LAYER)) {
-        window_manager_set_window_layer(window, effects->layer);
-    }
-
-    if (rule_effects_check_flag(effects, RULE_OPACITY) && in_range_ii(effects->opacity, 0.0f, 1.0f)) {
-        window->opacity = effects->opacity;
-        window_manager_set_opacity(wm, window, effects->opacity);
-    }
-
-    if (effects->fullscreen == RULE_PROP_ON) {
-        diag_ax_set(window->ref, kAXFullscreenAttribute, kCFBooleanTrue);
-        window_set_rule_flag(window, WINDOW_RULE_FULLSCREEN);
-    }
-
-    if (effects->scratchpad) {
-        char *scratchpad = string_copy(effects->scratchpad);
-        if (!window_manager_set_scratchpad_for_window(wm, window, scratchpad)) {
-            free(scratchpad);
-        }
-    }
-
-    if (effects->grid[0] != 0 && effects->grid[1] != 0) {
-        window_manager_apply_grid(sm, wm, window, effects->grid[0], effects->grid[1], effects->grid[2], effects->grid[3], effects->grid[4], effects->grid[5]);
-    }
-}
-
 void window_manager_apply_manage_rules_to_window(struct space_manager *sm, struct window_manager *wm, struct window *window, char *window_title, char *window_role, char *window_subrole, bool one_shot_rules)
 {
     bool match = false;
@@ -2789,7 +2728,21 @@ uncertain:
     return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 }
 
-enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h)
+// A Space/display rule can have unrelated effects. Only follow, fullscreen
+// and grid depend on confirmed placement. Never replay a one-shot rule.
+static bool rule_destination_current(struct window_manager *wm, struct window_send *send)
+{
+    return send->dst.sid && send->dst.did && window_send_in_time(send) &&
+           window_send_registered(wm,send->moving) &&
+           creation_server_owner(send->moving.wid,send->moving.pid) &&
+           space_transfer_destination_valid(send->dst.sid) &&
+           space_display_id(send->dst.sid)==send->dst.did &&
+           window_display_id(send->moving.wid)==send->dst.did &&
+           space_manager_confirm_window_on_space(send->dst.sid,send->moving.wid) &&
+           window_send_registered(wm,send->moving) && window_send_in_time(send);
+}
+
+static enum window_op_error window_apply_grid_checked(struct window_send *send, struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h)
 {
     TIME_FUNCTION;
 
@@ -2798,6 +2751,7 @@ enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct 
 
     uint32_t did = window_display_id(window->id);
     if (!did) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
+    if (send && did != send->dst.did) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
 
     if (x >=   c) x = c - 1;
     if (y >=   r) y = r - 1;
@@ -2842,8 +2796,100 @@ enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct 
     float fw = cw * w;
     float fh = ch * h;
 
+    if (send && !rule_destination_current(wm,send)) return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
     window_manager_animate_window((struct window_capture) { .window = window, .x = fx, .y = fy, .w = fw, .h = fh });
     return WINDOW_OP_ERROR_SUCCESS;
+}
+
+void window_manager_apply_rule_effects_to_window(struct space_manager *sm, struct window_manager *wm, struct window *window, struct rule_effects *effects)
+{
+    bool targeted = effects->sid || effects->did;
+    bool moved = false, focused = false;
+    struct window_send send = {0};
+    if (targeted) {
+        send.start = diag_now();
+        send.epoch = diag_epoch;
+        send.mission = g_mission_control_reconcile_generation;
+        send.moving = window_send_identify(window);
+        if (!window_is_fullscreen(window) && !space_is_fullscreen(window_space(window->id))) {
+            send.dst.sid = effects->sid ? effects->sid : display_space_id(effects->did);
+            if (send.dst.sid) send.dst.did = effects->sid ? space_display_id(send.dst.sid) : effects->did;
+            moved = send.dst.did && (effects->sid || space_display_id(send.dst.sid)==send.dst.did) &&
+                    window_send_in_time(&send) && window_send_registered(wm,send.moving) &&
+                    window_manager_send_window_to_space(sm,wm,window,send.dst.sid,true)==WINDOW_OP_ERROR_SUCCESS;
+            if (moved && (rule_effects_check_flag(effects,RULE_FOLLOW_SPACE) || effects->fullscreen==RULE_PROP_ON) &&
+                rule_destination_current(wm,&send)) {
+                enum space_op_error result = space_manager_focus_space(send.dst.sid);
+                focused = result==SPACE_OP_ERROR_SUCCESS || result==SPACE_OP_ERROR_SAME_SPACE;
+            }
+        }
+        if (rule_effects_check_flag(effects,RULE_FOLLOW_SPACE) && !focused)
+            ++rule_placement_withheld;
+        if (!window_send_registered(wm,send.moving)) {
+            ++rule_placement_withheld;
+            return;
+        }
+    }
+
+    if (effects->sticky == RULE_PROP_ON) {
+        window_manager_make_window_sticky(sm, wm, window, true);
+    } else if (effects->sticky == RULE_PROP_OFF) {
+        window_manager_make_window_sticky(sm, wm, window, false);
+    }
+
+    if (effects->mff == RULE_PROP_ON) {
+        window_set_rule_flag(window, WINDOW_RULE_MFF);
+        window_set_rule_flag(window, WINDOW_RULE_MFF_VALUE);
+    } else if (effects->mff == RULE_PROP_OFF) {
+        window_set_rule_flag(window, WINDOW_RULE_MFF);
+        window_clear_rule_flag(window, WINDOW_RULE_MFF_VALUE);
+    }
+
+    if (effects->ffm == RULE_PROP_ON) {
+        window_set_rule_flag(window, WINDOW_RULE_FFM);
+        window_set_rule_flag(window, WINDOW_RULE_FFM_VALUE);
+    } else if (effects->ffm == RULE_PROP_OFF) {
+        window_set_rule_flag(window, WINDOW_RULE_FFM);
+        window_clear_rule_flag(window, WINDOW_RULE_FFM_VALUE);
+    }
+
+    if (rule_effects_check_flag(effects, RULE_LAYER)) {
+        window_manager_set_window_layer(window, effects->layer);
+    }
+
+    if (rule_effects_check_flag(effects, RULE_OPACITY) && in_range_ii(effects->opacity, 0.0f, 1.0f)) {
+        window->opacity = effects->opacity;
+        window_manager_set_opacity(wm, window, effects->opacity);
+    }
+
+    if (effects->fullscreen == RULE_PROP_ON) {
+        if (!targeted || (focused && !space_manager_gesture_busy() &&
+                          space_manager_active_space()==send.dst.sid && rule_destination_current(wm,&send))) {
+            if (diag_ax_set(window->ref, kAXFullscreenAttribute, kCFBooleanTrue)==kAXErrorSuccess)
+                window_set_rule_flag(window, WINDOW_RULE_FULLSCREEN);
+            else ++rule_placement_withheld;
+        } else ++rule_placement_withheld;
+    }
+
+    if (effects->scratchpad) {
+        char *scratchpad = string_copy(effects->scratchpad);
+        if (!window_manager_set_scratchpad_for_window(wm, window, scratchpad)) {
+            free(scratchpad);
+        }
+    }
+
+    if (effects->grid[0] != 0 && effects->grid[1] != 0) {
+        if ((targeted && !moved) ||
+            window_apply_grid_checked(targeted ? &send : NULL, sm, wm, window,
+                                      effects->grid[0], effects->grid[1], effects->grid[2],
+                                      effects->grid[3], effects->grid[4], effects->grid[5]) != WINDOW_OP_ERROR_SUCCESS)
+            ++rule_placement_withheld;
+    }
+}
+
+enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h)
+{
+    return window_apply_grid_checked(NULL,sm,wm,window,r,c,x,y,w,h);
 }
 
 void window_manager_make_window_floating(struct space_manager *sm, struct window_manager *wm, struct window *window, bool should_float, bool force, enum float_origin source)

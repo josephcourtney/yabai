@@ -302,3 +302,11 @@ loader assumptions into the S01 change. S02 needs separate qualification.
    visible to hidden, hidden to visible, cross-display, Mission Control,
    rapid replacements, lost completion and delayed settlement. Unavailable
    environments remain open. This audit grants no promotion evidence.
+
+## Rule dependencies after 50dedde7
+
+The prior follow guard still allowed a grid write and a fullscreen request after both refused and unconfirmed moves. The first fixture reproduced all four cases, then stopped on a zero destination reaching the move adapter. The test now exercises 34 grid and fullscreen combinations plus four follow-only cases. The corrected harness keeps the fake deadline clock consistent and avoids a macro collision with the window ID field.
+
+The rule path uses the send identity and three-second elapsed check. Explicit Space takes precedence over display. A confirmed transfer is necessary for dependent writes. Follow and geometry recheck membership, owner, registration, display association and lifecycle. For targeted fullscreen the requested Space must be active after successful or already-current focus, with no pending gesture. The AX flag records a successful call only. The shared grid implementation checks the expected display before computing the frame and checks the destination again after calculating it. Ordinary grid commands supply no transfer. Independent settings on a live window retain their order. Rule selection, consumption and explicit management stay unchanged. There is no automatic retry.
+
+The diagnostic counter `rule_placement_withheld` counts skipped or failed operations at these guards, including rejected grid and AX requests, explicit follow failure and retirement. It cannot identify unique windows or prove settlement. 120 tests passed across the rule fixture, transfer paths and IPC lifetime. Native timing, focus, animations, hidden displays, sticky and scratchpad combinations, asynchronous moves and observer order remain Q3 cases. A later change between final observation and OS action remains possible. A pending gesture or newly sticky window without singleton evidence can leave placement incomplete. General deferred settlement remains open.

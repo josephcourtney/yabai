@@ -69,11 +69,12 @@ struct diag_subscription {
     int collected, request_error, error_804, error_808;
 };
 static struct diag_subscription diag_subscription;
+static unsigned long long rule_placement_withheld;
 
 // Only mouse state labels refer to immutable string literals.
 struct diag_status {
     struct diag_subscription subscription;
-    unsigned long long border_send_failures;
+    unsigned long long border_send_failures, rule_placement_withheld;
     char session[sizeof diag_session];
     int daemon_pid;
     unsigned long long space_gestures_submitted;
