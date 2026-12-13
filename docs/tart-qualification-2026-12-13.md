@@ -195,3 +195,33 @@ The fixture PID 44794 had WIDs 516 and 521 after exact RQ1 recovery of 521. Swap
 ### Historical C0 preparation
 
 The isolated guest checkout of 98ce3860755fbce5c0b8c5b5e6f63fc7aa257a95 has unchanged source, makefile and assets against parent 037a9a419a449fba7b656adda3085850ac158290. Inert config matches the candidate. Local results were 106 Python, 43 native, ad hoc SHA-256 `6c617b347c0506d904e65fa76c78be0f2303324f931f2f493ffccb150a228be8`. Historical preflight verified identity and no daemon. It cannot check the reference's existing AX trust. This stage did not launch the reference daemon or establish comparative performance.
+
+## Performance at daf2edf
+
+All trials used the same ad hoc binaries, two-vCPU guest and inert config on an empty desktop with one Space on one display. Verbose foreground children, no SA loaded by the trial, screenshots off. Host activity was uncontrolled. No acceptance for a populated workspace or host deployment.
+
+* Candidate-only comparison, recording off then standard. Both endpoints confirmed profile and PID, with the same queried IDs and settings. Three 15-second idle and 120-request repeats per setting using the existing C0 collector's measure and budget functions. Off recorder after diagnostic startup is distinct from an uninstrumented historical build. The one violation was displays p99 in repeat 2, 29.155 ms vs 26.683 ms. With 40 domain samples per repeat this is the maximum. Private evidence-11.tgz SHA-256 `b740b03305ba0ea1e314b8f96e04411e25b3870d4b19be688ea05658b431d95f`.
+* Matched C0 → candidate. After explicit authorization for the guest startup check, no prompt was observed, no grant made. The historical daemon and candidate separately passed identity, running and smoke. The current collector ran against each clean root using its corresponding build stamp and runtime identity helpers. The reference was pinned before candidate launch. Standard profile 2 verified before and after in one session. Three repeats per build, 120 queries per repeat, 150 ms requested period. Actual query blocks lasted 28.57–29.57 s, so the requested cadence was not sustained. CPU, memory, OS, counts, configuration and within-run identity checks matched. Recomputing the comparison reproduced **18 latency violations**, none for RSS or CPU. The prior seven host violations remain a separate result.
+* Attribution. A fresh standard daemon received 100 seeded interleaved blocks, each containing three domains × six modes plus two version controls. Same ID digests throughout. All 2,000 observations retained. Additional inventory checks during this slower-than-expected session and variable launch times make this explanatory only. The maximum profiled invocation took 111.361 ms including 28.440 ms preparation, 1.240 ms receiving and 81.499 ms outside the inner client interval. That residual includes subprocess and exit overhead. It is not a direct launch measurement.
+
+| Guest repeat | Violations against C0 budget |
+| --- | --- |
+| 1 | displays p95, spaces p50/p95, windows p50/p95 |
+| 2 | displays p95/p99, spaces p50/p95/p99, windows p95 |
+| 3 | displays p50/p95, spaces p50/p95, windows p50/p95/p99 |
+
+Worst windows p99 was 68.096 ms vs 35.502 ms. Reference JSON SHA-256 `801d13ae3abf82ecf0950b228195fdcac72a183987007c50150cfa2577072e96`, candidate `82cb1afbd2000a6d0e3aadbf4c86f9b01efa3897059c2c4dbc37d951f352abba`. Private evidence-12.tgz SHA-256 `2ae735e0349f7a2ee7dc695c08b2bfe95fea818f1861c8a82bb972d2f6f67d31`.
+
+| Attribution mode | n | Median ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| C0 version | 100 | 7.191 | 17.438 | 19.697 |
+| Candidate version | 100 | 7.354 | 17.886 | 22.363 |
+| C0 CLI | 300 | 7.794 | 18.363 | 21.965 |
+| Candidate CLI | 300 | 9.509 | 22.160 | 36.679 |
+| Candidate profiled preparation | 300 | 1.616 | 3.208 | 4.273 |
+| Candidate profiled receive | 300 | 0.326 | 0.745 | 1.010 |
+| Raw legacy | 300 | 0.609 | 1.860 | 2.844 |
+| Raw framed | 300 | 0.623 | 1.664 | 2.389 |
+| Timed socket owner portion | 300 | 0.316 | 1.014 | 1.472 |
+
+The client performs an account lookup before connection. The observations justify testing the existing UID endpoint directly. They cannot establish lookup cost or explain the prior tails by subtraction.

@@ -75,11 +75,25 @@ static void private_socket(void)
     snprintf(other,sizeof other,"%s/other",root);
     struct ipc_endpoint ep,again;
     struct stat st;
+    char selected[sizeof ep.path];
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_LEGACY);
+    assert(lstat(dir,&st)<0 && errno==ENOENT);
+    assert(ipc_client_path(dir,selected,3)==IPC_ROUTE_REFUSED);
     assert(!symlink(root,dir));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
     assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
     assert(!unlink(dir) && !mkdir(dir,0700) && !chmod(dir,0755));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
     assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
     assert(!chmod(dir,0700));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_LEGACY);
+    assert(!symlink(legacy,selected));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
+    assert(!unlink(selected));
+    int unexpected=open(selected,O_CREAT|O_EXCL|O_WRONLY,0600);
+    assert(unexpected>=0 && !close(unexpected));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
+    assert(!unlink(selected));
     assert(!symlink(dir,legacy));
     assert(ipc_publish_daemon(&ep,dir,legacy,4)<0);
     assert(!lstat(legacy,&st) && S_ISLNK(st.st_mode) && !unlink(legacy));
@@ -92,6 +106,15 @@ static void private_socket(void)
     assert(!close(old)); // a stale old-version socket can be replaced
     int server=ipc_publish_daemon(&ep,dir,legacy,4);
     assert(server>=0 && ipc_endpoint_matches(&ep.identity,legacy));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_PRIVATE);
+    assert(!strcmp(ep.path,selected));
+    assert(!link(selected,other));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
+    assert(!unlink(other));
+    assert(!chmod(selected,0644));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_REFUSED);
+    assert(!chmod(selected,0600));
+    assert(ipc_client_path(dir,selected,sizeof selected)==IPC_ROUTE_PRIVATE);
     assert(!lstat(legacy,&st) && st.st_nlink==2 && (st.st_mode&0777)==0600);
     assert(!lstat(dir,&st) && (st.st_mode&0777)==0700);
     for (int i=0;i<2;++i) {
@@ -117,6 +140,31 @@ static void private_socket(void)
     assert(!unlink(legacy));
     int replacement=ipc_listen(legacy,4);
     assert(replacement>=0 && !ipc_endpoint_matches(&ep.identity,legacy));
+    enum ipc_client_route route=ipc_client_path(dir,selected,sizeof selected);
+    assert(route==IPC_ROUTE_LEGACY);
+    // After a downgrade the replacement still speaks V2. The old listener
+    // has a live private name, but should never receive this request.
+    uint64_t deadline=ipc_now_ms()+1000;
+    int client=ipc_connect(route==IPC_ROUTE_LEGACY?legacy:selected,deadline);
+    assert(client>=0);
+    struct pollfd pending[]={{server,POLLIN,0},{replacement,POLLIN,0}};
+    assert(poll(pending,2,500)==1 && (pending[1].revents&POLLIN));
+    int peer=accept(replacement,NULL,NULL);
+    assert(peer>=0 && ipc_prepare_socket(peer));
+    const char body[]=IPC_V2_TOKEN "\0query\0--windows\0id\0";
+    int32_t length=sizeof body, received=0;
+    char buffer[sizeof body];
+    assert(ipc_write_exact(client,&length,sizeof length,deadline));
+    assert(ipc_write_exact(client,body,sizeof body,deadline) && !shutdown(client,SHUT_WR));
+    assert(ipc_read_exact(peer,&received,sizeof received,deadline) && received==length);
+    assert(ipc_read_exact(peer,buffer,sizeof buffer,deadline) && !memcmp(buffer,body,sizeof body));
+    assert(ipc_recv(peer,buffer,1,deadline)==0);
+    assert(ipc_reply_frame_write(peer,"[]",2,deadline) && !shutdown(peer,SHUT_WR));
+    size_t size=0;
+    assert(ipc_reply_frame_read(client,buffer,sizeof buffer,&size,deadline));
+    assert(size==2 && !memcmp(buffer,"[]",2) && poll(pending,2,0)==0);
+    close(peer);
+    close(client);
     ipc_endpoint_cleanup(&ep,legacy);
     assert(!lstat(legacy,&st) && S_ISSOCK(st.st_mode));
     assert(!close(replacement) && !close(server) && !unlink(legacy));

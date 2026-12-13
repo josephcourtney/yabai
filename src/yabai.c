@@ -61,8 +61,20 @@ static int client_send_message(int argc, char **argv)
     uint64_t start=cli_profile_enabled?diag_now():0;
     uint64_t cpu=cli_profile_enabled?diag_clock(CLOCK_THREAD_CPUTIME_ID):0;
     if (argc <= 1) { fprintf(stderr, "yabai-msg: no arguments\n"); return EXIT_FAILURE; }
-    struct passwd *pw = getpwuid(geteuid());
-    if (!pw) return EXIT_FAILURE;
+    uint64_t deadline = ipc_now_ms() + IPC_CLIENT_MS;
+    char directory[64], socket_file[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    if (!runtime_directory_path(directory,sizeof directory)) return EXIT_FAILURE;
+    enum ipc_client_route route=ipc_client_path(directory,socket_file,sizeof socket_file);
+    if (route==IPC_ROUTE_REFUSED) {
+        fprintf(stderr,"yabai-msg: unsafe or unavailable runtime endpoint\n");
+        return EXIT_FAILURE;
+    }
+    if (route==IPC_ROUTE_LEGACY) {
+        struct passwd *pw = getpwuid(geteuid());
+        if (!pw || !pw->pw_name || !*pw->pw_name) return EXIT_FAILURE;
+        int length=snprintf(socket_file,sizeof socket_file,SOCKET_PATH_FMT,pw->pw_name);
+        if (length<=0 || (size_t)length>=sizeof socket_file) return EXIT_FAILURE;
+    }
     size_t n = 1 + sizeof(IPC_V2_TOKEN);
     for (int i = 1; i < argc; ++i) {
         size_t len = strlen(argv[i]);
@@ -79,9 +91,6 @@ static int client_send_message(int argc, char **argv)
         off += len + 1;
     }
     if (!ipc_legacy_frame_valid(body + sizeof(IPC_V2_TOKEN), n - sizeof(IPC_V2_TOKEN))) { free(body); return EXIT_FAILURE; }
-    char socket_file[MAXLEN];
-    snprintf(socket_file, sizeof(socket_file), SOCKET_PATH_FMT, pw->pw_name);
-    uint64_t deadline = ipc_now_ms() + IPC_CLIENT_MS;
     uint64_t prepared=cli_profile_enabled?diag_now():0;
     int fd = ipc_connect(socket_file, deadline);
     uint64_t connected=cli_profile_enabled?diag_now():0;

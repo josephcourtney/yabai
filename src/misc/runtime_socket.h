@@ -11,6 +11,30 @@ struct ipc_endpoint {
     struct stat identity;
 };
 
+static inline bool ipc_daemon_path(char *path, size_t capacity, const char *directory)
+{
+    int n=snprintf(path,capacity,"%s/daemon.sock",directory);
+    return n>0 && (size_t)n<capacity;
+}
+
+enum ipc_client_route { IPC_ROUTE_REFUSED, IPC_ROUTE_LEGACY, IPC_ROUTE_PRIVATE };
+
+// Select once before connecting. Older daemons have no private endpoint.
+// Replacing the public name during a downgrade leaves a single stale link.
+static inline enum ipc_client_route ipc_client_path(const char *directory, char *path, size_t capacity)
+{
+    struct stat st;
+    if (!ipc_daemon_path(path,capacity,directory)) return IPC_ROUTE_REFUSED;
+    if (lstat(directory,&st)) return errno==ENOENT ? IPC_ROUTE_LEGACY : IPC_ROUTE_REFUSED;
+    if (!S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&07777)!=0700)
+        return IPC_ROUTE_REFUSED;
+    if (lstat(path,&st)) return errno==ENOENT ? IPC_ROUTE_LEGACY : IPC_ROUTE_REFUSED;
+    if (!S_ISSOCK(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&07777)!=0600)
+        return IPC_ROUTE_REFUSED;
+    if (st.st_nlink==1) return IPC_ROUTE_LEGACY;
+    return st.st_nlink==2 ? IPC_ROUTE_PRIVATE : IPC_ROUTE_REFUSED;
+}
+
 static inline bool ipc_endpoint_matches(const struct stat *record, const char *path)
 {
     struct stat current;
@@ -32,8 +56,7 @@ static inline int ipc_publish_daemon(struct ipc_endpoint *ep, const char *direct
 {
     struct sockaddr_un address;
     if (!ipc_address(legacy,&address)) return -1;
-    int n=snprintf(ep->path,sizeof ep->path,"%s/daemon.sock",directory);
-    if (n<0 || (size_t)n>=sizeof ep->path || !strcmp(ep->path,legacy)) return -1;
+    if (!ipc_daemon_path(ep->path,sizeof ep->path,directory) || !strcmp(ep->path,legacy)) return -1;
     if (!runtime_directory_prepare(directory)) return -1;
     struct stat old;
     bool stale = lstat(legacy,&old)==0;
