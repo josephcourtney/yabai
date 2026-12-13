@@ -15,7 +15,7 @@ def test_transfer_executor(tmp_path):
     body = sa[sa.index("#define sa_payload_init()"):sa.index("bool scripting_addition_focus_space(")]
     body += sa[sa.index("bool scripting_addition_move_window_list_to_space("):]
     body += manager[manager.index("static bool space_transfer_bridge_rejected("):
-                    manager.index("static inline uint64_t space_manager_find_first_user_space_for_display(")]
+                    manager.index('#include "space_swap.c"')]
     (tmp_path / "executor.inc").write_text(body)
     binary = tmp_path / "executor"
     fixture = Path(__file__).parent / "native/s01_executor.m"

@@ -1937,16 +1937,16 @@ static bool space_transfer_error(FILE *rsp, enum space_op_error result)
 {
     switch (result) {
     case SPACE_OP_ERROR_TRANSFER_REFUSED:
-        daemon_fail(rsp, "Space transfer refused before submission.\n");
+        daemon_fail(rsp, "Space operation refused before submission.\n");
         return true;
     case SPACE_OP_ERROR_TRANSFER_PENDING:
-        daemon_fail(rsp, "Space transfer unconfirmed. Check membership before retrying.\n");
+        daemon_fail(rsp, "Space operation unconfirmed. Check Space and window membership before retrying.\n");
         return true;
     case SPACE_OP_ERROR_TRANSFER_PARTIAL:
         daemon_fail(rsp, "Space transfer incomplete. Some windows or settings may have changed.\n");
         return true;
     case SPACE_OP_ERROR_GESTURE_PENDING:
-        daemon_fail(rsp, "cannot switch spaces while a gesture is pending.\n");
+        daemon_fail(rsp, "cannot change spaces while a gesture is pending.\n");
         return true;
     default: return false;
     }
@@ -2071,6 +2071,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             }
 
             enum space_op_error result = space_manager_add_space(acting_sid);
+            if (space_transfer_error(rsp,result)) return;
             if (result == SPACE_OP_ERROR_MISSING_SRC) {
                 daemon_fail(rsp, "could not locate the space to act on.\n");
             } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
@@ -2092,6 +2093,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             }
 
             enum space_op_error result = space_manager_destroy_space(acting_sid);
+            if (space_transfer_error(rsp,result)) return;
             if (result == SPACE_OP_ERROR_MISSING_SRC) {
                 daemon_fail(rsp, "could not locate the space to act on.\n");
             } else if (result == SPACE_OP_ERROR_INVALID_SRC) {

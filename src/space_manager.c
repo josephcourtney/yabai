@@ -698,44 +698,6 @@ bool space_manager_confirm_window_on_space(uint64_t sid, uint32_t wid)
     return sid && window_single_space(wid) == sid;
 }
 
-static inline uint64_t space_manager_find_first_user_space_for_display(uint32_t did)
-{
-    int count;
-    uint64_t *space_list = display_space_list(did, &count);
-    if (!space_list) return 0;
-
-    for (int i = 0; i < count; ++i) {
-        uint64_t sid = space_list[i];
-
-        if (space_is_user(sid)) {
-            return sid;
-        }
-    }
-
-    return 0;
-}
-
-static inline bool space_manager_is_space_last_user_space(uint64_t sid)
-{
-    bool result = true;
-
-    int count;
-    uint64_t *space_list = display_space_list(space_display_id(sid), &count);
-    if (!space_list) return true;
-
-    for (int i = 0; i < count; ++i) {
-        uint64_t c_sid = space_list[i];
-        if (sid == c_sid) continue;
-
-        if (space_is_user(c_sid)) {
-            result = false;
-            break;
-        }
-    }
-
-    return result;
-}
-
 #include "space_swap.c"
 
 #include "space_reorder.c"
@@ -958,43 +920,6 @@ enum space_op_error space_manager_switch_space(uint64_t sid)
     }
 
     return scripting_addition_focus_space(sid) ? SPACE_OP_ERROR_SUCCESS : SPACE_OP_ERROR_SCRIPTING_ADDITION;
-}
-
-enum space_op_error space_manager_destroy_space(uint64_t sid)
-{
-    bool is_in_mc = mission_control_is_active();
-    if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
-
-    if (!sid) return SPACE_OP_ERROR_MISSING_SRC;
-    if (!space_is_user(sid)) return SPACE_OP_ERROR_INVALID_TYPE;
-    if (space_manager_is_space_last_user_space(sid)) return SPACE_OP_ERROR_INVALID_SRC;
-
-    uint32_t did = space_display_id(sid);
-    uint64_t first_sid = space_manager_find_first_user_space_for_display(did);
-
-    bool is_animating = display_manager_display_is_animating(did);
-    if (is_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
-
-    bool success = scripting_addition_destroy_space(sid);
-    if (!success) return SPACE_OP_ERROR_SCRIPTING_ADDITION;
-
-    if (first_sid) {
-        window_manager_validate_and_check_for_windows_on_space(&g_space_manager, &g_window_manager, first_sid);
-    }
-
-    return SPACE_OP_ERROR_SUCCESS;
-}
-
-enum space_op_error space_manager_add_space(uint64_t sid)
-{
-    bool is_in_mc = mission_control_is_active();
-    if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
-    if (!sid)     return SPACE_OP_ERROR_MISSING_SRC;
-
-    bool is_animating = display_manager_display_is_animating(space_display_id(sid));
-    if (is_animating) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
-
-    return scripting_addition_create_space(sid) ? SPACE_OP_ERROR_SUCCESS : SPACE_OP_ERROR_SCRIPTING_ADDITION;
 }
 
 void space_manager_assign_process_to_space(pid_t pid, uint64_t sid)

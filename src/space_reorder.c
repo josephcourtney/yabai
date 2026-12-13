@@ -164,3 +164,74 @@ enum space_op_error space_manager_move_space_to_display(struct space_manager *sm
     }
     return SPACE_OP_ERROR_SUCCESS;
 }
+
+// The larger observation must differ by precisely one ID in any position.
+// Preserve the full order of all other Spaces, including fullscreen entries.
+static uint64_t space_order_extra(const struct space_order *larger, const struct space_order *smaller)
+{
+    if (larger->count != smaller->count + 1) return 0;
+    int i = 0;
+    while (i < smaller->count && larger->ids[i] == smaller->ids[i]) ++i;
+    uint64_t extra = larger->ids[i];
+    for (; i < smaller->count; ++i) if (larger->ids[i+1] != smaller->ids[i]) return 0;
+    return extra;
+}
+
+static enum space_op_error space_change_count(uint64_t sid, bool create)
+{
+    if (mission_control_is_active()) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
+    if (space_manager_gesture_busy()) return SPACE_OP_ERROR_GESTURE_PENDING;
+    if (!sid) return SPACE_OP_ERROR_MISSING_SRC;
+    uint32_t did = space_display_id(sid);
+    if (!did) return SPACE_OP_ERROR_MISSING_SRC;
+    if (display_manager_display_is_animating(did)) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
+
+    uint64_t start = diag_now(), survivor = 0, visible = display_space_id(did);
+    struct space_order before, live;
+    if (!space_order_read(did,&before) || space_order_index(&before,sid)<0 ||
+        space_order_index(&before,visible)<0 || (create && before.count == SPACE_ORDER_LIMIT))
+        return SPACE_OP_ERROR_TRANSFER_REFUSED;
+    if (!create) {
+        if (!space_is_user(sid)) return SPACE_OP_ERROR_INVALID_TYPE;
+        for (int i=0; i<before.count; ++i) {
+            if (before.ids[i]!=sid && space_is_user(before.ids[i])) {
+                survivor = before.ids[i];
+                break;
+            }
+        }
+        if (!survivor) return SPACE_OP_ERROR_INVALID_SRC;
+    }
+    if (!space_order_read(did,&live) || live.count != before.count ||
+        memcmp(live.ids,before.ids,before.count*sizeof sid) || space_display_id(sid)!=did ||
+        display_space_id(did)!=visible || (!create && space_display_id(survivor)!=did) ||
+        mission_control_is_active() || display_manager_display_is_animating(did) || !space_swap_in_time(start))
+        return SPACE_OP_ERROR_TRANSFER_REFUSED;
+
+    bool accepted = create ? scripting_addition_create_space(sid) : scripting_addition_destroy_space(sid);
+    if (!accepted) return scripting_addition_last_result()==SA_RESULT_UNCONFIRMED ?
+        SPACE_OP_ERROR_TRANSFER_PENDING : SPACE_OP_ERROR_SCRIPTING_ADDITION;
+    if (!space_order_read(did,&live) || !space_swap_in_time(start)) return SPACE_OP_ERROR_TRANSFER_PENDING;
+    if (create) {
+        uint64_t added = space_order_extra(&live,&before);
+        if (!added || !space_is_user(added) || space_display_id(added)!=did)
+            return SPACE_OP_ERROR_TRANSFER_PENDING;
+    } else {
+        uint64_t current = display_space_id(did);
+        if (space_order_extra(&before,&live)!=sid || space_order_index(&live,current)<0 ||
+            (visible==sid ? !space_is_user(current) : current!=visible) ||
+            !space_is_user(survivor) || space_display_id(survivor)!=did)
+            return SPACE_OP_ERROR_TRANSFER_PENDING;
+        window_manager_validate_and_check_for_windows_on_space(&g_space_manager,&g_window_manager,survivor);
+    }
+    return SPACE_OP_ERROR_SUCCESS;
+}
+
+enum space_op_error space_manager_destroy_space(uint64_t sid)
+{
+    return space_change_count(sid,false);
+}
+
+enum space_op_error space_manager_add_space(uint64_t sid)
+{
+    return space_change_count(sid,true);
+}

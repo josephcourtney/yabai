@@ -27,7 +27,7 @@ static uint32_t space_display_id(uint64_t sid)
 static uint64_t *display_space_list(uint32_t did, int *count)
 {
     assert(did && did<=2);
-    if (++reads==drift) ids[0][1]=4321;
+    if (++reads==drift) ids[0][counts[0]-1]=4321;
     *count = counts[did-1];
     return ids[did-1];
 }
@@ -83,11 +83,40 @@ static bool scripting_addition_move_space_to_display(uint64_t sid,uint64_t ancho
     if (focus) active=visible[0];
     return true;
 }
+static struct space_manager g_space_manager;
+static int g_window_manager;
+static uint64_t validated;
+static void window_manager_validate_and_check_for_windows_on_space(struct space_manager *sm, int *wm, uint64_t sid)
+{
+    assert(sm==&g_space_manager && wm==&g_window_manager && !validated);
+    validated=sid;
+}
+static bool scripting_addition_destroy_space(uint64_t sid)
+{
+    if (++calls==fail) return false;
+    if (calls==pending) return true;
+    int n=0;
+    for (int i=0;i<counts[0];++i) if (ids[0][i]!=sid) ids[0][n++]=ids[0][i];
+    counts[0]=n;
+    if (visible[0]==sid) visible[0]=ids[0][n-1];
+    return true;
+}
+static bool scripting_addition_create_space(uint64_t sid)
+{
+    assert(space_display_id(sid)==1);
+    if (++calls==fail) return false;
+    if (calls==pending) return true;
+    memmove(ids[0]+2,ids[0]+1,(counts[0]-1)*sizeof sid);
+    ids[0][1]=87;
+    ++counts[0];
+    return true;
+}
 #include "../../src/space_reorder.c"
 
 static void reset(int n)
 {
     calls=fail=pending=reads=drift=0;
+    validated=0;
     busy=no_focus=false;
     counts[0]=n;
     counts[1]=1;
@@ -140,5 +169,29 @@ int main(void)
     assert(space_manager_move_space_to_display(&sm,active,2)==SPACE_OP_ERROR_TRANSFER_PENDING && sm.invalidated==3);
     reset(4); expected_replacement=ids[0][1]; no_focus=true;
     assert(space_manager_move_space_to_display(&sm,active,2)==SPACE_OP_ERROR_TRANSFER_PARTIAL && sm.invalidated==4);
+    reset(4); fullscreen=ids[0][1];
+    uint64_t survivor=ids[0][2];
+    assert(space_manager_destroy_space(active)==SPACE_OP_ERROR_SUCCESS && calls==1 && validated==survivor);
+    reset(4);
+    assert(space_manager_destroy_space(ids[0][3])==SPACE_OP_ERROR_SUCCESS && calls==1 && validated==active);
+    reset(2); fullscreen=ids[0][1];
+    assert(space_manager_destroy_space(active)==SPACE_OP_ERROR_INVALID_SRC && !calls);
+    assert(space_manager_destroy_space(fullscreen)==SPACE_OP_ERROR_INVALID_TYPE && !calls);
+    assert(space_manager_add_space(fullscreen)==SPACE_OP_ERROR_SUCCESS && calls==1 && !validated);
+    for (int create=0; create<=1; ++create) {
+        enum space_op_error (*op)(uint64_t)=create ? space_manager_add_space : space_manager_destroy_space;
+        reset(4); busy=true;
+        assert(op(active)==SPACE_OP_ERROR_GESTURE_PENDING && !calls);
+        reset(4); fail=1;
+        assert(op(active)==SPACE_OP_ERROR_SCRIPTING_ADDITION && calls==1 && !validated);
+        reset(4); pending=fail=1;
+        assert(op(active)==SPACE_OP_ERROR_TRANSFER_PENDING && calls==1 && !validated);
+        reset(4); pending=1;
+        assert(op(active)==SPACE_OP_ERROR_TRANSFER_PENDING && calls==1 && !validated);
+        reset(4); drift=2;
+        assert(op(active)==SPACE_OP_ERROR_TRANSFER_REFUSED && !calls);
+        reset(4); drift=3;
+        assert(op(ids[0][3])==SPACE_OP_ERROR_TRANSFER_PENDING && calls==1 && !validated);
+    }
     printf("Space reorder: %d permutations plus failure and replacement controls passed\n",tested);
 }
