@@ -130,7 +130,7 @@ def test_focus_reconciliation_requires_live_agreement_and_validates_pair_before_
     display=EV.split("static EVENT_HANDLER(DISPLAY_CHANGED)",1)[1].split("static EVENT_HANDLER(",1)[0]
     assert "application_focused_window(window->application)!=window->id" in focus
     assert "display_manager_active_display_id()!=did" in focus
-    assert "window_space(window->id)!=sid" in focus
+    assert "window_single_space(window->id)!=sid" in focus
     assert "focus_reconcile_pending=true" in focus
     assert "event_loop_post" in focus and "CGPostMouseEvent" not in focus
     assert display.index("space_display_id(new_sid)!=new_did")<display.index("g_display_manager.current_display_id=new_did")

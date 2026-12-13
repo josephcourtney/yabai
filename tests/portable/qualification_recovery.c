@@ -27,6 +27,7 @@ int main(void)
     assert(!qualification_recovery_record_retired(&q,17,101,107));
     assert(qualification_recovery_membership(true,false,false,1,false));
     assert(qualification_recovery_membership(false,true,true,0,true));
+    assert(!qualification_recovery_membership(false,true,true,-1,true));
     assert(!qualification_recovery_membership(false,true,false,0,true));
     assert(!qualification_recovery_membership(false,false,true,0,true));
     assert(!qualification_recovery_membership(false,true,true,0,false));

@@ -175,7 +175,7 @@ static void focus_reconcile_window(struct window *window)
     uint64_t sid=display_space_id(did);
     if(!sid || (did==g_display_manager.current_display_id && sid==g_space_manager.current_space_id)) return;
     if(display_manager_active_display_id()!=did || space_display_id(sid)!=did ||
-       window_space(window->id)!=sid || !space_is_visible(sid) ||
+       window_single_space(window->id)!=sid || !space_is_visible(sid) ||
        !application_is_frontmost(window->application) ||
        application_focused_window(window->application)!=window->id) return;
     focus_reconcile_pending=true;
@@ -185,8 +185,10 @@ static void focus_reconcile_window(struct window *window)
 static void window_did_receive_focus(struct window_manager *wm, struct mouse_state *ms, struct window *window)
 {
     struct window *focused_window = window_manager_find_window(wm, wm->focused_window_id);
-    if (focused_window && focused_window != window && window_space(focused_window->id) == window_space(window->id)) {
-        window_manager_set_window_opacity(wm, focused_window, g_window_manager.normal_window_opacity);
+    if (focused_window && focused_window != window) {
+        uint64_t prior_sid = window_space(focused_window->id);
+        if (prior_sid && prior_sid == window_space(window->id))
+            window_manager_set_window_opacity(wm, focused_window, g_window_manager.normal_window_opacity);
     }
 
     window_manager_set_window_opacity(wm, window, wm->active_window_opacity);
@@ -904,7 +906,9 @@ static EVENT_HANDLER(APPLICATION_VISIBLE)
         struct window *window = window_list[i];
 
         if (window_manager_should_manage_window(window) && !window_manager_find_managed_window(&g_window_manager, window)) {
-            struct view *view = space_manager_find_view(&g_space_manager, window_space(window->id));
+            uint64_t sid = window_single_space(window->id);
+            if (!sid) continue;
+            struct view *view = space_manager_find_view(&g_space_manager, sid);
             if (view->layout == VIEW_FLOAT) continue;
 
             //
@@ -1122,7 +1126,7 @@ static bool qualification_recovery_matches(struct application *app,uint32_t id,u
     if(!exact) {
         // Record raw membership count and first returned Space (if valid).
         r1_note(&registration_recovery,(struct r1_key){app->pid,id,app->reconcile_generation},
-            spaces && count>0?spaces[0]:0,now,R1_QUAL_MEMBERSHIP,0,(unsigned)count);
+            spaces && count>0?spaces[0]:0,now,R1_QUAL_MEMBERSHIP,count<0 ? -1 : 0,count<0 ? 0 : (unsigned)count);
     }
     if(!qualification_recovery_membership(exact,native,suppressing,count,anchor_valid)) rejected|=32u;
     else if(!exact && !rejected)
@@ -1576,12 +1580,8 @@ static EVENT_HANDLER(WINDOW_RESIZED)
 
         window->frame = window_ax_frame(window);
 
-        uint64_t sid = window_space(window->id);
-        if (!sid || !space_is_user(sid)) {
-            sid = space_manager_active_space();
-        }
-
-        if (window_manager_should_manage_window(window)) {
+        uint64_t sid = window_single_space(window->id);
+        if (sid && space_is_user(sid) && window_manager_should_manage_window(window)) {
             struct view *view = window_manager_find_managed_window(&g_window_manager, window);
             if (!view) {
                 view = space_manager_tile_window_on_space(&g_space_manager, window, sid);

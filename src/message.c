@@ -3151,7 +3151,12 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
                 }
             }
 
-            display_serialize(rsp, space_display_id(acting_sid), properties.flags);
+            uint32_t did = space_display_id(acting_sid);
+            if (!did) {
+                daemon_fail(rsp, "could not resolve display for space.\n");
+                return;
+            }
+            display_serialize(rsp, did, properties.flags);
             fprintf(rsp, "\n");
         } else if (token_equals(option, ARGUMENT_QUERY_WINDOW)) {
             struct window *acting_window = window_manager_focused_window(&g_window_manager);
@@ -3165,11 +3170,12 @@ static void handle_domain_query(FILE *rsp, struct token domain, char *message)
                 }
             }
 
-            if (acting_window) {
-                display_serialize(rsp, window_display_id(acting_window->id), properties.flags);
+            uint32_t did = acting_window ? window_display_id(acting_window->id) : 0;
+            if (did) {
+                display_serialize(rsp, did, properties.flags);
                 fprintf(rsp, "\n");
             } else {
-                daemon_fail(rsp, "could not find window to retrieve display details.\n");
+                daemon_fail(rsp, "could not resolve display for window.\n");
             }
         } else if (token_is_valid(option)) {
             daemon_fail(rsp, "unknown option '%.*s' given to command '%.*s' for domain '%.*s'\n", option.length, option.text, command.length, command.text, domain.length, domain.text);

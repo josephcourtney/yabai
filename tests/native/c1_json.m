@@ -42,6 +42,8 @@ static void command(char *body, bool valid)
 
 static void numbers(void)
 {
+    command("query\0--displays\0--window\0", false);
+    command("query\0--displays\0--space\0", false);
     int fields[4] = {0};
     char mode[6] = "orig";
     assert(!parse_integer_fields("abs:1:2:3:2147483648",mode,sizeof mode,fields,4));

@@ -2018,7 +2018,8 @@ enum window_op_error window_manager_set_window_insertion(struct space_manager *s
 {
     TIME_FUNCTION;
 
-    uint64_t sid = window_space(window->id);
+    uint64_t sid = window_single_space(window->id);
+    if (!sid) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
     struct view *view = space_manager_find_view(sm, sid);
     if (view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
 

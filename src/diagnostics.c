@@ -652,7 +652,7 @@ static void diag_command(FILE *rsp,char *message)
         bool tracked=window && window->application==front;
         uint32_t did=actual?window_display_id(actual):0;
         uint64_t sid=did?display_space_id(did):0;
-        uint64_t member=actual?window_space(actual):0;
+        uint64_t member=actual?window_single_space(actual):0;
         fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"revision\":%llu,\"epoch\":%llu,"
             "\"cached_display\":%u,\"cached_space\":%llu,\"cached_front_pid\":%d,\"cached_window\":%u,"
             "\"menu_display\":%u,\"menu_space\":%llu,\"front_application_pid\":%d,"

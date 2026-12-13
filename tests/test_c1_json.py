@@ -19,6 +19,9 @@ static struct window synthetic_window;
 #define window_manager_resize_window_relative(wm,win,type,x,y,a) synthetic_float(2,type,x,y)
 #define window_manager_adjust_window_ratio(wm,win,type,r) synthetic_float(3,type,r,0)
 #define space_manager_active_space() 77
+#define window_display_id(wid) 0
+#define space_display_id(sid) 0
+#define display_serialize(...) abort()
 #define space_manager_mark_spaces_invalid(sm) (++updates)
 #define space_manager_set_padding_for_space(sm,sid,type,t,b,l,r) synthetic_padding(sid,type,t,b,l,r)
 #define space_manager_set_gap_for_space(sm,sid,type,gap) synthetic_gap(sid,type,gap)
@@ -28,6 +31,9 @@ static struct window synthetic_window;
 #undef window_manager_resize_window_relative
 #undef window_manager_adjust_window_ratio
 #undef space_manager_active_space
+#undef window_display_id
+#undef space_display_id
+#undef display_serialize
 #undef space_manager_mark_spaces_invalid
 #undef space_manager_set_padding_for_space
 #undef space_manager_set_gap_for_space

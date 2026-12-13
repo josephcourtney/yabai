@@ -32,9 +32,10 @@ def test_session_final_membership(tmp_path):
             "space_window_inventory": "return inventory(sid, windows, count);",
         },
         "window.c": {
-            "window_space_list": """
-                *count = scenario == STICKY && moves == 2 && wid == 1 ? 2 : 1;
-                return &locations[wid];
+            "window_read_spaces": """
+                if (first) *first = locations[wid];
+                if (all) *all = &locations[wid];
+                return scenario == STICKY && moves == 2 && wid == 1 ? 2 : 1;
             """,
         },
         "event_loop.c": {
@@ -47,6 +48,7 @@ def test_session_final_membership(tmp_path):
                 if (scenario == DUPLICATE_TARGET && desktop_id == 2) return spaces[0];
                 return desktop_id >= 1 && desktop_id <= 3 ? spaces[desktop_id - 1] : 0;
             """,
+            "space_transfer_destination_valid": "return sid == spaces[0] || sid == spaces[1] || sid == spaces[2];",
             "space_manager_move_window_list_to_space": """
                 assert(window_count == 1 && ++moves <= 2);
                 uint32_t wid = window_list[0];

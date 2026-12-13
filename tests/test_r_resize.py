@@ -20,7 +20,11 @@ def test_resize_gestures(tmp_path):
         "window.c": {
             "window_ax_frame": "++reads; return unreadable ? CGRectZero : actual[window->id];",
             "window_space": "return locations[wid];",
-            "window_space_list": "*count = 1; return &locations[wid];",
+            "window_read_spaces": """
+                if (first) *first = locations[wid];
+                if (all) *all = &locations[wid];
+                return 1;
+            """,
             "window_is_fullscreen": "return false;",
         },
         "window_manager.c": {

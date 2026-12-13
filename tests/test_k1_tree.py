@@ -14,13 +14,18 @@ def test_managed_placement(tmp_path):
     # Fail before running if any adapter failed to match its definition.
     adapters = {
         "window.c": {
-            "window_space_list": "*count = membership_count; return &locations[wid];",
+            "window_read_spaces": """
+                if (first) *first = locations[wid];
+                if (all) *all = &locations[wid];
+                return membership_count;
+            """,
             "window_space": "return locations[wid];",
         },
         "space.c": {"space_is_user": "return false;", "space_is_visible": "return false;"},
         "view.c": {"view_update": "return;", "insert_feedback_show": "return;"},
         "event_loop.c": {"space_membership_probe_schedule": "++probes;"},
         "space_manager.c": {
+            "space_transfer_destination_valid": "return sid == UINT64_C(0x100000001) || sid == UINT64_C(0x200000001);",
             "space_manager_move_window_list_to_space": """
                 ++batches;
                 for (int i=0; i<window_count; ++i) {

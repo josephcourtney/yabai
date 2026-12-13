@@ -531,7 +531,9 @@ struct view *space_manager_tile_window_on_space(struct space_manager *sm, struct
 
 void space_manager_toggle_window_split(struct space_manager *sm, struct window *window)
 {
-    struct view *view = space_manager_find_view(sm, window_space(window->id));
+    uint64_t sid = window_single_space(window->id);
+    if (!sid) return;
+    struct view *view = space_manager_find_view(sm, sid);
     if (view->layout != VIEW_BSP) return;
 
     struct window_node *node = view_find_window_node(view, window->id);

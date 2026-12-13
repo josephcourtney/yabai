@@ -14,6 +14,7 @@ def test_scratchpad_transfer(tmp_path):
         "event_loop.c": {"creation_server_owner": "return server_owner && expected == 11 && id == 9;"},
         "space_manager.c": {
             "space_manager_active_space": "return active;",
+            "space_transfer_destination_valid": "return user_space && sid == active;",
             "space_manager_move_window_list_to_space": """
                 assert(window_count == 1 && window_list[0] == 9);
                 struct window *window = window_manager_find_window(&g_window_manager, window_list[0]);
@@ -28,7 +29,12 @@ def test_scratchpad_transfer(tmp_path):
             """,
         },
         "window.c": {
-            "window_space_list": "*count = memberships; return bad_inventory ? NULL : locations;",
+            "window_read_spaces": """
+                if (bad_inventory || !memberships) return bad_inventory ? -1 : 0;
+                if (first) *first = locations[0];
+                if (all) *all = &locations[0];
+                return memberships;
+            """,
             "window_is_standard": "return true;",
             "window_level_is_standard": "return true;",
             "window_can_move": "return true;",
