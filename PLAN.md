@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[Tart qualification](docs/tart-qualification-2026-12-13.md) records Gate B and diagnostic screening at 9cb25b22, the G1 limit mismatch and failed Zen and RQ1 trials on 26B123. The 5a062f8 broker smoke passed. Guest observations motivated 17b966c fixture insets and e41a979 Zen role checks. New CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
+[Tart qualification](docs/tart-qualification-2026-12-13.md) records Gate B and diagnostic screening at 9cb25b22, the G1 limit mismatch and failed Zen and RQ1 trials on 26B123. The 5a062f8 broker smoke passed. RQ1 and RQ2 passed in Tart at e41a979 using the 17b966c opt-in inset. RQ3 and RQ4 remain open. New CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
 
 [December 13 development evidence and decision coverage](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 

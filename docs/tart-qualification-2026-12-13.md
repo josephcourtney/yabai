@@ -62,3 +62,16 @@ The separate supervised O5/O6 smoke on an empty guest desktop used a mode 0600 b
 The retained incident replayed with complete retained events and unobservable cause. Injected loss, duplication, swaps and regressing clock each produced event_discontinuity. The visibility input from this run was unobservable due to an incompatible observation bracket. The replay refused to use it as a positive control for timeout or late-read injection. Empty guard results on the previous build do not transfer here.
 
 The 5a062f8 RQ1 refusal showed the [fixture boundary problem](operator-session-2026-12-13.md#optional-two-point-fixture-inset-on-26b123) on the single anchor ID. RQ2 remained blocked. The [Zen selection refusal and two read-only characterizations](interactive-qualification.md#zen-1243b-in-tart--december-13) identified missing browser chrome before the application role read. All four retained reports passed integrity checks with zero losses, cleanup passed and no profile references remained. No selection or browser mutation was substituted. The guest and host copies of evidence-02.tgz matched SHA-256 `8f408ff943a3895fd432757e0083edce7033f6933e4aecce94fce84b9bd0bc02`. Replay outputs were produced separately.
+
+## Paired registration · e41a979de36c4b2b3a3c25ef9d4ddd39f16e1af9
+
+The guest ran 1,278 Python cases successfully with four optional skips, 56 native cases, portable and sanitizer checks, then 483 dashboard cases. No warnings in either build log. UI driver SHA-256 `f07f512d28f579d84c3b4f7e25fc236816912886ce4614aaaa8206cf9c2c7e93`. Other signed artifacts match the 9cb25b22 table. The new clean suite verified on 26B123. Candidate and driver preflight, foreground identity, smoke and 12 IPC controls passed. Inventory again showed a single visible empty unlabeled float Space on the only display. The two separate runs used the [opt-in two-point inset](operator-session-2026-12-13.md#optional-two-point-fixture-inset-on-26b123) and disabled screenshots.
+
+| Phase | PID | Anchor → target | Ledger | Suppressed to recovered | Recorder | Timeline |
+| --- | ---: | --- | --- | ---: | --- | ---: |
+| RQ1 standard | 14368 | 110 → 111 | 3–6 | 705.384 ms | 503 → 847 | 34 |
+| RQ2 off | 15034 | 117 → 118 | 2–5 | 1,440.934 ms | 504 → 504 | 35 |
+
+Each anchor arrived through ax_created path 1. Each distinct second ID had exactly one suppression followed by missing, ax_found and registered, all in application generation 2 in its own session. Both recovered through missed path 3 within the lease. No history overwrite or residual candidate. AX/CG, nonce titles, Space and BSP identities matched and both windows showed zero geometry delta and observed_fit. The asynchronous observer retired after each recovery. Both archives verified with zero losses, both cleanup reports passed, padding returned to zero, float and the empty label were restored, and subsequent guest checks found no ordinary windows or running daemon. RQ2 disabled recording after diagnostic startup and before the first stimulus.
+
+Both receipts are **passed_partial_coverage**. These two timings do not establish a recording overhead difference. RQ3 real-app launch/relaunch, RQ4 adverse timing and performance, original zero-padding edge placement, real hardware and promotion remain open.
