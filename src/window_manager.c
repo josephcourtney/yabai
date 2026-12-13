@@ -2968,7 +2968,17 @@ static void window_manager_validate_windows_on_space(struct window_manager *wm, 
 
         if (!found) {
             struct window *window = managed_window;
-            if (!window) continue;
+            uint32_t wid = view_window_list[i];
+            struct view *owner = table_find(&wm->managed_window, &wid);
+            // A stale leaf is local to this tree. Removing it cannot revoke
+            // or adjust a newer placement with the same WindowServer ID.
+            if (!window || owner != view) {
+                if (window && mouse_is_active_move(&g_mouse_state, window)) continue;
+                view_remove_window_id(view, wid);
+                if (owner == view) window_manager_remove_managed_window(wm, wid);
+                view_set_flag(view, VIEW_IS_DIRTY);
+                continue;
+            }
 
             // A managed window may appear on a destination display while the
             // modifier drag is still held. Retain its source BSP membership

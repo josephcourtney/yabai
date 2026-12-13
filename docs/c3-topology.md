@@ -41,3 +41,9 @@ An ordinary destroy signal now schedules one owner recheck after 150 ms. The cal
 The K1 test added a stale leaf sharing a WID with a different owner and a map entry missing from the retiring tree. Before the fix, the former lost its valid mapping. A first fixture compilation also found a duplicate local variable, corrected before reproducing the behavioral failure. Clear, destroy and layout reconstruction now detach precisely the entries still pointing at the retiring view and clear consumed insertion state. Teardown scans the managed table once per replaced view. The native performance cost remains unmeasured.
 
 Ten focused pytest cases passed across K1 tree, S01, C3 and resize. Synthetic owner cases include current/recycled IDs with equal low words, repeated notifications, stale rechecks, failed CG observation, missing or malformed topology, retained current views and a single successful ordinary retirement. No live desktop changes were made.
+
+## K1 validation after a placement change
+
+The retirement fix covered view destruction. A separate stale leaf removed during ordinary per-Space validation could still remove another view's live mapping and reset the window's layer. At 7f02a197 the K1 native fixture lost the left view's mapping when it validated a different view with an empty complete inventory. Removal now works by ID inside the affected tree. Only the current map owner can clear a mapping or adjust a registered window. An orphan without a registration can also be removed without fabricating a window. A held move remains protected.
+
+The K1, resize, startup and restore suites passed 41 checks together. Native controls check the surviving owner, local removal, dirty state, orphan mapping cleanup and subsequent retirement. These are synthetic inventories. They do not establish completeness of real WindowServer observations.

@@ -852,9 +852,9 @@ struct window_node *view_find_window_node(struct view *view, uint32_t window_id)
     return NULL;
 }
 
-struct window_node *view_remove_window_node(struct view *view, struct window *window)
+static struct window_node *view_remove_window_id(struct view *view, uint32_t wid)
 {
-    struct window_node *node = view_find_window_node(view, window->id);
+    struct window_node *node = view_find_window_node(view, wid);
     if (!node) return NULL;
 
     if (node->window_count > 1) {
@@ -862,12 +862,12 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
         bool removed_order = false;
 
         for (int i = 0; i < node->window_count; ++i) {
-            if (!removed_entry && node->window_list[i] == window->id) {
+            if (!removed_entry && node->window_list[i] == wid) {
                 memmove(node->window_list + i, node->window_list + i + 1, sizeof(uint32_t) * (node->window_count - i - 1));
                 removed_entry = true;
             }
 
-            if (!removed_order && node->window_order[i] == window->id) {
+            if (!removed_order && node->window_order[i] == wid) {
                 memmove(node->window_order + i, node->window_order + i + 1, sizeof(uint32_t) * (node->window_count - i - 1));
                 removed_order = true;
             }
@@ -878,7 +878,7 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
         --node->window_count;
         insert_feedback_rekey(node);
 
-        if (view->insertion_point == window->id) {
+        if (view->insertion_point == wid) {
             view->insertion_point = node->window_order[0];
         }
 
@@ -893,7 +893,7 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
         return NULL;
     }
 
-    if (view->insertion_point == window->id) view->insertion_point = 0;
+    if (view->insertion_point == wid) view->insertion_point = 0;
     struct window_node *parent = node->parent;
     struct window_node *child  = window_node_is_right_child(node)
                                ? parent->left
@@ -970,6 +970,11 @@ struct window_node *view_remove_window_node(struct view *view, struct window *wi
     }
 
     return parent;
+}
+
+struct window_node *view_remove_window_node(struct view *view, struct window *window)
+{
+    return view_remove_window_id(view, window->id);
 }
 
 bool view_stack_has_room(struct window_node *node, uint32_t wid)
