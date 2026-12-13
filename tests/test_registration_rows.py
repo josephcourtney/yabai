@@ -40,3 +40,9 @@ def test_rows(rows, path, issue):
 @pytest.mark.parametrize("issue", ["generation", "duplicate", "desktop", "id-error", "pid-error", "foreign", "server"])
 def test_refresh_dispatch(rows, issue):
     subprocess.run([rows, "dispatch", issue], check=True, timeout=5)
+
+
+@pytest.mark.parametrize("path", ["delayed", "launch"])
+@pytest.mark.parametrize("issue", ["reject", "unavailable"])
+def test_rejected_initial_registration(rows, path, issue):
+    subprocess.run([rows, path, issue], check=True, timeout=5)

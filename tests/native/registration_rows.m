@@ -11,7 +11,7 @@ enum { kAXErrorSuccess, kAXErrorNoValue, kAXErrorCannotComplete, WINDOW_CREATED 
 #define AXUIElementGetTypeID CFDataGetTypeID
 #define EVENT_HANDLER(type) void type##_handler(void *context, int param1)
 #define ts_alloc_list(type,n) calloc(n, sizeof(type))
-struct application { pid_t pid; uint64_t reconcile_generation; CFTypeRef ref; };
+struct application { bool startup_refresh_on_activation; pid_t pid; uint64_t reconcile_generation; CFTypeRef ref; };
 static struct application app = { .pid = 43, .reconcile_generation = 99 };
 struct window { uint32_t id; enum admission_cause cause; };
 static struct window windows[4];
@@ -28,7 +28,7 @@ static AXError diag_ax_copy(AXUIElementRef ref, CFStringRef key, CFTypeRef *valu
 {
     assert(CFEqual(key, kAXWindowsAttribute));
     *value = CFRetain(inventory);
-    return kAXErrorSuccess;
+    return ISSUE("unavailable") ? kAXErrorCannotComplete : kAXErrorSuccess;
 }
 
 static uint32_t element_id(AXUIElementRef ref)
@@ -77,6 +77,7 @@ static struct window *window_manager_create_and_add_window(struct space_manager 
 {
     assert(a == &app && id == element_id(ref) && !windows[id].id);
     CFRelease(ref);
+    if (id==2 && ISSUE("reject")) return NULL;
     windows[id] = (struct window){ id, cause };
     return &windows[id];
 }
@@ -107,6 +108,17 @@ int main(int argc, char **argv)
         refs[i] = id == 2 && ISSUE("malformed") ? CFRetain(kCFNull) : CFDataCreate(NULL, &id, 1);
     }
     inventory = CFArrayCreate(NULL, refs, 3, &kCFTypeArrayCallBacks);
+    if (ISSUE("unavailable")) {
+        bool delayed = !strcmp(argv[1],"delayed");
+        int count = -1;
+        assert(!window_manager_add_application_windows(&g_space_manager, &g_window_manager,
+            &app, &count, delayed ? ADMISSION_DELAYED_STARTUP : ADMISSION_LAUNCH));
+        assert(!count && !reads && !rules && app.startup_refresh_on_activation==delayed);
+        assert(CFGetRetainCount(inventory)==1);
+        CFRelease(inventory);
+        for (int i=0;i<3;++i) CFRelease(refs[i]);
+        return 0;
+    }
     bool valid = ISSUE("valid") && !dispatch;
     unsigned expected = valid ? 3 : 2;
     enum admission_cause cause = ADMISSION_REFRESH;
@@ -131,6 +143,8 @@ int main(int argc, char **argv)
                                                                       &app, &count, cause);
         assert(count == (int)expected && list[0]->id == 1 && list[count-1]->id == 3);
         assert(rules == (cause == ADMISSION_LAUNCH));
+        assert(app.startup_refresh_on_activation ==
+               (cause==ADMISSION_DELAYED_STARTUP && !valid && !ISSUE("desktop")));
         free(list);
     }
     assert(windows[1].cause == cause && windows[3].cause == cause);

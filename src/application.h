@@ -95,6 +95,7 @@ struct application
     bool observer_async;
     bool is_hidden;
     bool ax_retry;
+    bool startup_refresh_on_activation;
 };
 
 bool application_is_frontmost(struct application *application);

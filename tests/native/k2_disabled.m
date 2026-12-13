@@ -14,7 +14,7 @@ typedef CFTypeRef AXUIElementRef;
 typedef int AXError;
 enum { kAXErrorSuccess, kAXErrorNoValue, WINDOW_ORIGIN_DEFAULT, VIEW_FLOAT,
        VIEW_IS_DIRTY, LAYER_BELOW, SPACE_FOCUS_REPLAY, MOUSE_MODE_NONE };
-struct application { int pid, psn, connection; bool is_observing; uint64_t reconcile_generation; CFTypeRef ref; };
+struct application { int pid, psn, connection; bool is_observing, startup_refresh_on_activation; uint64_t reconcile_generation; CFTypeRef ref; };
 struct process { int pid, psn; bool terminated; };
 struct window_manager {
     struct application **applications_to_refresh;
@@ -37,7 +37,7 @@ static uint32_t server_ids[] = {1, 2};
 static int inventory_count=1, ax_count=1, scans, registered, inserted, updates, flushes, notifications;
 static uint32_t reject;
 static bool wrong_owner, wrong_pid, claimed, g_mission_control_mode, unknown_space;
-static bool partial_server, partial_display, invalid_item, hidden;
+static bool no_displays, partial_server, partial_display, invalid_item, hidden;
 static struct r1_state registration_recovery;
 static bool g_window_reconciliation_enabled, g_window_reconciliation_timer=true;
 static int g_window_reconciliation_interval_ms = 750;
@@ -96,6 +96,7 @@ static bool window_manager_add_managed_window(struct window_manager *wm, struct 
 }
 static uint32_t *display_manager_active_display_list(int *count)
 {
+    if (no_displays) { *count=0; return NULL; }
     static uint32_t displays[] = {1, 2};
     *count = 2;
     return displays;
@@ -112,7 +113,7 @@ static uint32_t *space_read_windows(uint64_t *spaces, int n, int cid, int *count
     *complete = !partial_server;
     ++scans;
     *count=inventory_count;
-    return server_ids;
+    return inventory_count ? server_ids : NULL;
 }
 #define kAXWindowsAttribute CFSTR("AXWindows")
 #define kAXFocusedWindowAttribute CFSTR("AXFocusedWindow")
@@ -195,6 +196,34 @@ int main(int argc, char **argv)
         return 0;
     }
     struct process p = {app.pid, app.psn, false};
+    if (IS("initial_empty") || IS("initial_failure") || IS("first_retry_empty") || IS("retry_disabled")) {
+        no_displays = !IS("initial_empty");
+        if (!no_displays) inventory_count=ax_count=0;
+        for (int i=0;i<2;++i)
+            window_manager_add_existing_application_windows(&g_space_manager,&g_window_manager,&app,-1);
+        CHECK(!registered && !buf_len(g_window_manager.applications_to_refresh));
+        CHECK(!space_manager_refresh_application_windows(&g_space_manager));
+        no_displays=false;
+        if (IS("first_retry_empty")) inventory_count=ax_count=0;
+        else if (!IS("initial_empty")) inventory_count=ax_count=1;
+        if (IS("retry_disabled")) {
+            g_window_reconciliation_enabled=true;
+            APPLICATION_FRONT_SWITCHED(&p,1);
+            CHECK(!registered && !scans && !buf_len(g_window_manager.applications_to_refresh));
+            g_window_reconciliation_enabled=false;
+        }
+        APPLICATION_FRONT_SWITCHED(&p,1);
+        APPLICATION_FRONT_SWITCHED(&p,1);
+        bool recovered=IS("initial_failure") || IS("retry_disabled");
+        CHECK(registered==recovered && inserted==recovered && flushes==recovered && notifications==recovered);
+        CHECK(!buf_len(g_window_manager.applications_to_refresh));
+        CHECK(scans==(IS("initial_empty") ? 2 : 1));
+        CHECK(!app.startup_refresh_on_activation);
+        if (windows[1].ref) CFRelease(windows[1].ref);
+        check_released();
+        buf_free(g_window_manager.applications_to_refresh);
+        return 0;
+    }
     if (IS("startup")) {
         reject=1;
         for (int i=0;i<2;++i)

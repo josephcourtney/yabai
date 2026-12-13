@@ -341,6 +341,10 @@ static bool application_initial_accept(struct application_observer_job *job)
     }
     int count=0;
     uint32_t *ids=window_manager_existing_application_window_list(app,&count);
+    // Inventory and per-window ownership checks can each cross the deadline.
+    if(!reconcile_before(diag_now(),job->initial_started,RECONCILE_RESULT_AGE_NS)) {
+        ++application_initial_stale; return false;
+    }
     if(!ids || count!=(int)job->initial_count) {
         ++application_initial_inventory_mismatch; return false;
     }
@@ -351,6 +355,9 @@ static bool application_initial_accept(struct application_observer_job *job)
         if(hits!=1 || window_manager_find_window(&g_window_manager,id) ||
            !creation_server_owner(id,app->pid)) {
             ++application_initial_inventory_mismatch; return false;
+        }
+        if(!reconcile_before(diag_now(),job->initial_started,RECONCILE_RESULT_AGE_NS)) {
+            ++application_initial_stale; return false;
         }
     }
     return true;
@@ -663,6 +670,8 @@ static void application_admit(struct process *process,struct application *applic
             if(registered) {
                 window_list[window_count++]=registered;
                 ++application_initial_windows;
+            } else if (cause == ADMISSION_DELAYED_STARTUP) {
+                application->startup_refresh_on_activation = true;
             }
         }
     } else {
@@ -853,6 +862,10 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
 
     // Keep the legacy unresolved-application path when periodic recovery is off.
     if (!window_reconciliation_activate(application)) {
+        if (application->startup_refresh_on_activation) {
+            window_manager_request_application_refresh(&g_window_manager, application);
+            application->startup_refresh_on_activation = false;
+        }
         for (int i = 0; i < buf_len(g_window_manager.applications_to_refresh); ++i) {
             if (application == g_window_manager.applications_to_refresh[i]) {
                 debug("%s: %s has windows that are not yet resolved\n", __FUNCTION__, application->name);

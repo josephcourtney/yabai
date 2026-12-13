@@ -1722,7 +1722,11 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,
 {
     *count = 0;
     CFArrayRef window_list = application_window_list(application);
-    if (!window_list) return NULL;
+    bool delayed = cause == ADMISSION_DELAYED_STARTUP;
+    if (!window_list) {
+        if (delayed) application->startup_refresh_on_activation = true;
+        return NULL;
+    }
 
     int window_count = CFArrayGetCount(window_list);
     struct window **list = ts_alloc_list(struct window *, window_count);
@@ -1731,11 +1735,15 @@ struct window **window_manager_add_application_windows(struct space_manager *sm,
         AXUIElementRef window_ref = CFArrayGetValueAtIndex(window_list, i);
 
         uint32_t window_id;
-        if (!application_read_window_id(application, window_ref, &window_id) ||
-            !window_id || window_manager_find_window(wm, window_id)) continue;
+        if (!application_read_window_id(application, window_ref, &window_id)) {
+            if (delayed) application->startup_refresh_on_activation = true;
+            continue;
+        }
+        if (!window_id || window_manager_find_window(wm, window_id)) continue;
 
         struct window *window = window_manager_create_and_add_window(sm, wm, application, CFRetain(window_ref), window_id, cause);
         if (window) list[(*count)++] = window;
+        else if (delayed) application->startup_refresh_on_activation = true;
     }
 
     if (admission_is_creation(cause)) window_manager_remove_consumed_rules(wm);
@@ -1785,6 +1793,13 @@ static uint32_t *window_manager_existing_application_window_list(struct applicat
     return application && !complete ? NULL : ids;
 }
 
+void window_manager_request_application_refresh(struct window_manager *wm, struct application *application)
+{
+    for (int i = 0; i < buf_len(wm->applications_to_refresh); ++i)
+        if (wm->applications_to_refresh[i] == application) return;
+    buf_push(wm->applications_to_refresh, application);
+}
+
 bool window_manager_add_existing_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int refresh_index)
 {
     bool refresh = refresh_index != -1;
@@ -1797,7 +1812,17 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
     int global_window_count;
     bool complete;
     uint32_t *global_window_list = window_manager_existing_application_inventory(application, &global_window_count, &complete);
-    if (!global_window_list) return false;
+    if (!global_window_list) {
+        // A global display failure at startup must not schedule a synchronous
+        // scan of every application on the next Space switch.
+        if (!refresh && !complete) application->startup_refresh_on_activation = true;
+        if (!refresh || !complete || global_window_count) return false;
+        CFArrayRef list = application_window_list(application);
+        bool empty = list && CFArrayGetCount(list)==0;
+        if (list) CFRelease(list);
+        if (empty) buf_del(wm->applications_to_refresh, refresh_index);
+        return empty;
+    }
 
     CFArrayRef window_list_ref = application_window_list(application);
     bool valid = window_list_ref && CFGetTypeID(window_list_ref) == CFArrayGetTypeID() &&
@@ -1963,11 +1988,7 @@ bool window_manager_add_existing_application_windows(struct space_manager *sm, s
         buf_del(wm->applications_to_refresh, refresh_index);
         return true;
     }
-    if (!refresh && !complete) {
-        for (int i = 0; i < buf_len(wm->applications_to_refresh); ++i)
-            if (wm->applications_to_refresh[i] == application) return false;
-        buf_push(wm->applications_to_refresh, application);
-    }
+    if (!refresh && !complete) window_manager_request_application_refresh(wm, application);
     return false;
 }
 

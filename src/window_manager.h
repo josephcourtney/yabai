@@ -200,6 +200,7 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
 struct window *window_manager_create_and_add_window(struct space_manager *sm, struct window_manager *wm, struct application *application, AXUIElementRef window_ref, uint32_t window_id, enum admission_cause cause);
 static void window_manager_remove_consumed_rules(struct window_manager *wm);
 struct window **window_manager_add_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int *count, enum admission_cause cause);
+void window_manager_request_application_refresh(struct window_manager *wm, struct application *application);
 bool window_manager_add_existing_application_windows(struct space_manager *sm, struct window_manager *wm, struct application *application, int refresh_index);
 enum window_op_error window_manager_apply_grid(struct space_manager *sm, struct window_manager *wm, struct window *window, unsigned r, unsigned c, unsigned x, unsigned y, unsigned w, unsigned h);
 void window_manager_purify_window(struct window_manager *wm, struct window *window);

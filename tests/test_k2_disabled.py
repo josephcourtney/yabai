@@ -43,6 +43,7 @@ def disabled(tmp_path_factory):
 
 @pytest.mark.parametrize("mode", [
     "ax_error_value", "ax_wrong_type", "key_window", "key_error_value", "key_wrong_type", "key_id_error",
+    "initial_empty", "initial_failure", "first_retry_empty", "retry_disabled",
     "startup", "activation", "enabled", "stale", "partial", "wrong_owner", "claimed",
     "space", "foreign", "no_inventory", "wrong_pid", "mission", "unknown_space",
     "partial_server", "partial_display", "invalid_item", "oversize", "known", "reused", "missing_known_ax", "retiring", "lost_ref", "hidden", "detached", "preview",
