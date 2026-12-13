@@ -532,7 +532,21 @@ static bool new_tab_menu(pid_t pid,AXUIElementRef app,AXUIElementRef win,uint32_
     if(![url hasPrefix:@"file:///"] || url.length>4096 || !url.length) {
         fprintf(stderr,"new-tab: invalid fixture URL\n"); return false;
     }
-    NSDictionary *before=selected_tabs(win,ui_now()+3000000000ULL);
+    // Gecko can publish only the AppKit shell until a client reads the
+    // application role. Request no UI setting and never repeat a stimulus.
+    if(interrupted||!front(pid)||focused(app)!=wid||
+       ![strattr(app,kAXRoleAttribute) isEqualToString:(__bridge NSString *)kAXApplicationRole]) {
+        fprintf(stderr,"new-tab: application role or focus unavailable\n");
+        return false;
+    }
+    uint64_t ready_until=ui_now()+3000000000ULL;
+    NSDictionary *before=nil;
+    for(int attempt=0;attempt<8&&ui_before(ready_until);++attempt) {
+        if(!front(pid)||focused(app)!=wid) return false;
+        before=selected_tabs(win,ready_until);
+        if(!before||[before[@"tabs"] count]) break;
+        if(attempt<7) usleep(100000);
+    }
     NSArray *old_tabs=before[@"tabs"],*old_selected=before[@"selected"];
     if(!before||old_selected.count!=1||!front(pid)||focused(app)!=wid) {
         fprintf(stderr,"new-tab: initial semantic tab selection unavailable traversal=%s tabs=%lu count=%lu\n",

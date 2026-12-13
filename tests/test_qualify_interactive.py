@@ -296,6 +296,11 @@ def test_new_tab_is_single_exact_menu_action_and_navigation_logs_failures():
     assert 'isEqualToString:command' in menu
     assert menu.count("AXUIElementPerformAction(")==1
     assert tab.count('fixture_file_command(pid,app,wid,@"New Tab")')==1
+    readiness=tab.split("NSArray *old_tabs",1)[0]
+    assert readiness.index("strattr(app,kAXRoleAttribute)") < readiness.index("selected_tabs(win,ready_until)")
+    assert "attempt<8&&ui_before(ready_until)" in readiness
+    assert 'if(!before||[before[@"tabs"] count]) break;' in readiness
+    assert "AXUIElementSetAttributeValue" not in readiness and "key(pid," not in readiness
     refused=tab.split("initial semantic tab selection unavailable",1)[1].split("return false;",1)[0]
     assert 'before?"returned":"failed"' in refused
     assert 'if(!interrupted&&front(pid)&&focused(app)==wid) log_chrome(app,win,pid,wid,"BEFORE");' in refused
