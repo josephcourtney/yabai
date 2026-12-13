@@ -205,3 +205,29 @@ def test_incident_dedup_even_when_observer_fails():
             m.watch_cycle(current, observe, query, saved.append, state, False, True)
     assert len(saved) == 1 and saved[0]["kind"] == "incident"
     assert state["last_incident"] == ("A", 19)
+
+
+def test_cancellable_diagnostic_child():
+    import subprocess
+    import sys
+    import threading
+    import time
+    stop = threading.Event()
+    for source in ("import time; time.sleep(10)", "import os,time; os.close(1); time.sleep(10)"):
+        stop.clear()
+        timer = threading.Timer(0.15, stop.set)
+        timer.start()
+        started = time.monotonic()
+        try:
+            with pytest.raises(InterruptedError):
+                m.invoke([sys.executable,"-c",source], timeout=4, cancelled=stop)
+            assert time.monotonic()-started < 3
+        finally:
+            timer.cancel()
+            timer.join()
+    with pytest.raises(InterruptedError):
+        m.invoke(["must-not-launch"],cancelled=stop)
+    with pytest.raises(ValueError,match="exceeds"):
+        m.invoke([sys.executable,"-c","print('x'*8192)"],limit=64)
+    with pytest.raises(ValueError,match="duplicate"):
+        m.invoke([sys.executable,"-c",'''print('{"schema":1,"schema":1}')'''])

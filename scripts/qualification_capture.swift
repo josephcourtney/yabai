@@ -42,7 +42,7 @@ struct QualificationCapture {
                 guard CGGetActiveDisplayList(count, &ids, &count) == .success else {
                     throw Refusal("display inventory changed")
                 }
-                try emit(["authorized": CGPreflightScreenCaptureAccess(),
+                try emit(["schema": 1, "authorized": CGPreflightScreenCaptureAccess(),
                           "supported": { if #available(macOS 14.0, *) { return true }; return false }(),
                           "displays": ids.prefix(Int(count)).map { ["id": $0, "bounds": rect(CGDisplayBounds($0))] }])
                 return
@@ -58,11 +58,23 @@ struct QualificationCapture {
     @available(macOS 14.0, *)
     private static func capture(_ args: [String]) async throws {
         guard CGPreflightScreenCaptureAccess() else { throw Refusal("Screen Recording not authorized") }
-        guard let mode = args.first,
-              (mode == "window" && args.count == 4) || (mode == "display" && args.count == 3),
-              let path = args.last, path.hasPrefix("/") else { throw Refusal("invalid capture request") }
-        let url = URL(fileURLWithPath: path)
-        guard !FileManager.default.fileExists(atPath: path) else { throw Refusal("output already exists") }
+        // Diagnostic mode has no filesystem output and no display fallback.
+        // The caller must name the containing display and consume a pipe.
+        guard let command = args.first, let path = args.last else { throw Refusal("invalid request") }
+        let pipe = command == "window-pipe"
+        let mode = pipe ? "window" : command
+        guard (mode == "window" && args.count == 4) || (mode == "display" && args.count == 3)
+            else { throw Refusal("invalid capture request") }
+        if pipe {
+            var info = stat()
+            guard fstat(STDOUT_FILENO, &info) == 0, (info.st_mode & S_IFMT) == S_IFIFO else {
+                throw Refusal("private pipe required")
+            }
+        } else {
+            guard path.hasPrefix("/"), !FileManager.default.fileExists(atPath: path) else {
+                throw Refusal("invalid or existing output")
+            }
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let filter: SCContentFilter
         var scope: [String: Any]
@@ -93,6 +105,10 @@ struct QualificationCapture {
             guard containing.count == 1 else {
                 throw Refusal("window not contained in exactly one active display before filter")
             }
+            if pipe {
+                let requested = try unsigned(args[3])
+                guard requested == containing[0].displayID else { throw Refusal("display changed") }
+            }
             // Independent fresh CG identity/geometry witness. Do not invoke
             // the filter for a window that disappeared or changed placement.
             guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
@@ -108,6 +124,7 @@ struct QualificationCapture {
             filter = SCContentFilter(desktopIndependentWindow: window)
             bounds = frame
             scope = ["kind": mode, "pid": pid, "window_id": wid]
+            if pipe { scope["display_id"] = containing[0].displayID }
         } else {
             let did = try unsigned(args[1])
             let matches = content.displays.filter { $0.displayID == did }
@@ -129,15 +146,27 @@ struct QualificationCapture {
         let config = SCStreamConfiguration()
         config.width = Int((size.width * scale).rounded())
         config.height = Int((size.height * scale).rounded())
+        if pipe && (config.width < 1 || config.height < 1 || config.width * config.height > 8_000_000) {
+            throw Refusal("diagnostic image exceeds bounds")
+        }
         config.showsCursor = false
         if #available(macOS 15.0, *) {
             config.ignoreShadowsSingleWindow = true
         }
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         guard CGPreflightScreenCaptureAccess() else { throw Refusal("capture authorization changed") }
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
-            throw Refusal("cannot create PNG")
+        let data = NSMutableData()
+        let output: CGImageDestination?
+        if pipe {
+            guard image.width == config.width, image.height == config.height else {
+                throw Refusal("unexpected diagnostic dimensions")
+            }
+            output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)
+        } else {
+            let url = URL(fileURLWithPath: path)
+            output = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
         }
+        guard let destination = output else { throw Refusal("cannot create PNG") }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw Refusal("PNG write failed") }
         scope["bounds_points"] = rect(bounds)
@@ -145,6 +174,12 @@ struct QualificationCapture {
         scope["point_pixel_scale"] = Double(scale)
         scope["width"] = image.width
         scope["height"] = image.height
+        if pipe {
+            guard data.length > 0, data.length <= 512 * 1024, CGPreflightScreenCaptureAccess()
+                else { throw Refusal("diagnostic PNG unavailable") }
+            scope["schema"] = 1
+            scope["png_base64"] = data.base64EncodedString()
+        }
         try emit(scope)
     }
 }

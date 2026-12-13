@@ -298,3 +298,62 @@ def test_future_or_mismatched_mark_never_authorizes_new_capture(images):
     mark = f.incident()
     mark["session"] = "other"
     assert not f.rec.request("incident",f.evidence(),incident=mark)
+
+
+@pytest.mark.parametrize("case", ["off","manual","sample","incident","denied","revoked","changed",
+                                  "switched","bad_image","withdrawn","late","busy","timeout"])
+def test_external_observer_worker(images, case):
+    import diagnostic_image_worker as worker
+    mode = {"off":None, "incident":"incident", "sample":"buffered"}.get(case,"manual")
+    f = Fake(images,mode)
+    calls = []
+    template = f.evidence()
+    def invoke(args, *, timeout, limit, cancelled):
+        assert not cancelled.is_set() and 0 < timeout <= 2
+        calls.append(args)
+        f.now += 100
+        if args == ["helper","probe"]:
+            response = dict(template["probe"])
+            if case=="denied" or (case=="revoked" and len(calls)>5):
+                response["authorized"] = False
+            return response
+        if args == ["daemon","-m","diagnostics","--snapshot"]:
+            f.next += 1
+            point = f.point(f.next,f.now)
+            if case=="changed" and len(calls)>5:
+                point["snapshot"]["windows"][0]["generation"] += 1
+            return point
+        if args == ["observer","--cg-only"]:
+            return {**template["observation"],"start_ns":f.now,"end_ns":f.now}
+        assert args == ["helper","window-pipe","42","99","2"] and limit<710000
+        if case=="timeout":
+            raise subprocess.TimeoutExpired(args,1)
+        if case=="late":
+            f.now += 2*images.SECOND
+        if case=="withdrawn":
+            cancelled.set()
+        return dict(metadata(),display_id=3 if case=="switched" else 2,
+                    png_base64="!" if case=="bad_image" else base64.b64encode(sample_png()).decode())
+    agent = worker.WindowObserver("daemon","observer","helper",clock=lambda:f.now,invoke=invoke)
+    if mode:
+        agent.recorder.enable(mode,f.scope,consent=True)
+    if case=="busy":
+        assert agent.recorder.request("manual",f.evidence())
+    serial = agent.collect(case if case in ("sample","incident") else "manual",
+                           incident=f.incident() if case=="incident" else None)
+    if case in ("manual","sample","incident"):
+        assert serial == 1 and len(calls)==9
+        assert agent.collect(case) is None and len(calls)==9
+        assert agent.recorder.counts["rate_limit"]==1
+        assert agent.recorder.counts["captured"]==1
+        assert "confidential" not in json.dumps(agent.recorder.status())
+        agent.withdraw()
+        agent.tick()
+        assert agent.recorder.mode=="off"
+    else:
+        assert serial is None and not agent.recorder.counts["captured"]
+        assert case=="busy" or agent.recorder.mode=="off"
+        if case in ("busy","off"):
+            assert not calls
+        if case=="denied":
+            assert calls==[["helper","probe"]]

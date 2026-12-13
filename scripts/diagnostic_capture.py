@@ -22,32 +22,56 @@ MAX_TOTAL = 64 * 1024 * 1024
 MAX_CAPTURE = 4 * 1024 * 1024
 
 
-def invoke(argv, timeout=10):
+def invoke(argv, timeout=10, *, limit=None, cancelled=None):
     # Enforce the byte cap while reading. A stalled helper or a descendant
     # holding stdout open must not pin a probe or accumulate a temporary file.
     deadline = time.monotonic() + timeout
+    cap = MAX_REPLY if limit is None else min(limit, MAX_REPLY)
+    if cap < 1:
+        raise ValueError("invalid output limit")
+
+    def wait_budget():
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError("observation cancelled")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return min(remaining, 0.05) if cancelled is not None else remaining
+
+    wait_budget()
     raw = bytearray()
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         try:
             with selectors.DefaultSelector() as poller:
                 poller.register(child.stdout, selectors.EVENT_READ)
                 while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not poller.select(remaining):
-                        raise subprocess.TimeoutExpired(argv, timeout)
-                    chunk = os.read(child.stdout.fileno(), min(65536, MAX_REPLY + 1 - len(raw)))
+                    if not poller.select(wait_budget()):
+                        continue
+                    chunk = os.read(child.stdout.fileno(), min(65536, cap + 1 - len(raw)))
                     if not chunk:
                         break
                     raw.extend(chunk)
-                    if len(raw) > MAX_REPLY:
+                    if len(raw) > cap:
                         raise ValueError("reply exceeds limit")
-            if child.wait(timeout=max(0, deadline - time.monotonic())):
+            while child.poll() is None:
+                try:
+                    child.wait(timeout=wait_budget())
+                except subprocess.TimeoutExpired:
+                    wait_budget()
+            if child.returncode:
                 raise subprocess.CalledProcessError(child.returncode, argv)
         finally:
             if child.poll() is None:
                 child.kill()
-    data = json.loads(raw, parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
-    if not isinstance(data, dict) or data.get("schema") != 1:
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate reply key")
+        return result
+
+    data = json.loads(raw, object_pairs_hook=unique,
+                      parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unexpected schema")
     return data
 
