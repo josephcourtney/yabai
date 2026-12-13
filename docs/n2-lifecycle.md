@@ -34,3 +34,37 @@ The same [offline owner transition](../src/native_tab_switch.c) accepts additive
 The destruction model requires matching the original event token, invalidating the window and retaining the original registration and slot through a subsequent fresh observation. The current production destruction path frees that registration immediately. There is no live reservation, timer, teardown or focus integration. A true final close still requires separate handling. A selected survivor with a vanished AX tab bar may be unobservable. No floating state is inferred.
 
 Four focused tests passed including the sanitized full-stack fixture, K1, observation and lifecycle checks. Negative cases exercise retiring views, an already mapped newcomer, a conflicting insertion point, stale generations, missing close proof, out-of-order observation, pending settlement and replay. The fixture verifies hidden updates leave the node unchanged, the active close preserves the stack and zoom, and the representative's map and insertion point move together. This extends the N01 and N04 scenarios documented in [N0](n0-native-tabs.md). All inputs are synthetic.
+
+### Managed final close with a surviving stack
+
+The offline owner fixture follows the selected close through the last
+registered member of a group. A separate destruction witness binds the
+captured scope, group serial, expected revision, member identity and time.
+Only a complete current inventory containing that sole selected member can
+supply final-close evidence. The owner must already have invalidated the
+matching registration and reserved its original table entry. A disappeared
+tab strip, an empty AX result or elapsed time supplies no such evidence.
+
+The transition uses the existing scope and membership policy, registration
+checks and bounded K1 leaf scan. It requires another window in the same
+stack and no active feedback. The existing removal helper compacts both
+arrays and preserves the other windows' order and zoom. The owner removes
+one managed link, marks the view dirty, retires one group and advances
+intent once. Registration teardown remains with the destruction owner.
+The fixture verifies both sides of the K1 mapping before and after, checks
+that the unrelated group survives compaction, and rejects a repeated close
+even with refreshed scope.
+
+Four focused synthetic tests passed using the K1, N2 lifecycle and AX
+observation fixtures, including ASan and UBSan. Refusal checks preserve
+the leaf, view, inventory, scope, mapping and reserved registration. Cases
+cover absent, reused or live identities, additional members, missing proof,
+unknown visibility, stale generations, deadline equality, intent overflow,
+pending effects, floating or excluded windows, feedback, malformed order,
+a duplicate leaf, a missing map entry and a last window without a stack peer.
+The positive case runs one nanosecond before the witness expires.
+
+This is offline evidence only. No daemon call site, live reservation,
+focus or geometry settlement, tree collapse, or notification integration
+is included. Production still needs an authoritative complete membership
+inventory and an owner reservation across destruction and cleanup.

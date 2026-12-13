@@ -224,7 +224,164 @@ static void tab_slot(struct window_manager *wm, struct space_manager *sm, struct
     assert(!window_manager_find_managed_window(wm,first));
     assert(window_manager_find_managed_window(wm,peers)==v && wm->managed_window.count == entries);
     assert(SWITCH() == NT_STALE);
+    // An explicit destruction of the last survivor may release just its
+    // own stack entry. The original registration stays with the caller.
+    struct window saved_second = *second;
+    second->application = &app;
+    second->id_ptr = &second->id;
+    second->event_token = (UINT64_C(9)<<32) + second->id;
+    struct nt_member unrelated = {{44,88},second->id,second->event_token};
+    struct nt_group groups[2] = {old, {.id={{44,88},7},.sid=v->sid,.revision=9,.count=1,
+                                     .selected=unrelated,.members={unrelated}}};
+    struct nt_group untouched = groups[1];
+    unsigned count = 2;
+    struct nt_final_close final = {live,old.id,old.revision,{old.selected,10}};
+    uint64_t now = 11;
+    bool complete = true;
+    const struct nt_final_close *witness = &final;
+    view_clear_flag(v,VIEW_IS_DIRTY);
+    #define END() nt_end_managed(wm,sm,&live,groups,&count,complete,witness,now)
+    #define REFUSE(code) do { \
+        struct window_node prior_node = *node; \
+        struct view prior_view = *v; \
+        struct nt_scope scope = live; \
+        struct nt_group inventory[2]; memcpy(inventory,groups,sizeof groups); \
+        int mapped_count = wm->managed_window.count; \
+        struct view *mapped = window_manager_find_managed_window(wm,peers); \
+        struct window *registration = window_manager_find_window(wm,peers->id); \
+        assert(END() == (code)); \
+        assert(count == 2 && !memcmp(groups,inventory,sizeof groups) && !memcmp(&scope,&live,sizeof live)); \
+        assert(!memcmp(node,&prior_node,sizeof *node) && !memcmp(v,&prior_view,sizeof *v)); \
+        assert(wm->managed_window.count == mapped_count && window_manager_find_managed_window(wm,peers) == mapped); \
+        assert(window_manager_find_window(wm,peers->id) == registration); \
+    } while (0)
+    REFUSE(NT_STALE); // still live
+    peers->id_ptr = NULL;
+    witness = NULL;
+    REFUSE(NT_UNKNOWN);
+    witness = &final;
+    complete = false;
+    REFUSE(NT_UNKNOWN);
+    complete = true;
+    live.enabled = false;
+    REFUSE(NT_OFF);
+    live.enabled = true;
+    live.transition = true;
+    REFUSE(NT_UNKNOWN);
+    live.transition = false;
+    live.visible_user_space = false;
+    REFUSE(NT_UNKNOWN);
+    live.visible_user_space = true;
+    ++final.scope.intent;
+    REFUSE(NT_STALE);
+    final.scope = live;
+    final.scope.sid ^= UINT64_C(1)<<32;
+    REFUSE(NT_STALE);
+    final.scope = live;
+    ++final.scope.topology;
+    REFUSE(NT_STALE);
+    final.scope = live;
+    ++final.scope.mission;
+    REFUSE(NT_STALE);
+    final.scope = live;
+    ++final.scope.configuration;
+    REFUSE(NT_STALE);
+    final.scope = live;
+    live.intent = UINT64_MAX;
+    REFUSE(NT_CAPACITY);
+    live = final.scope;
+    ++final.revision;
+    REFUSE(NT_STALE);
+    --final.revision;
+    final.group.serial = 8;
+    REFUSE(NT_STALE);
+    final.group = old.id;
+    now = 9;
+    REFUSE(NT_STALE);
+    now = 10 + RECONCILE_RESULT_AGE_NS;
+    REFUSE(NT_STALE);
+    --now; // the final accepted nanosecond
+    ++app.reconcile_generation;
+    REFUSE(NT_STALE);
+    --app.reconcile_generation;
+    peers->event_token ^= UINT64_C(1)<<34;
+    REFUSE(NT_STALE);
+    peers->event_token = final.closing.member.event_token;
+    final.closing.member = unrelated;
+    REFUSE(NT_STALE);
+    final.closing.member = old.selected;
+    groups[0].members[1] = prior.members[0];
+    groups[0].count = 2;
+    REFUSE(NT_STALE);
+    groups[0] = old;
+    app.is_hidden = true;
+    REFUSE(NT_STALE);
+    app.is_hidden = false;
+    table_remove(&wm->window,&peers->id);
+    REFUSE(NT_STALE);
+    table_add(&wm->window,&peers->id,peers);
+    v->retirement_token = 2;
+    REFUSE(NT_UNKNOWN);
+    v->retirement_token = 0;
+    peers->live_resize_has_request = true;
+    REFUSE(NT_CONFLICT);
+    peers->live_resize_has_request = false;
+    peers->layout_effect.state = LAYOUT_EFFECT_PENDING;
+    REFUSE(NT_CONFLICT);
+    peers->layout_effect.state = LAYOUT_EFFECT_NONE;
+    peers->scratchpad = "reserved";
+    REFUSE(NT_CONFLICT);
+    peers->scratchpad = NULL;
+    peers->float_origin = FLOAT_USER;
+    REFUSE(NT_CONFLICT);
+    peers->float_origin = FLOAT_NONE;
+    const uint8_t blocked[] = {WINDOW_FLOAT,WINDOW_STICKY,WINDOW_MINIMIZE,WINDOW_FULLSCREEN};
+    for (unsigned i=0; i<array_count(blocked); ++i) {
+        peers->flags |= blocked[i];
+        REFUSE(NT_CONFLICT);
+        peers->flags &= ~blocked[i];
+    }
+    node->feedback_window.id = 123;
+    REFUSE(NT_CONFLICT);
+    node->feedback_window.id = 0;
+    node->window_order[0] = peers->id;
+    REFUSE(NT_CONFLICT);
+    *node = full;
+    node->window_count = 1;
+    node->window_order[0] = peers->id;
+    REFUSE(NT_CONFLICT);
+    *node = full;
+    saved_id = other->window_list[0];
+    other->window_list[0] = other->window_order[0] = peers->id;
+    REFUSE(NT_CONFLICT);
+    other->window_list[0] = other->window_order[0] = saved_id;
     table_remove(&wm->managed_window,&peers->id);
+    REFUSE(NT_CONFLICT);
+    table_add(&wm->managed_window,&peers->id,v);
+    #undef REFUSE
+
+    diag_capture(&diag_snapshot);
+    assert(!diag_snapshot.truncated && !diag_snapshot.violations);
+    assert(END() == NT_END);
+    assert(count == 1 && !memcmp(groups,&untouched,sizeof untouched) && groups[1].count == 0);
+    assert(live.intent == final.scope.intent+1 && view_is_dirty(v));
+    assert(v->insertion_point == full.window_order[0] && node->zoom == full.zoom);
+    assert(node->window_count == NODE_MAX_WINDOW_COUNT-1 && managed_stack_valid(wm,v,node));
+    for (int i=0; i<node->window_count; ++i) {
+        assert(node->window_list[i] == full.window_list[i+1]);
+        assert(node->window_order[i] == full.window_order[i]);
+    }
+    assert(window_manager_find_window(wm,peers->id)==peers && !peers->id_ptr);
+    assert(!window_manager_find_managed_window(wm,peers) && wm->managed_window.count == entries-1);
+    assert(window_manager_find_managed_window(wm,second)==v);
+    assert(END() == NT_STALE);
+    final.scope = live;
+    assert(END() == NT_STALE);
+    assert(count == 1 && live.intent == final.scope.intent && wm->managed_window.count == entries-1);
+    diag_capture(&diag_snapshot);
+    assert(!diag_snapshot.truncated && !diag_snapshot.violations);
+    #undef END
+    *second = saved_second;
     table_add(&wm->managed_window,&first->id,v);
     #undef SWITCH
     for (int i=0;i<NODE_MAX_WINDOW_COUNT;++i) {
