@@ -29,3 +29,17 @@ On macOS 27.0.1 (26A434), just test-local passed 337 Python cases, skipped the o
 Local just build generated and verified Apple Development signed arm64 yabai-v7.1.25, SHA-256 `680742c3dceec0e4e295eebf0347e5a0e4a6ab70a6672462879d0d83737f034a`. The signed diagnostic observer verified at `9f573a3aac837c637b023e45f13b919cd4cdba43ced3e946d35855f66a49fde1`. Temporary build and test logs were collected in `/private/tmp/yabai-gate.ciuLAy`.
 
 Read-only just qualify-preflight verified the stamp and refused PID 25784, identified independently as the separate yabai-r1-qual checkout. Zero invalid-window messages in its 30-second sample precede any candidate launch and provide no behavioral evidence. Neither process was started, stopped or replaced. Operator-controlled isolation is still necessary for Q1–6, RQ, FQ, GQ and app qualification. The broker does not prove recorder completeness and the console still lacks the full launch, observer, incident and history workflows.
+
+## Subsequent R1 increments through cd64de04
+
+| Area | Implementation and scoped evidence | Unresolved |
+| --- | --- | --- |
+| C3 M02/M05/M07 | [e1c79b6d, a431a688 and f26dcd57](c3-focus.md) synthetic key bytes, typed selectors and explicit precedence, [90fd4270](c3-display-focus.md) ranked focus eligibility | Native keyboard, menu-bar, sticky/PiP and empty display |
+| C3 S04 | [c7b8e461](c3-gestures.md) gesture serialization and deadline | OS-specific payloads, signed direction and real settlement |
+| C3 M06 | [cd64de04](c3-topology.md) checked reconnect and two-phase remap | Conflicting populated views, Finder and recycled IDs |
+| C3 S01/S02 | [Transfer audit](c3-transfer-audit.md) | Unchecked cross-display swaps and scratchpad handling, capability and membership |
+| N1 U06 | [d202f7fb](n1-policy.md) offline group identity and predecessor deadline | Real discovery, handover and N2 |
+| G2 U08–U11 | [9df5d9b1 and 830770b5](g2-geometry.md) pure feasible sets and settled hypotheses | Offline only, G1 and N/R evidence required |
+| O7/O8 | [10ecfd03](o7-history.md) checkpoint/delta inspection and [7396e86c](o8-replay.md) passive replay | Periodic capture, dashboard integration, native archives and effect replay |
+
+Prior gate results refer only to their stated revisions. D0–D5 and promotion remain gated.

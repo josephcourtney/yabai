@@ -1,8 +1,8 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 U17 the isolated G1 probe, N0 storage guard and O5/O6 clients through signed 55cc213. Live and comparative gates remain open.
+[December 13 development evidence](docs/integration-2026-12-13.md) covers C1/C2 ownership, registration qualification controls, O2–O5 observation and paging, C3 focus, gesture and reconnect changes, G1 observation, N1/G2 offline policies and O5–O8 diagnostic tools through cd64de04. Live and comparative gates remain open.
 
-**Status:** Proposed architecture; not implemented.  
+**Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  
 **Scope:** Interactive organization, authoritative window management, and passive runtime diagnostics.  
 **Implementation sequence:** See [PLAN.md](PLAN.md). Native-tab and BSP-resize qualification gates still precede the interaction redesign; the independent observational diagnostics subsystem can proceed on the existing baseline.
