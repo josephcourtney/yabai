@@ -1,6 +1,6 @@
 # Upstream integration decision ledger — 2026-12-01
 
-[Tart qualification](tart-qualification-2026-12-13.md) records paired RQ1/2 success at e41a979 and partial float coverage (FQ1–6, 9, 12) at 24c373a on 26B123. Obsidian launches followed ordinary paths. At 9152123, CG confirmed K1 tap masks. Delayed G1 limits remained unpublished and Zen tear-off failed. RQ3/4 remain open. CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
+[Tart qualification](tart-qualification-2026-12-13.md) records paired RQ1/2 success at e41a979 and partial float coverage (FQ1–6, 9, 12) at 24c373a on 26B123. Obsidian launches followed ordinary paths. At 9152123, CG confirmed K1 tap masks. Unshown limits remained unpublished. At 1bb3ce1 Zen recovered the suppressed ID with split-view drops disabled. All six phases fit at 2880 × 1800 points. Smaller tiles overlapped and default-profile tear-off failed. RQ3/4 remain open. CPU allocation checks in 6445997 preserve the seven prior Q1 failures.
 
 [December 13 development evidence and decision coverage](integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 

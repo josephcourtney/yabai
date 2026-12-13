@@ -130,3 +130,23 @@ Private evidence-05.tgz, SHA-256 `211e3febabb72295b35f3d0a22d4d594be88e952153aa4
 ### Split-view control
 
 A guest-only adapter on 9152123 appended only `user_pref("zen.splitView.enable-tab-drop", false);` to the newly generated profile before launch. Both detachments from 284 succeeded and the fixture closed 303 and 308. All 15 phases and ten actions completed. The 69-event archive verified with no losses, empty desktop, no profile references and passed cleanup. This supports competition from split-view handling. It does not prove which code ran in the failing session. No managed or default-profile credit. The subsequent shared runner option passed 63 focused guest tests including the unchanged default and exact preference reporting.
+
+## Explicit Zen control on 1bb3ce1
+
+At `1bb3ce10ae45095c3d451501f16187c917aefe9b`, the clean checkout passed 1,285 local tests, four skips, 56 native checks and 483 dashboard tests. The ad hoc suite's five SHA-256 hashes were unchanged from 9152123. Preflight, signed suite, UI probe, running, smoke, C2 IPC and daemon shutdown checks passed on the same 26B123 guest. Inventory confirmed one empty float Space 1 on display 1.
+
+With `--disable-split-drop` recorded, the fixture verified 15 phases. Base 319 and ordinary 330 survived both native detachments and closes of 337 and 343. The 64-event archive verified with zero drops, passed cleanup, no remaining profile references and empty desktop. This reproduces the earlier temporary adapter result on the committed runner. Both controls were scoped to fresh disposable profiles.
+
+### Managed Zen at 1440 × 900 points
+
+Strict result **failed**. Base 354, ordinary 365 and first detach 372 reported path 2. The scoped arm suppressed one creation of 378 for PID 34240 generation 2 on Space 1. That exact ID recovered on path 3 after 1,198.67 ms. Observer admission and the asynchronous title worker were exercised. No prepared-metadata credit and no second Space. The baseline, ordinary pair and final pair fit. Both detachment phases and titles overlapped. During detach2 the requested 360 × 394 tiles held 500 × 495 windows and the requested 720 × 394 tile held a 720 × 495 window. Four overlapping pairs were observed. These observations do not establish reported minima. The 90-event archive verified with zero losses and cleanup passed. Independent desktop, process and preflight checks found no remaining ordinary window, Zen process or daemon.
+
+A session-only display control keeps 2880 × 1800 physical pixels while changing from 1440 × 900 points to 2880 × 1800 points. The first mode selection refused before mutation because the default mode list omitted active HiDPI mode 20. Including duplicate low-resolution modes identified both 20 and 26. Both identities and pixel dimensions are checked. The guest's display and Space remained 1. The same signed suite passed running, smoke and IPC again. Four invalid-window messages in the 30-second interval already preceded daemon launch and remained four through shutdown. A fresh preflight read zero before fixture launch. Build logs are in the parent results directory, where a separate warning check returned no matches.
+
+### Managed Zen at 2880 × 1800 points
+
+The standalone fixture passed all 15 phases, including native detachment and closure of 408 and 413 with original 390 and ordinary 401 preserved. No residual profile references. The managed runner used the same split-drop preference, preselected Space, suppression witness and strict feasibility requirement. **Partial coverage**. All six measured phases fit. At detach2 all four actual frames equaled their targets. Base 420, ordinary 431 and first detach 438 reported paths 0, 2 and 2. For PID 36120 generation 2 on Space 1 exactly one suppression of 444 was followed by path 3 recovery of 444 after 1,046.321 ms. Observer admission and async title worker exercised. The second Space was unavailable and the prepared-metadata paths remained unexercised.
+
+The 65-event standalone and 89-event managed archives verified with zero losses and cleanup passed. No remaining Zen process, daemon or ordinary window. Session mode 20 restored and verified, original desktop 1440 × 900 points, identical signed suite. Available points and scaling both changed, so this does not establish a single cause. The smaller layout failure remains open.
+
+Private evidence-06.tgz, SHA-256 `b058cee49bf7e5e324d9fdcb54b38b7dc1e0349560a93edeaf53753bcdd6b2e4`, preserves the profile experiment, mode adapters and both managed and standalone results.
