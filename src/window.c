@@ -172,22 +172,39 @@ static inline const char *window_layer(int level)
     return "unknown";
 }
 
+// Queries can legitimately report a zero-sized frame. Reject invalid
+// observations before they can turn into non-JSON numeric tokens.
+static bool window_query_frame_valid(CGRect frame)
+{
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) &&
+           isfinite(frame.size.width) && isfinite(frame.size.height) &&
+           frame.size.width >= 0 && frame.size.height >= 0 && !CGRectIsInfinite(frame);
+}
+
 void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
 {
     TIME_FUNCTION;
 
     if (flags == 0x0) flags |= ~flags;
 
-    int connection;
-    pid_t pid;
+    int connection = 0;
+    pid_t pid = 0;
+    CGRect frame = CGRectMake(NAN, NAN, NAN, NAN);
     uint64_t sid;
     int level;
     int sub_level;
 
-    if ((flags & WINDOW_PROPERTY_PID) ||
-        (flags & WINDOW_PROPERTY_APP)) {
-        SLSGetWindowOwner(g_connection, wid, &connection);
-        SLSConnectionGetPID(connection, &pid);
+    if (ts_json_failed) return;
+    if ((flags & (WINDOW_PROPERTY_PID | WINDOW_PROPERTY_APP)) &&
+        (SLSGetWindowOwner(g_connection, wid, &connection) != kCGErrorSuccess || !connection ||
+         SLSConnectionGetPID(connection, &pid) != kCGErrorSuccess || pid <= 0)) {
+        ts_json_failed = true;
+        return;
+    }
+    if ((flags & WINDOW_PROPERTY_FRAME) &&
+        (SLSGetWindowBounds(g_connection, wid, &frame) != kCGErrorSuccess || !window_query_frame_valid(frame))) {
+        ts_json_failed = true;
+        return;
     }
 
     if ((flags & WINDOW_PROPERTY_DISPLAY) ||
@@ -224,13 +241,14 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
     if (flags & WINDOW_PROPERTY_APP) {
         if (did_output) fprintf(rsp, ",\n");
 
-        static char process_name[PROC_PIDPATHINFO_MAXSIZE];
-        proc_name(pid, process_name, sizeof(process_name));
-
-        char *app = process_name;
-        char *escaped_app = ts_string_escape(app);
-
-        fprintf(rsp, "\t\"app\":\"%s\"", escaped_app ? escaped_app : app);
+        char process_name[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        int length = proc_name(pid, process_name, sizeof process_name);
+        if (length <= 0 || (size_t)length >= sizeof process_name || !process_name[0]) {
+            ts_json_failed = true;
+            return;
+        }
+        process_name[length] = 0;
+        fprintf(rsp, "\t\"app\":\"%s\"", ts_json_text(process_name));
         did_output = true;
     }
 
@@ -253,9 +271,6 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
 
     if (flags & WINDOW_PROPERTY_FRAME) {
         if (did_output) fprintf(rsp, ",\n");
-
-        CGRect frame;
-        SLSGetWindowBounds(g_connection, wid, &frame);
 
         fprintf(rsp, "\t\"frame\":{\n\t\t\"x\":%.4f,\n\t\t\"y\":%.4f,\n\t\t\"w\":%.4f,\n\t\t\"h\":%.4f\n\t}", frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
         did_output = true;
@@ -333,6 +348,7 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
         if (did_output) fprintf(rsp, ",\n");
 
         float opacity = window_opacity(wid);
+        if (!isfinite(opacity)) { ts_json_failed = true; return; }
         fprintf(rsp, "\t\"opacity\":%.4f", opacity);
         did_output = true;
     }
@@ -460,11 +476,15 @@ void window_nonax_serialize(FILE *rsp, uint32_t wid, uint64_t flags)
     fprintf(rsp, "\n}");
 }
 
-void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
+static void window_serialize_row(FILE *rsp, struct window *window, uint64_t flags)
 {
-    TIME_FUNCTION;
-
     if (flags == 0x0) flags |= ~flags;
+
+    if (ts_json_failed) return;
+    if ((flags & WINDOW_PROPERTY_FRAME) && !window_query_frame_valid(window->frame)) {
+        ts_json_failed = true;
+        return;
+    }
 
     uint64_t sid;
     int level;
@@ -631,6 +651,7 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
         if (did_output) fprintf(rsp, ",\n");
 
         float opacity = window_opacity(window->id);
+        if (!isfinite(opacity)) { ts_json_failed = true; return; }
         fprintf(rsp, "\t\"opacity\":%.4f", opacity);
         did_output = true;
     }
@@ -762,6 +783,22 @@ void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
     }
 
     fprintf(rsp, "\n}");
+}
+
+void window_serialize(FILE *rsp, struct window *window, uint64_t flags)
+{
+    TIME_FUNCTION;
+
+    // Verbose registration logs share the owner thread, but their observations
+    // are independent of any in-progress command reply.
+    if (rsp == stdout) {
+        bool previous = ts_json_failed;
+        ts_json_failed = false;
+        window_serialize_row(rsp, window, flags);
+        ts_json_failed = previous;
+    } else {
+        window_serialize_row(rsp, window, flags);
+    }
 }
 
 char *window_property_title_ts(uint32_t wid)
