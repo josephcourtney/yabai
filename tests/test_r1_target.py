@@ -16,6 +16,8 @@ def target(tmp_path_factory):
     helper = (src / "misc/helpers.h").read_text()
     body = helper[helper.index("static inline CFArrayRef cfarray_of_cfnumbers("):
                   helper.index("static inline char *ts_cfstring_copy(")]
+    window = (src / "window.c").read_text()
+    body += window[window.index("static bool window_read_row("):window.index("uint32_t window_parent(")]
     body += message[message.index("static bool r1_number("):message.index("void window_reconciliation_tick(void)")]
     (out / "target.inc").write_text(body)
     binary = out / "target"

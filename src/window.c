@@ -949,63 +949,56 @@ float window_opacity(uint32_t wid)
     return alpha;
 }
 
-uint32_t window_parent(uint32_t wid)
+// Unknown must not count as an observed normal root. Publish only after
+// proving that the entire iterator contains the single requested window.
+static bool window_read_row(uint32_t wid, uint32_t *parent, int *level)
 {
-    uint32_t parent_wid = 0;
-
-    CFArrayRef window_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
-    if (!window_ref) return 0;
-
-    CFTypeRef query = SLSWindowQueryWindows(g_connection, window_ref, 1);
-    if (!query) goto err2;
-
-    CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-    if (!iterator) goto err1;
-
-    if (SLSWindowIteratorGetCount(iterator) == 1) {
-        if (SLSWindowIteratorAdvance(iterator)) {
-            parent_wid = SLSWindowIteratorGetParentID(iterator);
+    CFArrayRef ids = cfarray_of_cfnumbers(&wid, sizeof(wid), 1, kCFNumberSInt32Type);
+    if (!ids) return false;
+    bool valid = false;
+    CFTypeRef query = SLSWindowQueryWindows(g_connection, ids, 1);
+    CFTypeRef iterator = query ? SLSWindowQueryResultCopyWindows(query) : NULL;
+    if (iterator && SLSWindowIteratorGetCount(iterator) == 1 &&
+        SLSWindowIteratorAdvance(iterator) && SLSWindowIteratorGetWindowID(iterator) == wid) {
+        uint32_t p = parent ? SLSWindowIteratorGetParentID(iterator) : 0;
+        int l = level ? SLSWindowIteratorGetLevel(iterator) : 0;
+        if (!SLSWindowIteratorAdvance(iterator)) {
+            if (parent) *parent = p;
+            if (level) *level = l;
+            valid = true;
         }
     }
+    if (iterator) CFRelease(iterator);
+    if (query) CFRelease(query);
+    CFRelease(ids);
+    return valid;
+}
 
-    CFRelease(iterator);
-err1:
-    CFRelease(query);
-err2:
-    CFRelease(window_ref);
+static bool window_read_properties(uint32_t wid, uint32_t *parent, int *level)
+{
+    if (!level || workspace_is_macos_ventura() || workspace_is_macos_sonoma() ||
+        workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate())
+        return window_read_row(wid, parent, level);
 
-    return parent_wid;
+    int value = INT_MIN;
+    if (SLSGetWindowLevel(g_connection, wid, &value) != kCGErrorSuccess || value == INT_MIN)
+        return false;
+    if (parent && !window_read_row(wid, parent, NULL)) return false;
+    *level = value;
+    return true;
+}
+
+uint32_t window_parent(uint32_t wid)
+{
+    uint32_t parent = 0;
+    window_read_row(wid, &parent, NULL);
+    return parent;
 }
 
 int window_level(uint32_t wid)
 {
     int level = 0;
-
-    if (workspace_is_macos_ventura() || workspace_is_macos_sonoma() || workspace_is_macos_sequoia() || workspace_is_macos_tahoe() || workspace_is_macos_goldengate()) {
-        CFArrayRef window_ref = cfarray_of_cfnumbers(&wid, sizeof(uint32_t), 1, kCFNumberSInt32Type);
-        if (!window_ref) return 0;
-
-        CFTypeRef query = SLSWindowQueryWindows(g_connection, window_ref, 1);
-        if (!query) goto err2;
-
-        CFTypeRef iterator = SLSWindowQueryResultCopyWindows(query);
-        if (!iterator) goto err1;
-
-        if (SLSWindowIteratorGetCount(iterator) == 1) {
-            if (SLSWindowIteratorAdvance(iterator)) {
-                level = SLSWindowIteratorGetLevel(iterator);
-            }
-        }
-
-        CFRelease(iterator);
-    err1:
-        CFRelease(query);
-    err2:
-        CFRelease(window_ref);
-    } else {
-        SLSGetWindowLevel(g_connection, wid, &level);
-    }
-
+    window_read_properties(wid, NULL, &level);
     return level;
 }
 

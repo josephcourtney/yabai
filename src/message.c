@@ -2468,29 +2468,14 @@ static bool r1_number(CFDictionaryRef row,CFStringRef name,int *value)
     return item && CFGetTypeID(item)==CFNumberGetTypeID() &&
         CFNumberGetValue((CFNumberRef)item,kCFNumberIntType,value);
 }
-// The ordinary window accessors default to zero on failed queries, which
-// would look exactly like a normal root. Require one matching row for both
-// facts. Keep unknown distinct from affirmative parent/level rejections.
 enum { R1_ROW_UNKNOWN = 512u };
 static unsigned r1_window_row(uint32_t wid)
 {
-    unsigned mask=R1_ROW_UNKNOWN;
-    CFArrayRef ids=cfarray_of_cfnumbers(&wid,sizeof(wid),1,kCFNumberSInt32Type);
-    if(!ids) return mask;
-    CFTypeRef query=SLSWindowQueryWindows(g_connection,ids,1);
-    CFTypeRef iterator=query?SLSWindowQueryResultCopyWindows(query):NULL;
-    if(iterator && SLSWindowIteratorGetCount(iterator)==1 &&
-       SLSWindowIteratorAdvance(iterator) && SLSWindowIteratorGetWindowID(iterator)==wid) {
-        uint32_t parent=SLSWindowIteratorGetParentID(iterator);
-        int level=SLSWindowIteratorGetLevel(iterator);
-        if(!SLSWindowIteratorAdvance(iterator)) {
-            mask=parent?128u:0;
-            if(level!=CGWindowLevelForKey(kCGNormalWindowLevelKey)) mask|=256u;
-        }
-    }
-    if(iterator) CFRelease(iterator);
-    if(query) CFRelease(query);
-    CFRelease(ids);
+    uint32_t parent;
+    int level;
+    if (!window_read_row(wid,&parent,&level)) return R1_ROW_UNKNOWN;
+    unsigned mask=parent?128u:0;
+    if(level!=CGWindowLevelForKey(kCGNormalWindowLevelKey)) mask|=256u;
     return mask;
 }
 static unsigned r1_target_rejections(uint32_t wid,pid_t pid,uint64_t sid,bool trace)

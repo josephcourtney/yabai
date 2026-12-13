@@ -60,6 +60,18 @@ static bool SLSWindowIteratorAdvance(CFTypeRef iterator)
 #define SLSWindowIteratorGetWindowID(iter) (IS("wrong-id") ? 4u : 3u)
 #define SLSWindowIteratorGetParentID(iter) ((IS("child") || IS("both")) ? 11u : 0u)
 #define SLSWindowIteratorGetLevel(iter) ((IS("level") || IS("both")) ? 8 : 0)
+static bool legacy;
+#define workspace_is_macos_ventura() false
+#define workspace_is_macos_sonoma() false
+#define workspace_is_macos_sequoia() false
+#define workspace_is_macos_tahoe() false
+#define workspace_is_macos_goldengate() (!legacy)
+static CGError SLSGetWindowLevel(int cid, uint32_t wid, int *level)
+{
+    assert(legacy && cid==87 && wid==3);
+    if (!IS("missing-level")) *level=-9;
+    return IS("failed-level") ? kCGErrorFailure : kCGErrorSuccess;
+}
 #include "target.inc"
 
 static CFArrayRef fixture(void)
@@ -109,6 +121,23 @@ int main(int argc, char **argv)
     issue=argv[1];
     r1_scan(100+R1_SETTLE);
     assert(!!r1_pick(&registration_recovery,100+R1_SETTLE) == !bit);
+    uint32_t parent=777;
+    int level=888;
+    bool found=bit!=512;
+    assert(window_read_properties(3,&parent,&level)==found);
+    assert(parent==(found ? (bit&128 ? 11u : 0u) : 777u));
+    assert(level==(found ? (bit&256 ? 8 : 0) : 888));
+    legacy=true;
+    parent=777; level=888;
+    assert(window_read_properties(3,&parent,&level)==found);
+    assert(level==(found ? -9 : 888));
+    assert(parent==(found ? (bit&128 ? 11u : 0u) : 777u));
+    parent=777; level=888;
+    issue="missing-level";
+    assert(!window_read_properties(3,&parent,&level) && parent==777 && level==888);
+    issue="failed-level";
+    assert(!window_read_properties(3,&parent,&level) && parent==777 && level==888);
+    assert(CFGetRetainCount(query_ref)==1 && CFGetRetainCount(iterator_ref)==1);
     CFRelease(inventory);
     CFRelease(query_ref);
     CFRelease(iterator_ref);

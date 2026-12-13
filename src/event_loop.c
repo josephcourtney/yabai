@@ -75,6 +75,7 @@ static void mission_control_schedule_space_reconcile(uint32_t generation)
 }
 extern int g_connection;
 extern void *g_workspace_context;
+extern int g_layer_normal_window_level;
 extern int g_layer_below_window_level;
 void window_reconciliation_tick(void);
 static bool window_reconciliation_activate(struct application *app);
@@ -3398,9 +3399,14 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
     if (!float_recovery_settled() || float_recovery_space(w)!=job->sid) goto done;
     bool standard=o->role && o->subrole && CFEqual(o->role,kAXWindowRole) &&
         CFEqual(o->subrole,kAXStandardWindowSubrole);
-    bool root=!window_parent(w->id) || o->parent_is_application;
+    uint32_t parent;
+    int level;
+    if (!window_read_properties(w->id,&parent,&level) ||
+        !reconcile_before(diag_now(),job->started,RECONCILE_RESULT_AGE_NS) ||
+        !float_recovery_settled() || !float_recovery_candidate(w)) goto done;
+    bool root=!parent || o->parent_is_application;
     unsigned reasons=float_policy_reasons(g_window_manager.manage,false,
-        o->movable,standard,window_level_is_standard(w),o->resizable,
+        o->movable,standard,level==g_layer_normal_window_level,o->resizable,
         o->frame.size.width<=500 || o->frame.size.height<=500,
         o->frame.size.width>0 && o->frame.size.height>0);
     if (!root) reasons |= FLOAT_REASON_NONROOT;

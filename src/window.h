@@ -191,6 +191,8 @@ char *window_title_ts(struct window *window);
 CFStringRef window_title(struct window *window);
 bool window_shadow(uint32_t wid);
 float window_opacity(uint32_t wid);
+static bool window_read_row(uint32_t wid, uint32_t *parent, int *level);
+static bool window_read_properties(uint32_t wid, uint32_t *parent, int *level);
 uint32_t window_parent(uint32_t wid);
 int window_level(uint32_t wid);
 int window_sub_level(uint32_t wid);

@@ -5,7 +5,7 @@ unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #define TEST_FUNC(...)
 #include "../src/observation.c"
 
-enum { CLEAN, DIRTY, INVALID, STALE, REJECT, HIDDEN, MISSING, WRONG_OWNER, FLOAT_VIEW, ALREADY_PRESENT, UNSUPPORTED, NO_VALUE, EMPTY, ACTIVE, BAD_TYPE };
+enum { CLEAN, DIRTY, INVALID, STALE, REJECT, HIDDEN, MISSING, WRONG_OWNER, FLOAT_VIEW, ALREADY_PRESENT, UNSUPPORTED, NO_VALUE, EMPTY, ACTIVE, BAD_TYPE, UNKNOWN_ROW, LATE_ROW, DESTROYED_ROW, GESTURE_ROW };
 static unsigned mode, membership_reads, updates, whole_flushes, partial, layers, undo, inserts;
 static bool managed, test_minimized;
 static struct view affected;
@@ -48,15 +48,27 @@ static struct window_node *insert_node(struct view *v)
 #define diag_now() fake_obs_now
 #define window_manager_find_window(wm,id) (&subject)
 #define float_recovery_candidate fixture_candidate
-#define float_recovery_settled() true
+static unsigned row_reads;
+static bool read_properties(uint32_t wid,uint32_t *parent,int *level)
+{
+    assert(wid==17);
+    ++row_reads;
+    *parent=0;
+    *level=g_layer_normal_window_level;
+    if (mode==LATE_ROW) fake_obs_now+=RECONCILE_RESULT_AGE_NS;
+    if (mode==DESTROYED_ROW) subject.id_ptr=NULL;
+    return mode!=UNKNOWN_ROW;
+}
+#define float_recovery_settled() (mode!=GESTURE_ROW || !row_reads)
+#define window_read_properties read_properties
 #define float_recovery_space fixture_space
 #define creation_server_owner(w,p) (mode!=WRONG_OWNER)
 #define space_is_user(sid) true
 #define space_manager_query_view(sm,id) (&affected)
 #define view_find_window_node(v,id) (mode==ALREADY_PRESENT ? &inserted : NULL)
-#define window_parent(wid) 0
+#define window_parent(wid) (abort(),0)
 #define window_is_sticky(wid) (abort(),false)
-#define window_level_is_standard(w) true
+#define window_level_is_standard(w) (abort(),false)
 #define window_manager_find_managed_window(wm,w) (managed ? &affected : NULL)
 #define window_manager_should_manage_window(w) (abort(),false)
 #define window_single_space(id) (++membership_reads,mode==STALE ? 43 : mode==MISSING ? 0 : 42)
@@ -77,7 +89,7 @@ static struct window_node *insert_node(struct view *v)
 
 static void exercise(AXUIElementRef ref)
 {
-    membership_reads=updates=whole_flushes=partial=layers=undo=inserts=0;
+    row_reads=membership_reads=updates=whole_flushes=partial=layers=undo=inserts=0;
     managed=false;
     affected=(struct view){.sid=42,.layout=mode==FLOAT_VIEW?VIEW_FLOAT:VIEW_BSP};
     if (mode!=INVALID) view_set_flag(&affected,VIEW_IS_VALID);
@@ -106,7 +118,8 @@ static void exercise(AXUIElementRef ref)
     float_recovery_pending=job;
     fixture_result(job,0);
     assert(!float_recovery_pending);
-    assert(membership_reads==(mode<UNSUPPORTED || mode==ACTIVE));
+    assert(membership_reads==(mode<UNSUPPORTED || mode==ACTIVE || mode>=UNKNOWN_ROW));
+    assert(row_reads==(mode<=INVALID || mode==REJECT || mode==HIDDEN || mode==ACTIVE || mode>=UNKNOWN_ROW));
     assert(managed==(mode<=INVALID || mode==HIDDEN));
     assert(inserts==(managed || mode==REJECT) && undo==(mode==REJECT));
     assert(layers==managed && updates==(mode==INVALID));
@@ -126,7 +139,7 @@ int main(void)
     g_window_manager.manage=true;
     AXUIElementRef ref=AXUIElementCreateApplication(getpid());
     assert(ref);
-    for(mode=CLEAN;mode<=BAD_TYPE;++mode) {
+    for(mode=CLEAN;mode<=GESTURE_ROW;++mode) {
         test_minimized=false;
         exercise(ref);
         test_minimized=true;
