@@ -203,6 +203,7 @@ static inline void socket_close(int sockfd)
     close(sockfd);
 }
 
+static unsigned long long border_send_failures;
 static inline void mach_send(mach_port_t port, void *data, uint32_t size)
 {
     struct {
@@ -221,7 +222,14 @@ static inline void mach_send(mach_port_t port, void *data, uint32_t size)
     msg.descriptor.deallocate   = false;
     msg.descriptor.type         = MACH_MSG_OOL_DESCRIPTOR;
 
-    mach_msg(&msg.header, MACH_SEND_MSG, sizeof(msg), 0, 0, 0, 0);
+    // These optional proxy notifications can run on the owner. A full
+    // receiver queue must not suspend it or cause a retry after reordering.
+    mach_msg_return_t result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0, 0, 0, 0);
+    // A timed-out send is returned as a pseudo-receive with an extra
+    // send right and OOL mapping. The caller still owns its lookup right.
+    if ((result & ~MACH_MSG_MASK) == MACH_SEND_TIMED_OUT) mach_msg_destroy(&msg.header);
+    if (result != MACH_MSG_SUCCESS)
+        __atomic_add_fetch(&border_send_failures, 1, __ATOMIC_RELAXED);
 }
 
 static inline char *json_optional_bool(int value)

@@ -73,6 +73,7 @@ static struct diag_subscription diag_subscription;
 // Only mouse state labels refer to immutable string literals.
 struct diag_status {
     struct diag_subscription subscription;
+    unsigned long long border_send_failures;
     char session[sizeof diag_session];
     int daemon_pid;
     unsigned long long space_gestures_submitted;

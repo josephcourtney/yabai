@@ -99,6 +99,7 @@ int main(void)
     uint64_t marker = EVENT_OVERLOAD_TAG | (UINT64_C(41)<<16) | 0x107;
     for (int i=0; i<3; ++i) {
         g_event_loop.overload = (struct event_overload){i ? &marker : NULL, i==2 ? marker : EVENT_OVERLOAD_TAG};
+        __atomic_store_n(&border_send_failures,4294967300ULL+i,__ATOMIC_RELAXED);
         diag_subscription = (struct diag_subscription){.updates=i,.submitted=i==1,
             .collected=1024,.all_windows=true,.attempted_808=true,.error_808=0,
             .request_error=1001,.attempted_804=i==1,.error_804=-3};
@@ -108,6 +109,7 @@ int main(void)
         assert(r->status && !r->reply && !r->report);
         __atomic_add_fetch(&r->references,1,__ATOMIC_RELAXED);
         message_request_execute(r);
+        __atomic_store_n(&border_send_failures,0,__ATOMIC_RELAXED);
         diag_subscription = (struct diag_subscription){0};
         g_event_loop.overload = (struct event_overload){0};
         diag_revision = 5;
@@ -116,6 +118,7 @@ int main(void)
             NSData *data = [NSData dataWithBytes:r->reply length:r->size];
             NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
             assert([parsed[@"schema"] intValue]==1 && [parsed[@"session"] isEqual:@"session-B"]);
+            assert([parsed[@"border_send_failures"] unsignedLongLongValue]==4294967300ULL+i);
             NSDictionary *sub = parsed[@"window_subscription"];
             assert([sub[@"updates"] intValue] == i && [sub[@"registration_808_error"] isEqual:@0]);
             assert(sub[@"accepted_identity_count"] == [NSNull null] && sub[@"delivered"] == [NSNull null]);

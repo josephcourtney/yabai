@@ -477,6 +477,7 @@ static void diag_status_capture(struct diag_status *s)
     memcpy(s->session,diag_session,sizeof s->session);
     s->daemon_pid = getpid();
     s->subscription = diag_subscription;
+    s->border_send_failures = __atomic_load_n(&border_send_failures, __ATOMIC_RELAXED);
     s->space_gestures_submitted = space_gesture.submitted;
     s->space_gestures_confirmed = space_gesture.confirmed;
     s->space_gestures_expired = space_gesture.expired;
@@ -601,6 +602,7 @@ static void diag_status_write(FILE *rsp, const struct diag_status *s)
             s->reconciliation_partial, s->reconciliation_registration_attempts, s->reconciliation_registration_prepared,
             s->reconciliation_registration_prepare_failed, s->reconciliation_registration_prepare_stale, s->reconciliation_registered,
             s->reconciliation_registration_failed, s->reconciliation_ordinary_deferred);
+    fprintf(rsp,",\"border_send_failures\":%llu",s->border_send_failures);
     const struct diag_subscription *sub = &s->subscription;
     fprintf(rsp,",\"window_subscription\":{\"updates\":%llu,\"rejected\":%llu,\"incomplete\":%llu",
             sub->updates,sub->rejected,sub->incomplete);
