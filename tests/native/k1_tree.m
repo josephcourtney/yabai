@@ -8,6 +8,13 @@ unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
 #include "n_tab_switch.h"
 
+static void register_member(struct window *w, struct application *app)
+{
+    w->id_ptr = &w->id;
+    w->event_token = UINT64_C(0x100000000) | w->id;
+    w->application = app;
+}
+
 static void check_tree(bool valid)
 {
     diag_capture(&diag_snapshot);
@@ -130,6 +137,22 @@ int main(void)
     assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_INVALID_SRC_NODE);
     assert(!moves);
     table_add(&wm->window, &b.id, &b);
+    // Same-stack swaps do not require any cross-Space registration.
+    assert(window_manager_swap_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);
+    assert(window_manager_swap_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);
+    assert(!moves && !probes);
+    check_tree(true);
+
+    struct application app = {.pid=901,.reconcile_generation=12};
+    table_add(&wm->application,&app.pid,&app);
+    register_member(&a,&app);
+    register_member(&b,&app);
+    register_member(&c,&app);
+    b.id_ptr = NULL;
+    assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(!moves && !probes && left.insertion_point==b.id && right.insertion_point==c.id);
+    b.id_ptr = &b.id;
+    check_tree(true);
     delayed = a.id;
     assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
     assert(batches==1 && moves==2 && probes==1 && locations[c.id]==right.sid);
@@ -185,6 +208,7 @@ int main(void)
     left.layout = VIEW_STACK;
     for (unsigned i = 0; i < NODE_MAX_WINDOW_COUNT; ++i) {
         more[i].id = 10+i;
+        register_member(&more[i],&app);
         locations[10+i] = left.sid;
         table_add(&wm->window, &more[i].id, &more[i]);
         assert(view_add_window_node(&left, &more[i]));
@@ -204,6 +228,11 @@ int main(void)
     assert(window_manager_warp_window(sm, wm, &a, &more[0]) == WINDOW_OP_ERROR_MAX_STACK);
     assert(moves == 5 && left.insertion_point == more[0].id);
     check_tree(true);
+    more[NODE_MAX_WINDOW_COUNT-1].event_token = 0;
+    assert(window_manager_swap_window(sm, wm, &a, &more[0]) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(moves == 5 && probes == 1 && left.insertion_point == more[0].id);
+    register_member(&more[NODE_MAX_WINDOW_COUNT-1],&app);
+    check_tree(true);
     delayed = more[0].id;
     assert(window_manager_swap_window(sm, wm, &a, &more[0]) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
     assert(moves == 5 + NODE_MAX_WINDOW_COUNT + 2 && probes == 2);
@@ -211,6 +240,7 @@ int main(void)
     check_tree(true);
     view_destroy(&left);
     view_destroy(&right);
+    table_free(&wm->application);
     table_free(&wm->managed_window);
     table_free(&wm->window);
     table_free(&sm->view);

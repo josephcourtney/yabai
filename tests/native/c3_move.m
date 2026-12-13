@@ -43,7 +43,10 @@ static uint64_t test_now(void) { return clock_ns; }
 
 static bool test_owner(uint32_t id, pid_t pid)
 {
-    assert(pid == 812 && (id == first_id || id == first_id+1));
+    assert(id - first_id < (swap ? 4 : 2) && pid == (id == first_id+3 ? 813 : 812));
+    if (CASE("swap-pre-owner") && id == first_id+3) return false;
+    if (CASE("swap-one-owner") && id == first_id+1 && moves) return false;
+    if (CASE("swap-end-owner") && id == first_id+3 && moves == 2) return false;
     return !CASE("before-owner") && !(CASE("owner") && moves);
 }
 
@@ -64,6 +67,8 @@ static struct window *test_focus_candidate(void)
 
 uint32_t test_display(uint64_t sid)
 {
+    if (sid == source_sid && CASE("swap-one-display") && moves) return 3;
+    if (sid == target_sid && CASE("swap-end-display") && moves == 2) return 4;
     if (sid == source_sid) return CASE("source-display") && moves ? 3 : 1;
     if (sid == target_sid && CASE("target-display") && moves) return 3;
     if (sid != target_sid || withdrawn) return 0;
@@ -84,6 +89,14 @@ static CFArrayRef test_membership(int cid, int selector, CFArrayRef ids)
     assert(!cid && selector == 7 && CFArrayGetCount(ids) == 1);
     uint32_t i = decode(ids, 0) - first_id;
     assert(i < 4);
+    if (i == 1 && moves == 2 && CASE("swap-end-late-token")) ++moving[3].event_token;
+    if (i == 1 && moves == 1 && CASE("swap-one-drift")) locations[3] = source_sid;
+    if (i == 3) {
+        if (CASE("swap-pre-expired")) clock_ns += UINT64_C(3000000000);
+        if (CASE("swap-pre-token")) ++sibling->event_token;
+        if (CASE("swap-one-retired") && moves) source_view->retirement_token = 1;
+        if (CASE("swap-end-token") && moves == 2) ++sibling->event_token;
+    }
     if (!i) {
         ++observations;
         if (CASE("before-deadline")) clock_ns += UINT64_C(3000000000);
@@ -115,6 +128,16 @@ static void apply(uint64_t sid, const uint32_t *ids, unsigned n)
         locations[index]=sid;
     }
     if (CASE("swap-regress") && moves) locations[0]=source_sid;
+    if (CASE("swap-one-app")) ++moving[3].application->reconcile_generation;
+    if (CASE("swap-one-dead")) moving[3].id_ptr = NULL;
+    if (CASE("swap-one-epoch")) ++diag_epoch;
+    if (CASE("swap-one-expired")) clock_ns += UINT64_C(3000000000);
+    if (CASE("swap-one-regressed")) --clock_ns;
+    if (CASE("swap-end-expired") || CASE("swap-inside"))
+        clock_ns += UINT64_C(1500000000) - (moves && CASE("swap-inside"));
+    if (CASE("swap-end-mission") && moves) ++g_mission_control_reconcile_generation;
+    if (CASE("swap-end-replaced") && moves) target_view->uuid = CFSTR("changed");
+    if (CASE("swap-end-registration") && moves) table_remove(&g_window_manager.application,&moving[3].application->pid);
     if (CASE("retired")) table_remove(&g_window_manager.application,&moving->application->pid);
     if (CASE("generation")) ++moving->application->reconcile_generation;
     if (CASE("destroyed")) moving->id_ptr = NULL;
@@ -218,6 +241,8 @@ static int exercise(void)
     sibling=&w[1];
     moving=&w[0];
     swap=!strncmp(mode,"swap",4);
+    struct application peer={.pid=813,.reconcile_generation=21};
+    if (swap) table_add(&wm->application,&peer.pid,&peer);
     for (unsigned i=0;i<(swap?4:2);++i) {
         struct view *v=i<2?&a:&b;
         unsigned j=CASE("unmapped-rule") ? 0 : i%2;
@@ -225,7 +250,7 @@ static int exercise(void)
         w[i].id=first_id+i;
         w[i].id_ptr=&w[i].id;
         w[i].event_token=UINT64_C(0x400000000)|w[i].id;
-        w[i].application=&app;
+        w[i].application=i==3?&peer:&app;
         table_add(&wm->window,&w[i].id,&w[i]);
         if (CASE("unmapped-rule") && !i) continue;
         v->root->window_list[j]=v->root->window_order[j]=w[i].id;
@@ -246,11 +271,11 @@ static int exercise(void)
     diag_owner=true;
     enum window_op_error result=swap?window_manager_swap_window(sm,wm,w,w+2):
         window_manager_send_window_to_space(sm,wm,w,(CASE("same")||CASE("before-same"))?source_sid:target_sid,rule);
-    bool success=rule || CASE("lazy") || CASE("inside") || CASE("single") || CASE("direct") || CASE("lost-ack") || CASE("swap") || CASE("swap-lost");
-    bool noop=!strncmp(mode,"before-",7) || CASE("same") || CASE("sticky") || CASE("empty") || CASE("full") || CASE("swap-missing") ||
+    bool success=rule || CASE("swap-inside") || CASE("lazy") || CASE("inside") || CASE("single") || CASE("direct") || CASE("lost-ack") || CASE("swap") || CASE("swap-lost");
+    bool noop=!strncmp(mode,"swap-pre-",9) || !strncmp(mode,"before-",7) || CASE("same") || CASE("sticky") || CASE("empty") || CASE("full") || CASE("swap-missing") ||
               CASE("duplicate") || CASE("fractional");
     bool partial=CASE("cleanup") || CASE("swap-cleanup");
-    unsigned expected=noop ? 0 : (swap && !CASE("swap-first") && !CASE("swap-withdrawn-first") && !partial) ? 2 : 1;
+    unsigned expected=noop ? 0 : (swap && strncmp(mode,"swap-one-",9) && !CASE("swap-first") && !CASE("swap-withdrawn-first") && !partial) ? 2 : 1;
     CHECK(moves==expected);
     CHECK(handshakes==(CASE("direct")?0:expected));
     CHECK(writes==(partial?0:handshakes));

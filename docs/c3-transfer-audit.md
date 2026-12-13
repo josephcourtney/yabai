@@ -1,5 +1,55 @@
 # C3 window transfer audit and acceptance plan
 
+## Cross-Space managed window swaps
+
+The two leaves involved in a managed window swap can each hold 32 windows.
+Before observing visibility or displays, capture the ordered IDs and each
+window's registration, event token, application PID and generation. Bind
+both views to their Space, UUID reference and display. Use the ordinary
+send's topology, Mission Control and three-second deadline checks across
+both requests. Same-Space swaps bypass this transfer path.
+
+| Checkpoint | Left stack membership | Right stack membership | Authorized action |
+| --- | --- | --- | --- |
+| Before the first request | A | B | Send left to B |
+| Before the second request | B | B | Send right to A |
+| Before local changes | B | A | Swap leaves, remap and update focus and presentation |
+
+Every checkpoint verifies direct owner and exact membership for each
+member, then rechecks endpoints, registrations, leaf contents, ordering
+and mappings. Check the pending batch last before each request. If evidence
+fails before any request, refuse. After an attempted request, uncertainty
+schedules one membership probe and stops without local publication, retry
+or compensating move. The executor retains its existing acknowledgement
+and cleanup policy.
+
+The original code failed 18 of the first 28 swap cases and the K1 check for
+a destroyed background member. Two further controls change an earlier
+member's token during the final read and move a pending window away during
+first-leg confirmation. The latter initially permitted a second dispatch
+and drove the observation ordering change.
+
+The following run passed 84 offline pytest cases, including 78 scenarios
+in the ASan/UBSan [move fixture](../tests/native/c3_move.m). The
+[K1 fixture](../tests/native/k1_tree.m) checks both managed maps and trees
+after refusal, delay and success. Controls include a missing token at the
+end of a full stack, same-stack swaps without transfer registration, PID
+ownership changes, unregistering a peer application, topology and Mission
+Control changes, view retirement, clock regression, expiry across two
+1.5-second legs and success one nanosecond inside the bound.
+
+```
+python3 -m pytest -q tests/test_c3_move.py tests/test_k1_tree.py \
+  tests/test_space_swap.py tests/test_s01_executor.py tests/test_c1_membership.py \
+  tests/test_s01_restore.py tests/test_s01_scratchpad.py
+```
+
+These sequential reads cannot prevent server changes after observation.
+The owner deadline gates entry to each request and local publication.
+Backend calls already underway keep their own timeouts. Cross-Space warp
+and stack still need single-member and stationary-anchor coverage including
+warp's focus lookup and the floating unstick branch. Live Q3 is open.
+
 ## Ordinary single-window sends
 
 The first expanded [move fixture](../tests/native/c3_move.m) failed 25 of
@@ -45,7 +95,7 @@ The deadline cannot interrupt native calls or roll back effects already
 underway. Separate reads still race server changes. Reuse of a display ID
 requires a visible epoch or view change to distinguish the replacement.
 An empty focus result still follows the existing Finder fallback. Later
-rule effects, independent stack, warp and window swap checks, and live Q3
+rule effects, independent stack and warp checks, and live Q3
 qualification remain outside this change.
 
 ## Cross-display swap follow-up
@@ -95,7 +145,7 @@ python3 -m pytest -q tests/test_space_swap.py tests/test_k1_tree.py \
 These checks cannot make separate native reads atomic or preempt an
 already-running OS or backend call. A server-side change can still race
 the final observation. Late settlement and supersession across owner events
-remain open. Stack, warp and window swap paths still need
+remain open. Stack and warp paths still need
 independent incarnation and aggregate-deadline coverage. No Q3 or exact
 build acceptance is inferred.
 

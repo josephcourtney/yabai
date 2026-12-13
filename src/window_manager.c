@@ -2086,12 +2086,9 @@ static bool managed_stack_valid(struct window_manager *wm, struct view *view, st
     return true;
 }
 
-static bool managed_stack_on_space(struct window_node *node, uint64_t sid)
-{
-    for (int i = 0; i < node->window_count; ++i)
-        if (!space_manager_confirm_window_on_space(sid, node->window_list[i])) return false;
-    return true;
-}
+static bool managed_swap_transfer(struct space_manager *sm, struct window_manager *wm,
+                                  struct window *a, struct view *a_view, struct window_node *a_node, bool *a_visible,
+                                  struct window *b, struct view *b_view, struct window_node *b_node, bool *b_visible);
 
 static bool managed_batch_requested(uint64_t sid, uint32_t *ids, int count)
 {
@@ -2368,22 +2365,12 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
     if (a_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_SRC_VIEW;
     if (b_view->layout != VIEW_BSP) return WINDOW_OP_ERROR_INVALID_DST_VIEW;
 
-    bool a_visible = space_is_visible(a_view->sid);
-    bool b_visible = space_is_visible(b_view->sid);
-
-    if (a_view != b_view) {
-        if (!managed_stack_on_space(a_node, a_view->sid) || !managed_stack_on_space(b_node, b_view->sid))
-            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-        if (!managed_batch_requested(b_view->sid,a_node->window_list,a_node->window_count) ||
-            !managed_stack_on_space(a_node,b_view->sid) ||
-            !managed_stack_on_space(b_node,b_view->sid) ||
-            !space_transfer_destination_valid(b_view->sid) ||
-            !managed_batch_requested(a_view->sid,b_node->window_list,b_node->window_count) ||
-            !managed_stack_on_space(a_node,b_view->sid) || !managed_stack_on_space(b_node,a_view->sid) ||
-            !space_transfer_destination_valid(a_view->sid) || !space_transfer_destination_valid(b_view->sid)) {
-            space_membership_probe_schedule();
-            return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-        }
+    bool a_visible, b_visible;
+    if (a_view == b_view) {
+        a_visible = space_is_visible(a_view->sid);
+        b_visible = space_is_visible(b_view->sid);
+    } else if (!managed_swap_transfer(sm, wm, a, a_view, a_node, &a_visible, b, b_view, b_node, &b_visible)) {
+        return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
     }
     managed_stack_swap(wm, a_view, a_node, a->id, b_view, b_node, b->id);
 
@@ -2506,11 +2493,16 @@ static bool window_send_endpoint_current(struct space_manager *sm, struct window
                                    !v->retirement_token && v->root));
 }
 
+static bool window_send_in_time(struct window_send *send)
+{
+    return reconcile_before(diag_now(),send->start,UINT64_C(3000000000)) &&
+           diag_epoch == send->epoch && g_mission_control_reconcile_generation == send->mission &&
+           !mission_control_is_active();
+}
+
 static bool window_send_current(struct space_manager *sm, struct window_manager *wm, struct window_send *send)
 {
-    if (!reconcile_before(diag_now(),send->start,UINT64_C(3000000000)) ||
-        diag_epoch != send->epoch || g_mission_control_reconcile_generation != send->mission ||
-        mission_control_is_active() || !window_send_endpoint_current(sm,&send->src) ||
+    if (!window_send_in_time(send) || !window_send_endpoint_current(sm,&send->src) ||
         !window_send_endpoint_current(sm,&send->dst)) return false;
     return window_send_registered(wm,send->moving) &&
            window_manager_find_managed_window(wm,send->moving.window) == send->mapped;
@@ -2526,6 +2518,92 @@ static bool window_send_confirmed(struct space_manager *sm, struct window_manage
            space_display_id(send->src.sid) == send->src.did &&
            space_display_id(send->dst.sid) == send->dst.did &&
            window_send_current(sm,wm,send);
+}
+
+// Freeze both complete leaves before the first native observation. Dispatch
+// the captured IDs only, never a list that a later read may have invalidated.
+struct managed_swap_side {
+    struct window_node *node;
+    int count;
+    uint32_t ids[NODE_MAX_WINDOW_COUNT], order[NODE_MAX_WINDOW_COUNT];
+    struct window_send_identity members[NODE_MAX_WINDOW_COUNT];
+};
+
+static void managed_swap_capture(struct window_manager *wm, struct managed_swap_side *side, struct window_node *node)
+{
+    // managed_stack_valid has checked the count, list and order.
+    side->node = node;
+    side->count = node->window_count;
+    for (int i=0; i<side->count; ++i) {
+        side->ids[i] = node->window_list[i];
+        side->order[i] = node->window_order[i];
+        side->members[i] = window_send_identify(window_manager_find_window(wm,side->ids[i]));
+    }
+}
+
+static bool managed_swap_current(struct window_manager *wm, struct managed_swap_side *side, struct view *view)
+{
+    struct window_node *node = view_find_window_node(view,side->ids[0]);
+    if (view->layout != VIEW_BSP || node != side->node || !window_node_is_leaf(node) ||
+        node->window_count != side->count) return false;
+    for (int i=0; i<side->count; ++i) {
+        if (node->window_list[i] != side->ids[i] || node->window_order[i] != side->order[i] ||
+            !window_send_registered(wm,side->members[i]) ||
+            window_manager_find_managed_window(wm,side->members[i].window) != view) return false;
+    }
+    return true;
+}
+
+static bool managed_swap_observe(struct window_send *send, struct managed_swap_side *side, uint64_t expected)
+{
+    for (int i=0; i<side->count; ++i) {
+        if (!window_send_in_time(send) || !creation_server_owner(side->ids[i],side->members[i].pid) ||
+            !window_send_in_time(send) || !space_manager_confirm_window_on_space(expected,side->ids[i])) return false;
+    }
+    return window_send_in_time(send);
+}
+
+static bool managed_swap_transfer(struct space_manager *sm, struct window_manager *wm,
+                                  struct window *a, struct view *a_view, struct window_node *a_node, bool *a_visible,
+                                  struct window *b, struct view *b_view, struct window_node *b_node, bool *b_visible)
+{
+    struct window_send send = {
+        .start=diag_now(), .epoch=diag_epoch, .mission=g_mission_control_reconcile_generation,
+        .moving=window_send_identify(a), .mapped=a_view,
+        .src={.sid=a_view->sid,.view=a_view,.uuid=a_view->uuid},
+        .dst={.sid=b_view->sid,.view=b_view,.uuid=b_view->uuid}
+    };
+    struct managed_swap_side left, right;
+    managed_swap_capture(wm,&left,a_node);
+    managed_swap_capture(wm,&right,b_node);
+    if (window_manager_find_window(wm,b->id) != b || !window_send_current(sm,wm,&send) ||
+        !managed_swap_current(wm,&left,a_view) || !managed_swap_current(wm,&right,b_view)) return false;
+    send.src.did = space_display_id(send.src.sid);
+    send.dst.did = space_display_id(send.dst.sid);
+    if (!send.src.did || !send.dst.did) return false;
+    *a_visible = space_is_visible(send.src.sid);
+    *b_visible = space_is_visible(send.dst.sid);
+
+    // Before the first leg the stacks are separate. Between requests both
+    // belong on B. After the second request they must be fully exchanged.
+    for (int leg=0; leg<=2; ++leg) {
+        // Observe the pending batch last to minimize its stale-read interval.
+        struct managed_swap_side *other = leg == 1 ? &left : &right;
+        struct managed_swap_side *next = leg == 1 ? &right : &left;
+        if (!managed_swap_observe(&send,other,leg == 2 ? send.src.sid : send.dst.sid) ||
+            !managed_swap_observe(&send,next,leg == 0 ? send.src.sid : send.dst.sid) ||
+            !space_transfer_destination_valid(send.src.sid) || !space_transfer_destination_valid(send.dst.sid) ||
+            space_display_id(send.src.sid) != send.src.did || space_display_id(send.dst.sid) != send.dst.did ||
+            !window_send_current(sm,wm,&send) || !managed_swap_current(wm,&left,a_view) ||
+            !managed_swap_current(wm,&right,b_view) || !window_send_in_time(&send)) {
+            if (!leg) return false;
+            break;
+        }
+        if (leg == 2) return true;
+        if (!managed_batch_requested(leg ? send.src.sid : send.dst.sid,next->ids,next->count)) break;
+    }
+    space_membership_probe_schedule();
+    return false;
 }
 
 enum window_op_error window_manager_send_window_to_space(struct space_manager *sm, struct window_manager *wm, struct window *window, uint64_t dst_sid, bool moved_by_rule)
