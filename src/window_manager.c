@@ -2129,7 +2129,8 @@ static void managed_stack_swap(struct window_manager *wm,
 static bool managed_move_confirmed(struct window *window, uint64_t sid)
 {
     if (managed_batch_requested(sid,&window->id,1) &&
-        space_manager_confirm_window_on_space(sid,window->id)) return true;
+        space_manager_confirm_window_on_space(sid,window->id) &&
+        space_transfer_destination_valid(sid)) return true;
     space_membership_probe_schedule();
     return false;
 }
@@ -2375,8 +2376,10 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
         if (!managed_batch_requested(b_view->sid,a_node->window_list,a_node->window_count) ||
             !managed_stack_on_space(a_node,b_view->sid) ||
             !managed_stack_on_space(b_node,b_view->sid) ||
+            !space_transfer_destination_valid(b_view->sid) ||
             !managed_batch_requested(a_view->sid,b_node->window_list,b_node->window_count) ||
-            !managed_stack_on_space(a_node,b_view->sid) || !managed_stack_on_space(b_node,a_view->sid)) {
+            !managed_stack_on_space(a_node,b_view->sid) || !managed_stack_on_space(b_node,a_view->sid) ||
+            !space_transfer_destination_valid(a_view->sid) || !space_transfer_destination_valid(b_view->sid)) {
             space_membership_probe_schedule();
             return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
         }

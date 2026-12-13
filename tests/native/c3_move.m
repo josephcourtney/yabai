@@ -1,0 +1,220 @@
+// Local CF membership arrays and memory-only SA transport.
+#import <Carbon/Carbon.h>
+#include <assert.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+const uint64_t source_sid = UINT64_C(0x100000011), target_sid = UINT64_C(0x200000011);
+static const uint32_t first_id = UINT32_MAX - 42;
+static uint64_t locations[4];
+static unsigned probes, layers, animations, focuses, fronts, handshakes, writes, moves, setups, cleanups;
+static bool swap;
+static const char *mode;
+#define CASE(s) (!strcmp(mode,s))
+static struct window *sibling;
+uint32_t test_display(uint64_t);
+static CFArrayRef test_membership(int, int, CFArrayRef);
+static bool test_workaround(void);
+static CGError test_front(int, uint64_t, ProcessSerialNumber);
+static CGError test_compat(int, uint64_t, int);
+static CGError test_move(int, uint32_t *, int, int);
+static void test_direct(int, CFArrayRef, uint64_t);
+static bool test_scripting_addition_request_handshake_until(char *, uint32_t *, uint64_t);
+#define test_scripting_addition_connect(d) 31
+#define test_shutdown(fd,how) assert((fd)==31)
+#define test_socket_close(fd) assert((fd)==31)
+#define test_ipc_recv(fd,ptr,size,d) 0
+#define test_finder(...) abort()
+static bool test_ipc_write_exact(int, const unsigned char *, size_t, uint64_t);
+static bool test_ipc_read_exact(int, unsigned char *, int, uint64_t);
+unsigned char __src_osax_payload[1], __src_osax_loader[1];
+unsigned int __src_osax_payload_len, __src_osax_loader_len;
+#include "manifest.m"
+
+uint32_t test_display(uint64_t sid)
+{
+    if (sid == source_sid) return 1;
+    if (sid != target_sid) return 0;
+    if ((CASE("withdrawn") || CASE("swap-withdrawn-first")) && moves) return 0;
+    if (CASE("swap-withdrawn") && moves == 2) return 0;
+    return 2;
+}
+
+static uint32_t decode(CFArrayRef ids, int index)
+{
+    int32_t value;
+    assert(CFNumberGetValue(CFArrayGetValueAtIndex(ids,index), kCFNumberSInt32Type, &value));
+    return (uint32_t)value;
+}
+
+static CFArrayRef test_membership(int cid, int selector, CFArrayRef ids)
+{
+    assert(!cid && selector == 7 && CFArrayGetCount(ids) == 1);
+    uint32_t i = decode(ids, 0) - first_id;
+    assert(i < 4);
+    if (CASE("empty")) return (CFArrayRef)[@[] retain];
+    if (CASE("sticky")) return (CFArrayRef)[@[@(source_sid), @(target_sid)] retain];
+    if (CASE("duplicate")) return (CFArrayRef)[@[@(source_sid), @(source_sid)] retain];
+    if (CASE("fractional")) return (CFArrayRef)[@[@(source_sid + 0.25)] retain];
+    if (CASE("bad-readback") && moves) return (CFArrayRef)[@[@(target_sid), [NSNull null]] retain];
+    if (CASE("swap-missing") && i == 1) return NULL;
+    return (CFArrayRef)[@[@(locations[i])] retain];
+}
+
+static void apply(uint64_t sid, const uint32_t *ids, unsigned n)
+{
+    assert(!fronts && !focuses && !layers && !animations);
+    assert(sid == (moves ? source_sid : target_sid));
+    assert(n == (swap ? 2 : 1) && moves < (swap ? 2 : 1));
+    for (unsigned i=0; i<n; ++i) {
+        unsigned index = moves*2+i;
+        assert(ids[i] == first_id + index);
+        if (CASE("delayed") || CASE("lost-delayed") ||
+            (CASE("swap-first") && index==1) || (CASE("swap-second") && index==3)) continue;
+        locations[index]=sid;
+    }
+    if (CASE("swap-regress") && moves) locations[0]=source_sid;
+    ++moves;
+}
+
+static bool test_workaround(void) { return !CASE("direct"); }
+
+static bool test_scripting_addition_request_handshake_until(char *version, uint32_t *mask, uint64_t deadline)
+{
+    assert(deadline);
+    ++handshakes;
+    if (CASE("cleanup") || CASE("swap-cleanup")) return false;
+    strcpy(version, OSAX_VERSION);
+    *mask=OSAX_ATTRIB_PLATFORM;
+    return true;
+}
+
+static bool test_ipc_write_exact(int fd, const unsigned char *bytes, size_t length, uint64_t deadline)
+{
+    assert(fd==31 && deadline && length>=21 && bytes[2]==SA_OPCODE_ENVELOPE && bytes[3]==SA_WIRE_REVISION);
+    assert(bytes[4]==SA_OPCODE_WINDOW_LIST_TO_SPACE);
+    uint32_t ids[2], n=sa_u32(bytes+13);
+    assert(n<=2 && length==17+4*n);
+    memcpy(ids,bytes+17,n*sizeof(*ids));
+    ++writes;
+    apply(sa_u64(bytes+5),ids,n);
+    return true;
+}
+
+static bool test_ipc_read_exact(int fd, unsigned char *ack, int length, uint64_t deadline)
+{
+    assert(fd==31 && deadline && length==1);
+    *ack=SA_ACK_ACCEPTED;
+    return !CASE("lost-ack") && !CASE("lost-delayed") && !CASE("swap-lost");
+}
+
+static void test_direct(int cid, CFArrayRef list, uint64_t sid)
+{
+    assert(!cid && CASE("direct") && CFArrayGetCount(list)==1);
+    uint32_t wid=decode(list,0);
+    apply(sid,&wid,1);
+}
+static CGError test_compat(int cid, uint64_t sid, int workspace)
+{
+    assert(!cid && sid==target_sid);
+    if (workspace) { ++setups; return kCGErrorSuccess; }
+    ++cleanups;
+    return kCGErrorFailure;
+}
+static CGError test_move(int cid, uint32_t *ids, int n, int workspace)
+{
+    assert(!cid && workspace && setups==1 && !cleanups);
+    apply(target_sid,ids,n);
+    return kCGErrorSuccess;
+}
+static CGError test_front(int cid, uint64_t sid, ProcessSerialNumber psn)
+{
+    assert(!cid && sid==target_sid && psn.lowLongOfPSN==9);
+    ++fronts;
+    return kCGErrorSuccess;
+}
+
+#define CHECK(test) do { if (!(test)) { fprintf(stderr,"%s line %d: %s\n",mode,__LINE__,#test); return 1; } } while (0)
+static int exercise(void)
+{
+    assert(ts_init(1024*1024));
+    struct window_manager *wm=&g_window_manager;
+    struct space_manager *sm=&g_space_manager;
+    table_init(&sm->view,8,hash_view,compare_view);
+    table_init(&wm->window,8,hash_wm,compare_wm);
+    table_init(&wm->managed_window,8,hash_wm,compare_wm);
+    struct window_node roots[2]={0};
+    struct view a={.sid=source_sid,.layout=VIEW_BSP,.root=&roots[0]};
+    struct view b={.sid=target_sid,.layout=VIEW_BSP,.root=&roots[1]};
+    table_add(&sm->view,&a.sid,&a);
+    table_add(&sm->view,&b.sid,&b);
+    buf_push(sm->labels, ((struct space_label){source_sid, "source"}));
+    buf_push(sm->labels, ((struct space_label){target_sid, "destination"}));
+    struct application app={.psn.lowLongOfPSN=9,.pid=812};
+    struct window w[4]={0};
+    sibling=&w[1];
+    swap=!strncmp(mode,"swap",4);
+    for (unsigned i=0;i<(swap?4:2);++i) {
+        struct view *v=i<2?&a:&b;
+        unsigned j=i%2;
+        locations[i]=v->sid;
+        w[i].id=first_id+i;
+        w[i].id_ptr=&w[i].id;
+        w[i].event_token=UINT64_C(0x400000000)|w[i].id;
+        w[i].application=&app;
+        table_add(&wm->window,&w[i].id,&w[i]);
+        v->root->window_list[j]=v->root->window_order[j]=w[i].id;
+        ++v->root->window_count;
+        assert(window_manager_add_managed_window(wm,&w[i],v));
+    }
+    if (CASE("full")) {
+        b.layout=VIEW_STACK;
+        b.root->window_count=NODE_MAX_WINDOW_COUNT;
+        for (int i=0;i<NODE_MAX_WINDOW_COUNT;++i) b.root->window_list[i]=b.root->window_order[i]=i+1;
+    }
+    a.insertion_point=w[0].id;
+    if (swap) b.insertion_point=w[2].id;
+    wm->focused_window_id=w[0].id;
+    struct window_node prior[2];
+    memcpy(prior,roots,sizeof prior);
+    diag_owner=true;
+    enum window_op_error result=swap?window_manager_swap_window(sm,wm,w,w+2):
+        window_manager_send_window_to_space(sm,wm,w,CASE("same")?source_sid:target_sid,false);
+    bool success=CASE("single") || CASE("direct") || CASE("lost-ack") || CASE("swap") || CASE("swap-lost");
+    bool noop=CASE("same") || CASE("sticky") || CASE("empty") || CASE("full") || CASE("swap-missing") ||
+              CASE("duplicate") || CASE("fractional");
+    bool partial=CASE("cleanup") || CASE("swap-cleanup");
+    unsigned expected=noop ? 0 : (swap && !CASE("swap-first") && !CASE("swap-withdrawn-first") && !partial) ? 2 : 1;
+    CHECK(moves==expected);
+    CHECK(handshakes==(CASE("direct")?0:expected));
+    CHECK(writes==(partial?0:handshakes));
+    CHECK(cleanups==partial && setups==partial);
+    CHECK(result==((success||CASE("same")) ? WINDOW_OP_ERROR_SUCCESS :
+        CASE("full") ? WINDOW_OP_ERROR_MAX_STACK : WINDOW_OP_ERROR_SPACE_UNCONFIRMED));
+    CHECK(probes==(!success && !noop));
+    CHECK(focuses==success && fronts==(success && !swap));
+    CHECK(animations==(success && swap) && layers==(success && !swap ? 2 : 0));
+    CHECK(a.insertion_point==(success ? (swap?w[2].id:w[1].id) : w[0].id));
+    CHECK(b.insertion_point==(swap ? (success?w[0].id:w[2].id) : 0));
+    CHECK(!view_is_dirty(&a) && view_is_dirty(&b)==success);
+    CHECK(table_find(&sm->view,&a.sid)==&a && table_find(&sm->view,&b.sid)==&b);
+    CHECK(sm->labels[0].sid==source_sid && sm->labels[1].sid==target_sid);
+    if (!success) CHECK(!memcmp(prior,roots,sizeof prior));
+    for (unsigned i=0;i<(swap?4:2);++i) {
+        struct view *v=i<2?&a:&b;
+        if (success && (swap || i==0)) v=v==&a?&b:&a;
+        CHECK(window_manager_find_managed_window(wm,&w[i])==v && view_find_window_node(v,w[i].id)==v->root);
+    }
+    table_free(&wm->managed_window);
+    table_free(&wm->window);
+    table_free(&sm->view);
+    buf_free(sm->labels);
+    return 0;
+}
+
+int main(int argc,char **argv)
+{
+    assert(argc==2);
+    mode=argv[1];
+    @autoreleasepool { return exercise(); }
+}
