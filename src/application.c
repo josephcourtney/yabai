@@ -1,27 +1,35 @@
 extern struct event_loop g_event_loop;
 extern volatile bool __pending_window_focus;
 
+static void application_post_window_event(enum event_type type, AXObserverRef observer, AXUIElementRef element)
+{
+    if (!observer || !element) return;
+    // Creation resolves identity off-owner in its existing worker.
+    uint32_t wid = type == WINDOW_AX_CREATED ? 0 : ax_window_id(element);
+    if (!wid && type != WINDOW_AX_CREATED) return;
+    struct application_window_event *event = malloc(sizeof *event);
+    if (!event) _exit(EVENT_QUEUE_OVERLOAD_EXIT);
+    event->wid = wid;
+    event->observer = (AXObserverRef)CFRetain(observer);
+    event->element = (AXUIElementRef)CFRetain(element);
+    if (type == WINDOW_FOCUSED) __atomic_store_n(&__pending_window_focus,true,__ATOMIC_RELEASE);
+    event_loop_post(&g_event_loop,type,event,type == WINDOW_TITLE_CHANGED ? (int)wid : 0);
+}
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 static OBSERVER_CALLBACK(application_notification_handler)
 {
     if (CFEqual(notification, kAXCreatedNotification)) {
-        struct application_creation_event *event=malloc(sizeof(*event));
-        if(!event) _exit(EVENT_QUEUE_OVERLOAD_EXIT);
-        event->observer=(AXObserverRef)CFRetain(observer);
-        event->element=(AXUIElementRef)CFRetain(element);
-        event_loop_post(&g_event_loop,WINDOW_AX_CREATED,event,0);
+        application_post_window_event(WINDOW_AX_CREATED,observer,element);
     } else if (CFEqual(notification, kAXFocusedWindowChangedNotification)) {
-        __atomic_store_n(&__pending_window_focus, true, __ATOMIC_RELEASE);
-        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) ax_window_id(element), 0);
+        application_post_window_event(WINDOW_FOCUSED,observer,element);
     } else if (CFEqual(notification, kAXWindowMovedNotification)) {
-        event_loop_post(&g_event_loop, WINDOW_MOVED, (void *)(intptr_t) ax_window_id(element), 0);
+        application_post_window_event(WINDOW_MOVED,observer,element);
     } else if (CFEqual(notification, kAXWindowResizedNotification)) {
-        event_loop_post(&g_event_loop, WINDOW_RESIZED, (void *)(intptr_t) ax_window_id(element), 0);
+        application_post_window_event(WINDOW_RESIZED,observer,element);
     } else if (CFEqual(notification, kAXTitleChangedNotification)) {
-        // Carry element identity across the queue, not only a reusable numeric ID.
-        uint32_t wid=ax_window_id(element);
-        if (wid) event_loop_post(&g_event_loop, WINDOW_TITLE_CHANGED, (void *)CFRetain(element), (int)wid);
+        application_post_window_event(WINDOW_TITLE_CHANGED,observer,element);
     } else if (CFEqual(notification, kAXMenuOpenedNotification)) {
         event_loop_post(&g_event_loop, MENU_OPENED, (void *)CFRetain(observer), 0);
     } else if (CFEqual(notification, kAXMenuClosedNotification)) {

@@ -6,7 +6,12 @@ unsigned int __src_osax_payload_len, __src_osax_loader_len;
 static void enqueue(int replay)
 {
     event_loop_post(&g_event_loop, APPLICATION_FRONT_SWITCHED, &proc, replay);
-    event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t)win.id, replay);
+    if (replay) event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)win.event_token, replay);
+    else {
+        application_notification_handler(test_application.observer_ref,win.ref,kAXFocusedWindowChangedNotification,NULL);
+        assert(__pending_window_focus);
+        __pending_window_focus = false; // explicit pending case set separately
+    }
 }
 
 static void dispatch_pair(int expected)
@@ -53,7 +58,40 @@ int main(void)
         assert(event_queue_init(&g_event_loop.queue, g_event_loop.slots, EVENT_QUEUE_CAPACITY));
         g_event_loop.semaphore = dispatch_semaphore_create(0);
         win.id_ptr = &win.id;
+        win.event_token = ((uintptr_t)2<<32) | win.id;
+        test_application.is_observing = true;
+        test_application.observer_ref = (AXObserverRef)CFArrayCreateMutable(NULL,0,NULL);
+        win.ref = (AXUIElementRef)CFStringCreateMutableCopy(NULL,0,CFSTR("current"));
+        AXObserverRef old = (AXObserverRef)CFArrayCreateMutable(NULL,0,NULL);
+        AXUIElementRef stale = (AXUIElementRef)CFStringCreateMutableCopy(NULL,0,CFSTR("retired"));
         diag_owner = true;
+        CFStringRef kinds[] = {kAXFocusedWindowChangedNotification,kAXWindowMovedNotification,
+                               kAXWindowResizedNotification,kAXTitleChangedNotification};
+        for (int i=0; i<4; ++i) for (int swapped=0; swapped<2; ++swapped) {
+            AXObserverRef observer = swapped ? test_application.observer_ref : old;
+            AXUIElementRef element = swapped ? stale : win.ref;
+            CFIndex observer_refs = CFGetRetainCount(observer), element_refs = CFGetRetainCount(element);
+            application_notification_handler(observer,element,kinds[i],NULL);
+            struct event_queue_item item;
+            assert(event_queue_pop(&g_event_loop.queue,&item));
+            assert(CFGetRetainCount(observer)==observer_refs+1 && CFGetRetainCount(element)==element_refs+1);
+            switch (item.type) {
+                case WINDOW_FOCUSED: EVENT_HANDLER_WINDOW_FOCUSED(item.context,item.param1); break;
+                case WINDOW_MOVED: EVENT_HANDLER_WINDOW_MOVED(item.context,item.param1); break;
+                case WINDOW_RESIZED: EVENT_HANDLER_WINDOW_RESIZED(item.context,item.param1); break;
+                case WINDOW_TITLE_CHANGED: EVENT_HANDLER_WINDOW_TITLE_CHANGED(item.context,item.param1); break;
+                default: abort();
+            }
+            assert(!notifications && !win.title_request && !__pending_window_focus);
+            assert(CFGetRetainCount(observer)==observer_refs && CFGetRetainCount(element)==element_refs);
+        }
+        CFRelease(old);
+        CFRelease(stale);
+        EVENT_HANDLER_WINDOW_FOCUSED((void *)(win.event_token-(UINT64_C(1)<<32)),SPACE_FOCUS_REPLAY);
+        focused_id = 72;
+        EVENT_HANDLER_WINDOW_FOCUSED((void *)win.event_token,SPACE_FOCUS_REPLAY);
+        focused_id = win.id;
+        assert(!notifications);
         enqueue(0);
         command(false, "--focus\0" "2\0", true);
         g_space_manager.skip_window_focus_animation = true;
@@ -147,6 +185,8 @@ int main(void)
         assert(gestures == 6);
         visible_space = 3;
         assert(!space_manager_gesture_busy() && space_gesture.confirmed == confirmed+2);
+        CFRelease(test_application.observer_ref);
+        CFRelease(win.ref);
         dispatch_release(g_event_loop.semaphore);
     }
 }

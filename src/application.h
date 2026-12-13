@@ -71,7 +71,8 @@ _Static_assert(array_count(ax_application_notification) <= 8,
                "widen application notification and registration masks before adding more subscriptions");
 
 // Owned callback envelope: retain both references until owner dispatch.
-struct application_creation_event {
+struct application_window_event {
+    uint32_t wid;
     AXObserverRef observer;
     AXUIElementRef element;
 };

@@ -867,7 +867,8 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         return;
     }
 
-    if (window->application == application && !__atomic_load_n(&__pending_window_focus, __ATOMIC_ACQUIRE))
+    if (window->application != application) return;
+    if (!__atomic_load_n(&__pending_window_focus, __ATOMIC_ACQUIRE))
         space_manager_follow_focus(window, param1);
     window_did_receive_focus(&g_window_manager, &g_mouse_state, window);
     event_signal_push(SIGNAL_WINDOW_FOCUSED, window);
@@ -1244,7 +1245,7 @@ static EVENT_HANDLER(WINDOW_CREATION_RESULT)
 
 static EVENT_HANDLER(WINDOW_AX_CREATED)
 {
-    struct application_creation_event *event=context;
+    struct application_window_event *event=context;
     AXUIElementRef ref=event->element;
     AXObserverRef observer=event->observer;
     free(event);
@@ -1370,16 +1371,38 @@ static EVENT_HANDLER(WINDOW_DESTROYED)
     }
 }
 
+// AX window IDs can be recycled before dispatch. A retained observer
+// establishes the app incarnation and the element identifies the window.
+static struct window *event_consume_ax_window(struct application_window_event *event, bool focus)
+{
+    if (!event) return NULL;
+    struct window *window = window_manager_find_window(&g_window_manager,event->wid);
+    if (window) {
+        if (!window->application || !window->application->is_observing ||
+            window->application->observer_ref != event->observer || !window->ref ||
+            !CFEqual(window->ref,event->element)) window = NULL;
+    } else if (focus) {
+        // This is only a hint. Replay verifies both token and actual focus.
+        table_for (struct application *app,g_window_manager.application,{
+            if (app->is_observing && app->observer_ref == event->observer) {
+                window_manager_add_lost_focused_event(&g_window_manager,event->wid);
+                break;
+            }
+        })
+    }
+    CFRelease(event->observer);
+    CFRelease(event->element);
+    free(event);
+    return window;
+}
+
 static EVENT_HANDLER(WINDOW_FOCUSED)
 {
-    __atomic_store_n(&__pending_window_focus, false, __ATOMIC_RELEASE);
-    uint32_t window_id = (uint32_t)(intptr_t) context;
-
-    struct window *window = window_manager_find_window(&g_window_manager, window_id);
-    if (!window) {
-        window_manager_add_lost_focused_event(&g_window_manager, window_id);
-        return;
-    }
+    bool replay = param1 == SPACE_FOCUS_REPLAY;
+    if (!replay) __atomic_store_n(&__pending_window_focus,false,__ATOMIC_RELEASE);
+    struct window *window = replay ? event_window_for_token(context) : event_consume_ax_window(context,true);
+    if (!window) return;
+    uint32_t window_id = window->id;
 
     if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
         debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window_id);
@@ -1391,9 +1414,8 @@ static EVENT_HANDLER(WINDOW_FOCUSED)
         return;
     }
 
-    if (!application_is_frontmost(window->application)) {
-        return;
-    }
+    if (!application_is_frontmost(window->application) ||
+        (replay && application_focused_window(window->application) != window_id)) return;
 
     debug("%s: %s %d\n", __FUNCTION__, window->application->name, window->id);
 
@@ -1404,9 +1426,9 @@ static EVENT_HANDLER(WINDOW_FOCUSED)
 
 static EVENT_HANDLER(WINDOW_MOVED)
 {
-    uint32_t window_id = (uint32_t)(intptr_t) context;
-    struct window *window = window_manager_find_window(&g_window_manager, window_id);
+    struct window *window = event_consume_ax_window(context,false);
     if (!window) return;
+    uint32_t window_id = window->id;
 
     if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
         debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window_id);
@@ -1454,9 +1476,9 @@ static EVENT_HANDLER(WINDOW_MOVED)
 
 static EVENT_HANDLER(WINDOW_RESIZED)
 {
-    uint32_t window_id = (uint32_t)(intptr_t) context;
-    struct window *window = window_manager_find_window(&g_window_manager, window_id);
+    struct window *window = event_consume_ax_window(context,false);
     if (!window) return;
+    uint32_t window_id = window->id;
 
     if (!__sync_bool_compare_and_swap(&window->id_ptr, &window->id, &window->id)) {
         debug("%s: %d has been marked invalid by the system, ignoring event..\n", __FUNCTION__, window_id);
@@ -1694,7 +1716,7 @@ static EVENT_HANDLER(WINDOW_DEMINIMIZED)
     }
 
     if (window_manager_find_lost_focused_event(&g_window_manager, window->id)) {
-        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) window->id, SPACE_FOCUS_REPLAY);
+        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)window->event_token, SPACE_FOCUS_REPLAY);
         window_manager_remove_lost_focused_event(&g_window_manager, window->id);
     }
 
@@ -1772,11 +1794,8 @@ static void title_pump(void)
 
 static EVENT_HANDLER(WINDOW_TITLE_CHANGED)
 {
-    struct window *window=window_manager_find_window(&g_window_manager,(uint32_t)param1);
-    bool same=context && window && window->ref && CFEqual(window->ref,context) &&
-        __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)==&window->id;
-    if (context) CFRelease(context);
-    if (!same) return;
+    struct window *window = event_consume_ax_window(context,false);
+    if (!window || __atomic_load_n(&window->id_ptr,__ATOMIC_ACQUIRE)!=&window->id) return;
     if (!++window->title_request) abort();
     window->title_dirty=true;
     title_pump();

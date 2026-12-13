@@ -1681,7 +1681,7 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
     }
 
     if (window_manager_find_lost_focused_event(wm, window->id)) {
-        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)(intptr_t) window->id, SPACE_FOCUS_REPLAY);
+        event_loop_post(&g_event_loop, WINDOW_FOCUSED, (void *)window->event_token, SPACE_FOCUS_REPLAY);
         window_manager_remove_lost_focused_event(wm, window->id);
     }
 

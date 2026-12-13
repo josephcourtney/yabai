@@ -15,6 +15,11 @@ def test_explicit_focus_precedence(tmp_path):
         include = f'#include "{module}.c"'
         assert manifest.count(include) == 1
         manifest = manifest.replace(include, f'#include "c3_focus_{module}.h"')
+    manifest = manifest.replace('#include "application.c"', """
+#define ax_window_id(element) ((uint32_t)71)
+#include "application.c"
+#undef ax_window_id
+""")
     (tmp_path / "manifest.m").write_text(manifest)
     binary = tmp_path / "focus"
     subprocess.run([

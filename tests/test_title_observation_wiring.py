@@ -9,9 +9,12 @@ def test_title_worker_owns_refs_not_model():
     pump=source.split("static void title_pump(void)",1)[1].split("static EVENT_HANDLER(WINDOW_TITLE_CHANGED)",1)[0]
     handler=source.split("static EVENT_HANDLER(WINDOW_TITLE_CHANGED)",1)[1].split("static EVENT_HANDLER(WINDOW_TITLE_RESULT)",1)[0]
     result=source.split("static EVENT_HANDLER(WINDOW_TITLE_RESULT)",1)[1].split("// A WindowServer order notification",1)[0]
-    assert "WINDOW_TITLE_CHANGED, (void *)CFRetain(element)" in callback
-    assert "CFEqual(window->ref,context)" in handler
-    assert "CFRelease(context)" in handler
+    assert "application_post_window_event(WINDOW_TITLE_CHANGED,observer,element)" in callback
+    assert "CFRetain(element)" in callback and "CFRetain(observer)" in callback
+    assert "event_consume_ax_window(context,false)" in handler
+    consume=source.split("static struct window *event_consume_ax_window(",1)[1].split("static EVENT_HANDLER(WINDOW_FOCUSED)",1)[0]
+    assert "CFEqual(window->ref,event->element)" in consume
+    assert "CFRelease(event->element)" in consume and "CFRelease(event->observer)" in consume
     assert "window->title_request" in handler
     assert "if (title_busy) return;" in pump
     assert "CFRetain(window->ref)" in pump
