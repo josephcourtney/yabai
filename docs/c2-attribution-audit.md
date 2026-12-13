@@ -45,3 +45,11 @@ A synthetic replacement in round eight of twenty returned measured with unchange
 The four rejection controls require their specific server errors. Separate CG and full observer brackets preserve partial coverage. Structural violations and unobservable structural checks leave the run incomplete, as do unexpected termination and loss of build identity. Independent observation can still be unavailable in a measured screening report. Inspect both comparisons separately.
 
 379 Textual-enabled diagnostic and C0/C2 tests passed, including synthetic full smoke runs with identity substitution, transport failure, unavailable observation, structural failure and PID drift. No live measurement or change to any performance budget. Historical schema 1 reports remain count-only. Follow the [isolation procedure](operator-session-2026-12-13.md) for native smoke.
+
+### C0 same-count substitutions
+
+The schema 1 collector previously discarded query identities after counting. Replacing one window with another could leave counts unchanged. Each new collection now compares all ID-only replies to the first set for that domain across all repetitions. Order changes are harmless. A single substitution leaves that repeat unmatched even if it reverses on the next request. The test runs after the timed request. Only three booleans per repeat are added to the report. The reader checks the declared minimum idle and query schedule against elapsed time, allowing one microsecond for rounding.
+
+Older count-only reports remain replayable. The comparison now reports ID-check coverage separately for each input. Use fresh checks on both sides for strict qualification. Neither ID stability during query samples nor matching counts across runs establish continuous identity, application generation, quiet background work or fixture equivalence. There are no new idle probes. No threshold or sampling change.
+
+54 baseline tests passed, including simulated schedules, equal-count changes within and between repeats, reordering, malformed coverage, missing elapsed time and mixed historical coverage. This is collector evidence only. Preserve all seven historical Q1 violations.

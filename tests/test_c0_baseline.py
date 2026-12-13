@@ -221,3 +221,60 @@ def test_recheck_profile_boundary_on_comparison():
     candidate["profile_before"]["session"]="0"*32
     candidate["profile"]="standard"
     assert m.compare_records(ref,candidate)["status"]=="unmatched"
+
+
+@pytest.mark.parametrize("change",["reorder","within","between"])
+def test_collector_equal_count_churn(monkeypatch,change):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules,"qualify_runtime",SimpleNamespace(CANDIDATE=Path("unused")))
+    now=0
+    windows=0
+    def advance(seconds):
+        nonlocal now
+        now+=seconds
+    def request(*argv):
+        nonlocal windows
+        advance(.002)
+        if argv[3]!="--windows":
+            return '[{"id":1}]'
+        windows+=1
+        ids=[83918271,83918272]
+        if (change=="within" and windows==12) or (change=="between" and windows>40):
+            ids[1]+=1
+        return json.dumps([{"id":i} for i in (ids if windows%2 else reversed(ids))])
+    monkeypatch.setattr(m,"time",SimpleNamespace(monotonic=lambda:now,sleep=advance))
+    monkeypatch.setattr(m,"process_sample",lambda pid:{"t":now,"cpu_s":now/100,"rss_kib":20480})
+    monkeypatch.setattr(m,"run",request)
+    initial={}
+    data=fixture_record()
+    data["repeats"]=[{"idle":m.measure(1,15,0,.15),"query":m.measure(1,0,120,.15,initial_ids=initial)}
+                     for _ in range(3)]
+    assert "8391827" not in json.dumps(data)
+    assert all(r["query"]["counts"]["windows"]=={"min":2,"max":2} for r in data["repeats"])
+    assert [r["query"]["stable_ids"]["windows"] for r in data["repeats"]]==[
+        change!="within",change!="between",change!="between"]
+    assert m.stable_workload(data["repeats"])==(change=="reorder")
+    data["proposed_standard_budgets"]=m.budget(data["repeats"])
+    assert m.compare_records(data,data)["status"]==("pass" if change=="reorder" else "unmatched")
+
+
+@pytest.mark.parametrize("bad",[None,1,False,{},{"windows":True},dict.fromkeys(m.QUERIES,1)])
+def test_partial_identity_results_cannot_pass_as_legacy(bad):
+    data=fixture_record()
+    data["proposed_standard_budgets"]=m.budget(data["repeats"])
+    assert not m.stable_workload(data["repeats"])
+    data["repeats"][0]["query"]["stable_ids"]=bad
+    assert m.compare_records(data,data)["status"]=="unmatched"
+
+
+@pytest.mark.parametrize("mode",["idle","query"])
+def test_elapsed_must_cover_declared_schedule(mode):
+    ref=fixture_record()
+    ref["proposed_standard_budgets"]=m.budget(ref["repeats"])
+    candidate=deepcopy(ref)
+    for repeat in candidate["repeats"]:
+        repeat["query"]["stable_ids"]=dict.fromkeys(m.QUERIES,True)
+    assert m.compare_records(ref,candidate)["within_run_id_checks"]=={"reference":False,"candidate":True}
+    candidate["repeats"][-1][mode]["resources"]["elapsed_s"]=14.99 if mode=="idle" else 17.84
+    assert m.compare_records(ref,candidate)["status"]=="unmatched"

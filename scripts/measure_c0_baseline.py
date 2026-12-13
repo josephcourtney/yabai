@@ -118,8 +118,11 @@ def profile_witness(binary, pid, profile):
     return {k:data[k] for k in ("profile","daemon_pid","session")}
 
 
-def measure(pid: int, seconds: float, requests: int, period: float) -> dict:
+def measure(pid: int, seconds: float, requests: int, period: float, *, initial_ids=None) -> dict:
     from qualify_runtime import CANDIDATE
+    if initial_ids is None:
+        initial_ids = {}
+    stable = dict.fromkeys(QUERIES, True)
     resources = [process_sample(pid)]
     latencies = {q: [] for q in QUERIES}
     counts = {q: [] for q in QUERIES}
@@ -133,7 +136,10 @@ def measure(pid: int, seconds: float, requests: int, period: float) -> dict:
             t = time.monotonic()
             reply = run(str(CANDIDATE), "-m", "query", "--"+q, "id")
             latencies[q].append((time.monotonic()-t)*1000)
-            counts[q].append(count_reply(reply))
+            ids = query_ids(reply)
+            counts[q].append(len(ids))
+            if initial_ids.setdefault(q, ids) != ids:
+                stable[q] = False
             if time.monotonic()-resources[-1]["t"] >= 1:
                 resources.append(process_sample(pid))
     else:
@@ -144,7 +150,7 @@ def measure(pid: int, seconds: float, requests: int, period: float) -> dict:
     return {"resources": summarize_resources(resources),
             "latency_ms": {q: distribution(v) for q,v in latencies.items() if v},
             "counts": {q: {"min": min(v), "max": max(v)} for q,v in counts.items() if v},
-            "samples_ms": latencies}
+            "samples_ms": latencies, **({"stable_ids":stable} if requests else {})}
 
 
 def budget(repeats: list[dict]) -> dict:
@@ -207,8 +213,10 @@ def validate_record(record):
             resources = sample["resources"]
             rss = resources["rss_mib"]
             levels = [rss[key] for key in ("p50","p95","p99","max")]
+            minimum = protocol["idle_s"] if mode == "idle" else (requests-1)*protocol["period_s"]
             if (not measurement(resources["cpu_one_core_pct"])
                     or not measurement(resources["elapsed_s"], positive=True)
+                    or resources["elapsed_s"] + 1e-6 < minimum
                     or type(rss["n"]) is not int or rss["n"] < 2
                     or not all(measurement(v, positive=True) for v in levels)
                     or levels != sorted(levels)):
@@ -233,7 +241,21 @@ def validate_record(record):
                         or not all(measurement(summary[k]) for k in ("p50","p95","p99","max"))
                         or distribution(raw)!=summary):
                     raise ValueError("latency summary disagrees with samples")
+    if not stable_workload(record["repeats"], legacy=True):
+        raise ValueError("query identities changed during measurement")
     return counts
+
+
+def stable_workload(repeats, *, legacy=False):
+    # Original schema-1 reports only contain count ranges. Preserve historical replay.
+    if legacy and all("stable_ids" not in r["query"] for r in repeats):
+        return True
+    for repeat in repeats:
+        stable = repeat["query"].get("stable_ids")
+        if (not isinstance(stable,dict) or set(stable) != set(QUERIES)
+                or any(value is not True for value in stable.values())):
+            return False
+    return bool(repeats)
 
 
 def compare_records(reference: dict, candidate: dict) -> dict:
@@ -270,7 +292,9 @@ def compare_records(reference: dict, candidate: dict) -> dict:
                         if v > limit:
                             violations.append({"mode": mode, "repeat": i, "metric": q+"."+k,
                                                "observed": v, "limit": limit})
-    return {"status": "fail" if violations else "pass", "violations": violations}
+    return {"status": "fail" if violations else "pass", "violations": violations,
+            "within_run_id_checks": {key:stable_workload(data["repeats"])
+                                     for key,data in (("reference",reference),("candidate",candidate))}}
 
 
 def config_snapshot(binary: Path) -> dict:
@@ -378,11 +402,13 @@ def main() -> int:
         if reference is not None:
             data["profile_before"] = profile_witness(CANDIDATE, daemon[0], a.profile)
             write_private(a.output, data)
+        # Keep only three initial sets in memory. Do not persist window identifiers.
+        initial_ids = {}
         for i in range(a.repetitions):
             if identity() != daemon:
                 raise RuntimeError("daemon changed during baseline")
             idle = measure(daemon[0], a.idle_seconds, 0, a.period)
-            query = measure(daemon[0], 0, a.requests, a.period)
+            query = measure(daemon[0], 0, a.requests, a.period, initial_ids=initial_ids)
             if identity() != daemon:
                 raise RuntimeError("daemon changed during baseline")
             data["repeats"].append({"idle": idle, "query": query})
@@ -403,12 +429,13 @@ def main() -> int:
             r["query"]["counts"][q]["max"]) for r in data["repeats"]}) == 1 and
             all(r["query"]["counts"][q]["min"] == r["query"]["counts"][q]["max"]
                 for r in data["repeats"]) for q in QUERIES)
-        data["status"] = "measured" if data["matched_counts"] else "unmatched-workload"
+        matched = data["matched_counts"] and stable_workload(data["repeats"])
+        data["status"] = "measured" if matched else "unmatched-workload"
         if reference is not None:
             data["comparison"] = compare_records(reference, data)
         write_private(a.output, data)
         print(f"{data['status']}: {a.output}")
-        return 0 if (data["matched_counts"] and
+        return 0 if (matched and
                      data.get("comparison", {}).get("status", "pass") == "pass") else 1
     except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         print(f"FAIL: {type(exc).__name__}: baseline incomplete", file=sys.stderr)
