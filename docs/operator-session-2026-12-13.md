@@ -18,17 +18,17 @@ git rev-parse HEAD
 python3 --version
 just test-local
 just build
-just build-qualification-helpers
-just build-float-fixture
-python3 scripts/qualification_build_stamp.py verify
+just build-qualification-suite
+just verify-qualification-suite
 git status --short
 umask 077
 session=$(mktemp -d /private/tmp/yabai-operator.XXXXXXXX)
 ```
 
-Confirm the session directory exists and is private before using it. Record provenance there. The build stamp checks tracked changes and daemon bytes only. Inspect untracked inputs too. The fixture-only report has no daemon stamp.
+Confirm the session directory exists and is private before using it. Record provenance there. The daemon stamp checks tracked changes and daemon bytes. The suite recipe requires fresh helper paths, checks untracked files, verifies signatures and records all five executable hashes and platform details. Repeat `just verify-qualification-suite` before each group and after the session. Compare against the private copy. This local record cannot attest to the signer or exclude races during execution. The fixture-only report has no daemon stamp.
 
 ```sh
+cat bin/qualification-suite.json > "$session/suite.json"
 cat bin/qualification-build.json > "$session/build.json"
 shasum -a 256 bin/yabai bin/qualification-ui-driver bin/qualification-capture \
   bin/FloatQualification.app/Contents/MacOS/float-fixture > "$session/sha256"

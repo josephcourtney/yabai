@@ -259,6 +259,13 @@ test-p0-portable:
     clang -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/portable/layout_effect.c -o "$tmp/effect-sanitized"
     "$tmp/effect-sanitized"
 
+# Build signed helpers following a fresh daemon build and record their identities.
+build-qualification-suite:
+    python3 scripts/qualification_build_stamp.py suite-build
+
+verify-qualification-suite:
+    python3 scripts/qualification_build_stamp.py suite-verify
+
 # Native fixture UI adapter: separate executable, signed locally.
 build-qualification-ui-driver:
     mkdir -p bin

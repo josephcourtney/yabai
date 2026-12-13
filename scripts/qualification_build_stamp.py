@@ -9,6 +9,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import platform
+import stat
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -22,7 +26,7 @@ STAMP = ROOT / "bin" / "qualification-build.json"
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(ROOT), *args],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, timeout=15,
     ).stdout.strip()
 
 
@@ -57,11 +61,87 @@ def record_issues(record: object, head: str, sha256: str, dirty: bool) -> list[s
     return problems
 
 
+SUITE = "qualification-suite.json"
+APP = Path("FloatQualification.app")
+FIXTURE = APP / "Contents/MacOS/float-fixture"
+HELPERS = ("diagnostic-observer", "qualification-ui-driver", "qualification-capture")
+
+
+def clean_revision() -> str:
+    if git("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("qualification suite requires a clean checkout including untracked inputs")
+    return git("rev-parse", "HEAD")
+
+
+def checked(path: Path, *, executable=False, directory=False) -> Path:
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
+            or (not directory and info.st_nlink != 1)
+            or (executable and not info.st_mode & stat.S_IXUSR)):
+        raise ValueError(f"unsafe suite input {path}")
+    return path
+
+
+def daemon_identity(folder: Path, head: str) -> str:
+    stamp = checked(folder / STAMP.name)
+    if stamp.stat().st_size > 4096:
+        raise ValueError("oversized daemon stamp")
+    digest = fingerprint(checked(folder / BINARY.name, executable=True))
+    issues = record_issues(json.loads(stamp.read_bytes()), head, digest, False)
+    if issues:
+        raise ValueError("; ".join(issues))
+    return digest
+
+
+def suite(build: bool) -> None:
+    head = clean_revision()
+    folder = checked(ROOT / "bin", directory=True)
+    manifest = folder / SUITE
+    daemon = daemon_identity(folder, head)
+    if build:
+        for path in (*HELPERS, APP, SUITE):
+            if os.path.lexists(folder / path):
+                raise ValueError("existing suite outputs, run just build first")
+        subprocess.run(["just", "build-diagnostic-observer", "build-qualification-helpers",
+                        "build-float-fixture"], cwd=ROOT, timeout=180, check=True)
+
+    for directory in (APP, APP / "Contents", FIXTURE.parent):
+        checked(folder / directory, directory=True)
+    artifacts = (BINARY.name, *HELPERS, str(FIXTURE))
+    hashes = {}
+    for name in artifacts:
+        path = checked(folder / name, executable=True)
+        target = folder / APP if name == str(FIXTURE) else path
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(target)],
+                       check=True, timeout=15)
+        hashes[name] = fingerprint(path)
+    if clean_revision() != head or daemon != hashes[BINARY.name] or daemon_identity(folder, head) != daemon:
+        raise ValueError("checkout or daemon changed during verification")
+    record = {"commit": head, "machine": platform.machine(), "macOS": platform.mac_ver()[0],
+              "kernel": platform.release(), "sha256": hashes}
+    data = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
+    if build:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+        try:
+            os.replace(temporary, manifest)
+        finally:
+            temporary.unlink(missing_ok=True)
+    elif checked(manifest).stat().st_size != len(data) or manifest.read_bytes() != data:
+        raise ValueError("suite identity mismatch")
+    print(f"Verified signed suite at {head} in {manifest}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("write", "verify"))
+    parser.add_argument("mode", choices=("write", "verify", "suite-build", "suite-verify"))
     args = parser.parse_args()
     try:
+        if args.mode.startswith("suite-"):
+            suite(args.mode == "suite-build")
+            return 0
         if not BINARY.is_file():
             raise ValueError(f"binary missing: {BINARY}")
         head = git("rev-parse", "HEAD")
@@ -87,7 +167,7 @@ def main() -> int:
             raise ValueError("; ".join(issues) + "; run just build from clean checkout")
         print(f"Build provenance: HEAD={head[:12]} SHA256={sha256[:16]} verified")
         return 0
-    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (ValueError, OSError, subprocess.SubprocessError, RecursionError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
 
