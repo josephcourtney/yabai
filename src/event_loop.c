@@ -1857,17 +1857,21 @@ static bool space_membership_probe_dock_overlay(void)
     // provisional. Defer all AX writes until the Dock overlay disappears.
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0);
     if (!list) return true; // fail closed
-    bool found = false;
     CFIndex count = CFArrayGetCount(list);
-    for (CFIndex i = 0; i < count; ++i) {
+    bool found = count <= 0 || count > 4096;
+    for (CFIndex i = 0; !found && i < count; ++i) {
         CFDictionaryRef info = CFArrayGetValueAtIndex(list, i);
+        if (!info || CFGetTypeID(info) != CFDictionaryGetTypeID()) { found = true; break; }
         CFStringRef owner = CFDictionaryGetValue(info, kCGWindowOwnerName);
         CFStringRef name = CFDictionaryGetValue(info, kCGWindowName);
         CFNumberRef layer_ref = CFDictionaryGetValue(info, kCGWindowLayer);
         int layer = 0;
-        if (!name && owner && layer_ref &&
-            CFNumberGetValue(layer_ref, kCFNumberIntType, &layer) &&
-            layer == 18 && CFEqual(owner, CFSTR("Dock"))) {
+        if (!layer_ref || CFGetTypeID(layer_ref) != CFNumberGetTypeID() ||
+            !CFNumberGetValue(layer_ref, kCFNumberIntType, &layer)) {
+            found = true;
+            break;
+        }
+        if (!name && layer == 18 && (!owner || CFEqual(owner, CFSTR("Dock")))) {
             found = true;
             break;
         }
@@ -1962,10 +1966,16 @@ static EVENT_HANDLER(SLS_WINDOW_DESTROYED)
 }
 
 static void mission_control_finish(void);
+static bool mc_exit_pending;
+static unsigned mc_exit_samples, mc_clear_samples;
+static uint64_t mc_exit_deadline;
+static uint64_t mc_exit_unconfirmed, mc_recovered_exits;
 static void float_recovery_pump(void);
 
 static bool mission_control_begin(enum mission_control_mode mode)
 {
+    // Renewed enter evidence invalidates an earlier AX exit witness.
+    mc_exit_pending = false;
     if (mission_control_is_active()) {
         // A named Spaces bar can clarify an earlier AX notification.
         // Preserve one enter signal and one generation for the whole session.
@@ -2651,43 +2661,88 @@ static EVENT_HANDLER(MISSION_CONTROL_SHOW_DESKTOP)
         mission_control_begin(MISSION_CONTROL_MODE_SHOW_DESKTOP);
 }
 
+static unsigned mc_poll_token;
+
 static void mission_control_schedule_exit_poll(uint32_t generation)
 {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        event_loop_post(&g_event_loop, MISSION_CONTROL_CHECK_FOR_EXIT, (void *)(uintptr_t)generation, 0);
+    unsigned token = ++mc_poll_token;
+    int delay = mc_exit_pending ? 500 : 100;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        event_loop_post(&g_event_loop, MISSION_CONTROL_CHECK_FOR_EXIT, (void *)(uintptr_t)generation, (int)token);
     });
+}
+
+static bool mission_control_exit_clear(void)
+{
+    // A failed metadata read never proves exit. Require a current AX exit
+    // and repeated independent observations of an ordinary visible desktop.
+    uint32_t did = display_manager_active_display_id();
+    uint64_t sid = did ? display_space_id(did) : 0;
+    if (!sid || mission_control_space_known(sid) || !space_is_user(sid) ||
+        !space_is_visible(sid) || space_membership_probe_dock_overlay()) return false;
+    for (unsigned i = 0; i < array_count(mission_control_spaces); ++i) {
+        if (!mission_control_spaces[i].active) continue;
+        int type = SLSSpaceGetType(g_connection, mission_control_spaces[i].sid);
+        if (type < 0 || type == 3) return false;
+    }
+    return true;
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_ENTER)
 {
-    if (mission_control_begin(MISSION_CONTROL_MODE_SHOW))
+    if (mission_control_begin(MISSION_CONTROL_MODE_SHOW)) {
+        mc_exit_samples = 0;
+        mc_exit_deadline = diag_now() + 60 * NSEC_PER_SEC;
         mission_control_schedule_exit_poll(g_mission_control_reconcile_generation);
+    }
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_CHECK_FOR_EXIT)
 {
     uint32_t generation = (uint32_t)(uintptr_t)context;
     if (!mission_control_is_active() || generation != g_mission_control_reconcile_generation ||
-        mission_control_has_marker()) return;
-    // Only one legacy poll can be pending. A failed CG observation defers
-    // exit just as it defers the membership probes.
-    if (space_membership_probe_dock_overlay()) {
-        mission_control_schedule_exit_poll(generation);
-    } else {
-        mission_control_finish();
+        (unsigned)param1 != mc_poll_token) return;
+    bool named = mission_control_has_marker();
+    if (named && !mc_exit_pending) return;
+    if (++mc_exit_samples > (named ? 10u : 600u) || diag_now() >= mc_exit_deadline) {
+        ++mc_exit_unconfirmed;
+        mc_exit_pending = false;
+        debug("MC_TRACE exit unconfirmed generation=%u\n", generation);
+        return;
     }
+    if (named) {
+        if (mission_control_exit_clear()) ++mc_clear_samples;
+        else mc_clear_samples = 0;
+        if (mc_clear_samples < 2) {
+            mission_control_schedule_exit_poll(generation);
+            return;
+        }
+        for (unsigned i = 0; i < array_count(mission_control_spaces); ++i)
+            mission_control_spaces[i].active = false;
+        ++mc_recovered_exits;
+    } else if (space_membership_probe_dock_overlay()) {
+        mission_control_schedule_exit_poll(generation);
+        return;
+    }
+    mission_control_finish();
 }
 
 static EVENT_HANDLER(MISSION_CONTROL_EXIT)
 {
-    // Once a named Space is known, an AX exit may be early or delayed from
-    // an older session. Only the last corresponding destruction closes it.
-    if (mission_control_current_observer(context) && !mission_control_has_marker())
+    if (!mission_control_current_observer(context)) return;
+    if (!mission_control_has_marker()) {
         mission_control_finish();
+    } else if (!mc_exit_pending) {
+        mc_exit_pending = true;
+        mc_exit_samples = mc_clear_samples = 0;
+        mc_exit_deadline = diag_now() + 6 * NSEC_PER_SEC;
+        mission_control_schedule_exit_poll(g_mission_control_reconcile_generation);
+    }
 }
 
 static void mission_control_finish(void)
 {
+    mc_exit_pending = false;
     // Dock can emit both an AX exit notification and a fallback poll result.
     // Do not let a duplicate exit cancel the follow-up checks.
     if (!mission_control_is_active()) {

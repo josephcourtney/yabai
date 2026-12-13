@@ -23,7 +23,9 @@ static CFArrayRef test_windows(void)
             return CFRetain((CFArrayRef)@[@{(id)kCGWindowOwnerName: @"Dock", (id)kCGWindowLayer: @18}]);
         }
     }
-    return CFArrayCreate(NULL, NULL, 0, NULL);
+    @autoreleasepool {
+        return CFRetain((CFArrayRef)@[@{(id)kCGWindowOwnerName: @"Fixture", (id)kCGWindowLayer: @0}]);
+    }
 }
 
 static void test_signal(enum signal_type signal)
@@ -37,6 +39,10 @@ static void test_signal(enum signal_type signal)
 // Execute timer callbacks immediately. They post to the real event queue.
 // The fixture advances the owner explicitly, including stale callbacks.
 #define dispatch_after(when, queue, work) (work)()
+#define display_manager_active_display_id() 1
+#define display_space_id(did) 1234
+#define space_is_user(sid) true
+#define space_is_visible(sid) true
 #define SLSSpaceGetType(cid, sid) test_space_type
 #define SLSSpaceCopyName(cid, sid) test_copy_name()
 #define CGWindowListCopyWindowInfo(options, wid) test_windows()
@@ -51,5 +57,9 @@ static void test_signal(enum signal_type signal)
 #undef space_manager_find_view
 #undef CGWindowListCopyWindowInfo
 #undef SLSSpaceCopyName
+#undef display_manager_active_display_id
+#undef display_space_id
+#undef space_is_user
+#undef space_is_visible
 #undef SLSSpaceGetType
 #undef dispatch_after

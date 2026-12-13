@@ -57,12 +57,14 @@ int main(void)
     EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
     EVENT_HANDLER_SLS_SPACE_CREATED(b, 0);
     EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    struct event_queue_item early = take(MISSION_CONTROL_CHECK_FOR_EXIT);
     EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
     EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
     assert(test_enter == 1 && !test_exit && g_mission_control_reconcile_generation == 1);
     EVENT_HANDLER_SLS_SPACE_DESTROYED(b, 0);
     EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
     EVENT_HANDLER_SLS_SPACE_DESTROYED(b, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(early.context, early.param1);
     assert(test_exit == 1 && test_immediate == 1 && g_mission_control_reconcile_generation == 2);
     assert(mission_control_space_known((uintptr_t)a) && mission_control_space_known((uintptr_t)b));
     assert(!test_creates && !test_destroys && !mission_control_is_active());
@@ -101,23 +103,49 @@ int main(void)
     EVENT_HANDLER_MISSION_CONTROL_ENTER(NULL, 0);
     struct event_queue_item poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
     test_cg_failure = true;
-    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
     assert(test_overlay_reads == 1 && mission_control_is_active());
     poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
     test_cg_failure = false;
     test_cg_visible = true;
-    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
     assert(test_overlay_reads == 2 && mission_control_is_active());
     poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
     test_cg_visible = false;
-    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
     assert(test_exit == 4 && test_overlay_reads == 3);
     followups(8);
     EVENT_HANDLER_MISSION_CONTROL_SHOW_DESKTOP(ax, 0);
-    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, 0);
+    EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
     assert(test_overlay_reads == 3 && mission_control_is_active());
     EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
     assert(test_enter == 5 && test_exit == 5 && test_immediate == 3 && test_followup == 6);
+    // AX reports exit but the named destruction is lost. Positive marker
+    // metadata and unavailable CG both interrupt clear-sample accumulation.
+    test_space_type = 3;
+    EVENT_HANDLER_SLS_SPACE_CREATED(a, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    for (int i=0; i<5; ++i) {
+        poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
+        test_space_type = i == 0 ? 3 : 0;
+        test_cg_failure = i == 2;
+        EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
+        assert(mission_control_is_active() == (i != 4));
+    }
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(a, 0);
+    assert(mc_recovered_exits == 1 && test_exit == 6);
+    followups(12);
+    test_space_type = 3;
+    EVENT_HANDLER_SLS_SPACE_CREATED(b, 0);
+    EVENT_HANDLER_MISSION_CONTROL_EXIT(ax, 0);
+    for (int i=0;i<11;++i) {
+        poll = take(MISSION_CONTROL_CHECK_FOR_EXIT);
+        EVENT_HANDLER_MISSION_CONTROL_CHECK_FOR_EXIT(poll.context, poll.param1);
+    }
+    assert(mc_exit_unconfirmed == 1 && mission_control_is_active());
+    EVENT_HANDLER_SLS_SPACE_DESTROYED(b, 0);
+    followups(14);
     struct event_queue_item extra;
     assert(!event_queue_pop(&g_event_loop.queue, &extra));
     table_free(&g_space_manager.view);
