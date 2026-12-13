@@ -146,3 +146,101 @@ def measure(dashboard, binary, directory):
         print(f"Console measurements saved in {path.name}")
     require(report["binary_unchanged"] and not report.get("worker_alive"),
             "incomplete console measurements")
+
+
+def compare(off, enabled):
+    """Pair console observations for inspection only. Never infer daemon overhead."""
+    import re
+    from diagnostic_history import schema
+    from measure_c0_baseline import distribution
+
+    def digest(value):
+        return type(value) is str and re.fullmatch("[0-9a-f]{64}",value)
+
+    def series(values):
+        require(isinstance(values,list) and len(values)<=512 and all(unsigned(v) for v in values),
+                "invalid timing history")
+        return distribution(values) if values else None
+
+    def inspect(row):
+        schema(row)
+        require(row.get("kind")=="image_metrics" and row["binary_unchanged"] is True
+                and row["ui_returned"] is True and row["stale"] is False
+                and digest(row["binary_sha256"]) and unsigned(row["interval_s"])
+                and 5<=row["interval_s"]<=60 and unsigned(row["duration_ns"])
+                and row["duration_ns"]>0, "incomplete run")
+        first = row["status_start"]
+        for point in (first,row["status_last"]):
+            require(digest(point["session_sha256"]) and unsigned(point["profile"])
+                    and point["profile"]<len(PROFILES) and point==first, "unstable endpoint")
+        refresh = row["refreshes"]
+        spans = refresh["recent_refresh_ns"]
+        counts = refresh["counts"]
+        require(digest(refresh["initial_workload_sha256"]) and isinstance(spans,list)
+                and 0<len(spans)<=512 and unsigned(counts["attempts"])
+                and counts=={"attempts":len(spans)}, "missing, changed or incomplete workload")
+        views = []
+        timings = []
+        for pair in spans:
+            require(isinstance(pair,(list,tuple)) and len(pair)==2
+                    and pair[0] in ("overview","topology","windows","bsp"), "unsupported view")
+            views.append(pair[0])
+            timings.append(pair[1])
+        result = {"duration_ns":row["duration_ns"],"refresh_ns":series(timings)}
+        for who in ("console","reaped_children"):
+            before, after = row["usage_start"][who],row["usage_end"][who]
+            for key in ("cpu_ns","maxrss"):
+                require(unsigned(before[key]) and unsigned(after[key]) and before[key]<=after[key],
+                        "invalid resource reading")
+            cpu = after["cpu_ns"]-before["cpu_ns"]
+            result[who] = {"cpu_ns":cpu,"cpu_percent":100*cpu/row["duration_ns"],
+                           "maxrss_start":before["maxrss"],"maxrss_end":after["maxrss"]}
+        return (views,refresh["initial_workload_sha256"],first,row["platform"],
+                row["binary_sha256"],row["interval_s"]), result
+
+    from diagnostic_images import MODES
+    mode = enabled["mode"]
+    require(off["mode"]=="off" and not any(k in off for k in ("armed","jobs","worker_alive","recorder"))
+            and mode in KINDS + ("buffered",) and mode in MODES and enabled["armed"] is True
+            and enabled["worker_alive"] is False, "expected off and armed runs")
+    baseline, a = inspect(off)
+    candidate, b = inspect(enabled)
+    require(baseline==candidate, "unmatched console observations")
+    jobs = enabled["jobs"]
+    totals = Counter()
+    require(set(jobs["triggers"])==set(KINDS), "invalid trigger summary")
+    for kind in KINDS:
+        counts = jobs["triggers"][kind]
+        require(isinstance(counts,dict) and (kind in MODES[mode] or not counts)
+                and counts.keys() <= {"admitted","busy","cancelled","expired","replaced","delivered","failed"}
+                and all(unsigned(v) for v in counts.values()), "invalid trigger counters")
+        require(counts.get("admitted",0)==sum(counts.get(k,0) for k in
+                ("cancelled","expired","replaced","delivered","failed")), "missing job outcome")
+        totals.update(counts)
+    wait, total = jobs["recent_queue_ns"],jobs["recent_end_to_end_ns"]
+    b.update(queue_ns=series(wait),end_to_end_ns=series(total))
+    storage = jobs["peak_sampled_storage_bytes"]
+    require(unsigned(storage) and totals["delivered"]>0
+            and len(wait)==len(total)==totals["delivered"]+totals["failed"]
+            and all(x<=y for x,y in zip(wait,total)), "incomplete capture timings")
+    rec = enabled["recorder"]
+    captured, discarded = rec["captured"],rec.get("discarded_after_validation",0)
+    require(unsigned(captured) and unsigned(discarded) and captured-discarded==totals["delivered"],
+            "capture counts disagree")
+    b.update(jobs=dict(totals),peak_sampled_storage_bytes=storage,
+             undelivered_admitted=totals["admitted"]-totals["delivered"])
+    return {"kind":"console_screening_only","off":a,"mode":mode,"enabled":b}
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from diagnostic_history import load
+    parser = argparse.ArgumentParser(description="Compare two private UI measurements without desktop access.")
+    parser.add_argument("off")
+    parser.add_argument("enabled")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(compare(load(args.off),load(args.enabled)),allow_nan=False,indent=2))
+    except ERRORS + (AttributeError,):
+        parser.error("missing, inconsistent or incomparable measurements")

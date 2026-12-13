@@ -946,3 +946,54 @@ def test_refresh_metrics_check_generations_and_profile(images):
                                 "unobservable":2, "endpoint_changed":1, "workload_changed":1}
     assert result["recent_refresh_ns"] == [("overview",12), ("windows",21), ("overview",35)]
     assert "confidential" not in json.dumps(result)
+
+
+def test_measurement_comparison(images, tmp_path):
+    from types import SimpleNamespace
+    from copy import deepcopy
+    from diagnostic_image_metrics import measure, compare
+    binary = tmp_path/"synthetic"
+    binary.write_bytes(b"inert")
+    binary.chmod(0o700)
+    _, owner, current, session = session_fixture(images,"manual")
+    def trial(mode):
+        def run():
+            for elapsed in range(1,21):
+                ui.refresh_metrics.finish("overview",None,elapsed,current)
+            if ui.images:
+                session.start(current, consent=True)
+                try:
+                    owner.release.set()
+                    assert session.submit("manual")
+                    wait_until(lambda: session.status()["timeline"])
+                finally:
+                    session.close()
+                    session.worker.join(2)
+        ui = SimpleNamespace(interval=5, view_name="overview", stale="", current=current, run=run,
+                             images=None if mode=="off" else session)
+        measure(ui,binary,tmp_path/mode)
+        path, = (tmp_path/mode).glob("capture-*.json")
+        return images.history.load(path)
+
+    off, on = trial("off"), trial("manual")
+    report = compare(off,on)
+    assert report["kind"]=="console_screening_only" and report["enabled"]["undelivered_admitted"]==0
+    assert report["enabled"]["refresh_ns"]=={"n":20,"p50":10,"p95":19,"p99":20,"max":20}
+    assert "aabc" not in json.dumps(report)
+    for path, value in (
+        (("mode",),"off"), (("armed",),False), (("worker_alive",),True), (("interval_s",),6),
+        (("ui_returned",),False), (("binary_sha256",),"f"*64), (("stale",),True),
+        (("status_last","profile"),True), (("status_last","session_sha256"),"a"*64),
+        (("refreshes","initial_workload_sha256"),"a"*64), (("refreshes","counts","workload_changed"),1),
+        (("refreshes","recent_refresh_ns",0,0),"windows"), (("refreshes","recent_refresh_ns",0,1),False),
+        (("jobs","triggers","manual","delivered"),0), (("jobs","recent_queue_ns"),[2**63]),
+        (("jobs","recent_end_to_end_ns"),[]), (("recorder","captured"),2),
+        (("usage_end","console","cpu_ns"),-1), (("usage_end","console","maxrss"),False),
+    ):
+        broken = deepcopy(on)
+        parent = broken
+        for key in path[:-1]:
+            parent = parent[key]
+        parent[path[-1]] = value
+        with pytest.raises(ValueError):
+            compare(off,broken)
