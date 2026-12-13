@@ -3,11 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 typedef long CFIndex;
 typedef const void *CFTypeRef, *CFArrayRef, *CFStringRef, *CFUUIDRef;
 static int objects[5], refs[5], rows, reported, step, fail;
-static uint32_t storage[2];
+static uint32_t storage[65536];
 int g_connection;
 static const void *acquire(int index)
 {
@@ -30,15 +31,23 @@ void CFRelease(const void *p)
 #define cfarray_of_cfnumbers(...) acquire(1)
 #define SLSCopyWindowsWithOptionsAndTags(...) acquire(2)
 #define CFArrayGetCount(...) reported
+typedef const void *CFNumberRef;
+#define CFArrayGetValueAtIndex(list,i) ((const void *)(uintptr_t)(100+reported-(i)))
+#define CFNumberGetTypeID() 2
+#define CFNumberIsFloatType(value) false
+#define CFNumberGetValue(value,type,ptr) (*(ptr)=(intptr_t)(value),true)
 #define SLSWindowQueryWindows(...) acquire(3)
 #define SLSWindowQueryResultCopyWindows(...) acquire(4)
 #define SLSWindowIteratorAdvance(...) (step++ < rows)
 #define SLSWindowIteratorGetTags(...) 1
 #define SLSWindowIteratorGetAttributes(...) 2
 #define SLSWindowIteratorGetParentID(...) 0
-#define SLSWindowIteratorGetWindowID(...) (100+step)
+#define SLSWindowIteratorGetWindowID(...) (fail==6?101:fail==7?200+step:100+step)
 #define SLSWindowIteratorGetLevel(...) 0
-#define ts_alloc_list(type,n) (assert((n)<=2),storage)
+static struct { void *memory; uint64_t used, size; } g_temp_storage = {storage,0,sizeof storage};
+#define MAP_FAILED ((void *)-1)
+#define ts_align(n,a) (((n)+(a)-1)&~((uint64_t)(a)-1))
+#define ts_alloc_list(type,n) (assert((n)<=65536),storage)
 #define ts_resize(ptr,old,size) (ptr)
 #define window_manager_find_window(...) NULL
 #define window_check_flag(...) false
@@ -46,7 +55,9 @@ struct diag_span {int value;};
 #define diag_span_begin() ((struct diag_span){0})
 #define diag_span_end(...) ((void)diagnostic_span)
 uint32_t space_display_id(uint64_t sid);
+#define malloc(n) (fail==8 ? NULL : malloc(n))
 #include "../../src/space.c"
+#undef malloc
 
 static uint32_t displays[] = {3};
 static uint64_t spaces[] = {7};
@@ -75,6 +86,8 @@ int main(void)
     }
     for(int i=1;i<=4;++i) check(i,2,2,false);
     check(5,2,2,false);
+    check(6,2,2,false);
+    check(7,2,2,false);
     for (int error=0;error<3;++error) {
         fail=error;
         assert(space_display_id(123)==(error ? 0 : 42));
@@ -86,6 +99,13 @@ int main(void)
     check(0,2,2,true);
     check(0,2,1,false);
     check(0,2,3,false);
+    g_temp_storage.used=sizeof storage-7;
+    check(0,2,2,false);
+    check(0,1,1,true);
+    g_temp_storage.used=0;
+    check(0,128,128,true);
+    check(8,129,129,false);
+    check(0,65536,65536,true);
     check(0,65537,0,false);
     check(0,1,1,true);
 }

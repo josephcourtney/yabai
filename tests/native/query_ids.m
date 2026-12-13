@@ -21,9 +21,9 @@ unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "../../src/manifest.m"
 
 enum fault {
-    OK, ZERO_WINDOWS, CG_FAILURE, ZERO_DISPLAYS, MANY_DISPLAYS, DUPLICATE_DISPLAY, NO_UUID,
+    OK, SIGNED_HIGH, ZERO_WINDOWS, CG_FAILURE, ZERO_DISPLAYS, MANY_DISPLAYS, DUPLICATE_DISPLAY, NO_UUID,
     NO_TOPOLOGY, MISSING_DISPLAY, DUPLICATE_SPACE, BAD_SPACE, MANY_SPACES, NO_WINDOWS,
-    WRONG_WINDOW_TYPE, NO_QUERY, NO_ITERATOR, SHORT_ITERATOR, LONG_ITERATOR, ZERO_ID, EXPIRE, MANY_WINDOWS,
+    WRONG_WINDOW_TYPE, NO_QUERY, NO_ITERATOR, SHORT_ITERATOR, LONG_ITERATOR, ZERO_ID, EXPIRE, DUPLICATE_ROW, SUBSTITUTION, BAD_NUMBER, DUPLICATE_REQUEST, MANY_WINDOWS,
 };
 static enum fault fault;
 static const uint32_t high = UINT32_C(2147483648);
@@ -80,6 +80,9 @@ CFArrayRef fixture_windows(int cid, uint32_t owner, CFArrayRef spaces, uint32_t 
     if (fault == NO_WINDOWS) return NULL;
     if (fault == WRONG_WINDOW_TYPE) return CFRetain(kCFNull);
     if (fault == EXPIRE) test_time = 100;
+    if (fault == SIGNED_HIGH) return CFRetain((CFArrayRef)@[@5,@(INT32_MIN),@9,@8]);
+    if (fault == BAD_NUMBER) return CFRetain((CFArrayRef)@[@9,@8,@(high),@5.0]);
+    if (fault == DUPLICATE_REQUEST) return CFRetain((CFArrayRef)@[@9,@8,@9,@5]);
     if (fault == MANY_WINDOWS) {
         CFMutableArrayRef array = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
         for (int i=0; i<=65536; ++i) CFArrayAppendValue(array, kCFNull);
@@ -105,6 +108,8 @@ bool fixture_advance(CFTypeRef it) { return ++row <= visits; }
 uint32_t fixture_parent(CFTypeRef it) { return row <= 2; }
 uint32_t fixture_id(CFTypeRef it)
 {
+    if (row==2 && fault==DUPLICATE_ROW) return 9;
+    if (row==2 && fault==SUBSTITUTION) return 333;
     return row == 1 ? 9 : row == 2 ? 8 : row == 3 ? high : fault == ZERO_ID ? 0 : 5;
 }
 uint64_t fixture_tags(CFTypeRef it) { return 1; }
@@ -193,6 +198,8 @@ int main(void)
         for (unsigned i=0; i<3; ++i) table_add(&g_space_manager.view, &views[i].sid, views+i);
         compare(QUERY_IDS_DISPLAYS, "[{\n\t\"id\":-2147483648\n},{\n\t\"id\":7\n}]\n", 1);
         compare(QUERY_IDS_SPACES, "[{\n\t\"id\":9223372036854775807\n},{\n\t\"id\":3\n},{\n\t\"id\":6\n}]\n", 2);
+        compare(QUERY_IDS_WINDOWS, "[{\n\t\"id\":9\n},{\n\t\"id\":-2147483648\n},{\n\t\"id\":5\n}]\n", 3);
+        fault = SIGNED_HIGH;
         compare(QUERY_IDS_WINDOWS, "[{\n\t\"id\":9\n},{\n\t\"id\":-2147483648\n},{\n\t\"id\":5\n}]\n", 3);
         fault = ZERO_WINDOWS;
         compare(QUERY_IDS_WINDOWS, "[]\n", 3);
