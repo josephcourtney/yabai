@@ -166,3 +166,18 @@ A private guest-only controller included the existing qualification UI driver's 
 Without a daemon the receiver PID 38843 WID 468 recorded 20 events. With inert daemon PID 38908 and one independently enumerated enabled HID tap 1914544919 mask 1073742046, PID 38962 WID 474 recorded the identical event types and coordinates. Both had a down/up at (620,341), a down at (620,411), 16 drag events at ten-point increments, then release at (780,411). Endpoint and ownership checks passed, no residual daemon or ordinary window. This is ordinary unmodified synthetic HID delivery in a float Space. No modifier resize, physical input, tap refusal, permission revocation or performance claim.
 
 Private evidence-07.tgz contains the adapters and logs. SHA-256 `33a32e39026f98905ce7858d505f3a0493908d8531dd937fdf6423198f00af38`.
+
+### K2 creation effects on 7d4878c
+
+Two additional runs used the RQ controller with the two-point inset. A guest adapter installed two manage-on one-shot rules, each matching one exact nonce title, plus one window_created signal restricted to the two titles. The action appended only the window ID to a fresh private local file. It sampled both rules before creation, after recovery and after a refresh of already tracked windows.
+
+| Recording | PID | Ordinary → suppressed and recovered | Recovery ms | Sequence | Archive events |
+| --- | --- | --- | --- | --- | --- |
+| Standard | 39508 | 484 → 485 | 1095.759 | 651 → 1023 | 36 |
+| Off | 40307 | 491 → 492 | 1489.819 | 649 → 649 | 38 |
+
+Both anchors were ax_created path 4. Each consumed only its matching one-shot and produced the sole signal ID. The second ID was suppressed once and recovered as missed path 3 in the same application generation. Its one-shot remained pending. The signal files still contained only the anchor IDs two seconds after refresh. The final snapshots retained both generations, without truncation or structural violations. Both nine-file archives verified with zero losses, passed cleanup, restored labels, zero padding and float layout. The observation is time-bounded. Refresh of two tracked windows cannot establish the admission path of an untracked window.
+
+In a separate float-Space trial the AppKit receiver PID 40737 created WID 494 before daemon PID 40755 started. Independent AX/CG and the Space inventory confirmed identity. The daemon reported initial path 0, generation 4294967790. Refresh preserved that generation and cause. The same fixture closed 494 and created 499, which arrived through ax_created path 1, generation 8589935091. Both were application generation 2. Final desktop and daemon inventory empty. Neither delayed startup nor multi-display placement was exercised.
+
+Private evidence-08.tgz SHA-256 `8c46cb56cb8dcc82e3df998c00c016629ee3d80bf5764884893a471293207aed` includes both adapters, the RQ trials and the startup control. The startup adapter has raw observations and logs only.
