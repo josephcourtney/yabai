@@ -1,5 +1,7 @@
 # Upstream integration decision ledger — 2026-12-01
 
+[December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
+
 > **2026-12-12 update:** See the [follow-up decision ledger](upstream-integration-decisions-2026-12-12.md) for the 78-commit Christian delta, original-upstream Mission Control correction, candidate implementation status, remaining work and revised sequence. Historical decisions below are retained.
 
 **Baseline:** [local ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d) (design-only on the previously inspected implementation). **Status:** decisions for implementation, not proof of incorporation or runtime qualification. Companion: [PLAN.md](../PLAN.md), [DESIGN.md](../DESIGN.md), [runtime diagnostics](runtime-diagnostics-design.md).

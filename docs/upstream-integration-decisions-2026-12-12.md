@@ -29,6 +29,8 @@ The review covered commit summaries, selected diffs and current source functions
 
 ## New decisions
 
+**Implementation update after review.** See [U01–U05 commit mapping and gate results](k1-k2-qualification.md). The original review rows below preserve their decision-time rationale. No live or comparative acceptance follows from the source and signed build.
+
 | ID | Source commits (Christian-SC26 unless noted) | Change | Implications | Disposition | Stage |
 | --- | --- | --- | --- | --- | --- |
 | U01 | [0003c8ffa0](https://github.com/Christian-SC26/yabai/commit/0003c8ffa06ff7c2bd52d054a61fe401dbe65a09) | Managed-map admission after tree insertion; clear consumed insertion point | Confirmed in R1 window_manager.c: add_managed rejects missing leaf; sibling warp, cross-Space warp/swap call it before destination tree update. Lost managed entry can cause duplicate leaves. Cross-Space OS settlement remains separate. | PORT now; audit all callers and failure paths; bidirectional map/tree checker and regression tests; do not adopt premature cross-Space success. | K1/C3 |

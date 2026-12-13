@@ -24,6 +24,8 @@ The 2026-12-12 review adopts K1/K2 and G1/G2 as scoped additions, not new indepe
 
 ### 0.1 Current lineage and status
 
+[Current checkpoint](STATUS.md) and [K1/K2 evidence](docs/k1-k2-qualification.md) supersede the review-time heads below. U01–U05 have development implementations through 39f0f2a0. Local tests and signing passed. Preflight refused a competing daemon. The open boxes include live acceptance and remain open.
+
 Reviewed main [b76188e9e](https://github.com/josephcourtney/yabai/commit/b76188e9ee97843146244275ff08d9dc2c04aa69); active candidate [9f9e95857](https://github.com/josephcourtney/yabai/commit/9f9e958578b7748e02382696e214e9bec768f168) (140 commits ahead, includes C1/C2/O, P0.5/GQ and F1). See [December 12 ledger](docs/upstream-integration-decisions-2026-12-12.md) for pinned sources, existing implementations and exact qualification evidence. Continue from the latest descendant of the reviewed R1 candidate, not from main. Verify branch and worktree state before applying new work; do not reset or merge unqualified code.
 
 - C0/O0 functional reference accepted; quiet performance thresholds unchanged.

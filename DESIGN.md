@@ -412,6 +412,8 @@ A registry gap is distinct from floating classification. Independent CG inventor
 
 ## 14. Integration refinements (approved planning update, 2026-12-12)
 
+[K1/K2 implementation and remaining validation](docs/k1-k2-qualification.md) describes the admission, placement and input lifetime boundaries. Activation coalesces on the existing owner timer. Only fresh positive membership can authorize dependent transfer effects. An incomplete inventory cannot authorize tree removal.
+
 See [December 12 decisions](docs/upstream-integration-decisions-2026-12-12.md) and [PLAN](PLAN.md). These refine the existing architecture, not a claim of implemented/qualified behavior.
 
 - **Atomic model consistency:** managed-map admission requires a matching destination leaf. Preflight before destructive edits; completed mutations must preserve a bidirectional map/tree correspondence and consume insertion state correctly. Independent structural checks report discrepancies, never repair. Actual OS membership confirmation remains distinct from model consistency; failed or ambiguous cross-Space effects require typed pending/partial/failure and reconciliation rather than claimed atomic rollback.
