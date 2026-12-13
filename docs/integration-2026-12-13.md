@@ -270,3 +270,40 @@ d244b595448c007cb035d2039f4eeb5f48aa137d9859cc63f06db32549ffa9a1  bin/FloatQuali
 ```
 
 Preflight verified provenance and Accessibility trust, no matching Scroot or borders, and zero preceding invalid-window messages over 30 seconds. Existing PID 25784 on the separate yabai-r1-qual checkout prevented isolation. Temporary logs in /private/tmp/yabai-gate.mwd7Wr. No live management or visual evidence. No change to the earlier Q1 failure, phase dependencies or promotion eligibility. Repeat the clean gate in an isolated session, including the [operator plan](operator-session-2026-12-13.md) and the new delayed activation controls.
+
+## Visibility, recording coverage, release safety and geometry
+
+- 7155d64b adds an [opt-in independent visibility comparison](o02-visibility.md). The clean run passed 1,222 Python tests, four optional skips, 56 native cases, portable checks, IPC ASan/UBSan and TSan, and 459 tests with Textual. The observer was linked and the synthetic adapter executed. No live membership conclusion.
+- 27b953c9 preserves those observations in [redacted replay](o8-replay.md). c65a382b distinguishes [recording gaps from incident finalization](o7-history.md) and persists smoke evidence before clearing. The clean run passed 1,246 Python tests, four optional skips, 56 native cases, portable checks, IPC ASan/UBSan and TSan, and 483 tests with Textual. Neither intermediate build was signed.
+- 98c5b461 fixes an ordinary preview release that could still resize a window on a different Space. The [R0 fixture](r0-resize.md) covers a Space change during preflight or rollback and exact registration replacement. Live and classic resizing have separate behavior. 03df9c01 adds a [final-close proof for a native tab in a surviving stack](n2-lifecycle.md). a1e2efbe withdraws a [discrete resize hypothesis](g2-geometry.md) on contradictory readback. The N and G2 changes have no production call site.
+- The clean combined checkout a1e2efbedb41bf91812602f45a40723136e2b87f passed 1,246 Python tests, four optional skips, all 56 native cases, portable checks and separate IPC ASan/UBSan and TSan. The Textual suite passed 483 cases, including the four optional pilots. The dashboard ran after the local suite. These results leave the earlier concurrent review timeout and all seven Q1 failures open.
+
+The arm64 27.0.1 build 26A434 signed suite verified on the host. The existing daemon still uses the separate R1 qualification checkout. No host launch, input or capture. The selected isolated target is a disposable Tart clone of the cached Golden Gate base image at digest `sha256:4859ea9483a1f6e377301f23a5243798044266a373fc36635e9dcd045e09292f`. Use the exact commit and the following hashes. Host trust does not transfer to a guest. VM observations require their own OS build, capability and permission records.
+
+```text
+be29bab785cc2f1b5d99d4e492ba35ff562d722fb9d43dd315098c8241250f94  bin/yabai
+5718c1b7b2e3e9933ba4683bfbcf44e68ed99e1fd48bcfd833b378bd575342e9  bin/diagnostic-observer
+af472e7692851c41e8e0a19b49e3b0b2cc3ae6b4ed7f1f7e1e1a9bc03aef1626  bin/qualification-ui-driver
+91b7e62819c4931f7373ec04b3db8004b3281ffcc2884243340ecde5b701d98b  bin/qualification-capture
+d3bd47b8744a0bc079ea116ce47cfd8b70e43ee278b0bca57907575939649d99  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+## Decision coverage at a1e2efbe
+
+This crosswalk supplements the two pinned ledgers. The linked component reports describe scope and exclusions. A commit here identifies a development implementation or a witness. No row establishes combined approval.
+
+| Decisions | Code and evidence | Still needed |
+| --- | --- | --- |
+| U01, B01–02 | 54a6654b and 82defdc7 [tree and map](k1-tree.md), a3637584 [restore](s01-restore.md) | Live transfer, insertion, capacity and recovery |
+| U02–03, Q06 | da2da765 [tap](k1-tap.md), 50dedde7 [border sends](c1-border-notifications.md) | Controlled revocation and recovery, rights and latency under load |
+| U04–05, R04 | 39f0f2a0 through aa05dca9 [admission](k2-admission.md), [disabled recovery](k2-disabled.md), 692aa093 [startup](c3-startup-audit.md) | Exact RQ, FQ, P0.5 and inactive-Space cases, config parity |
+| Q01–04, B03–10 | [C1 baseline](c1-implementation-2026-12-01.md), 56c06d82 [dispatch](c1-dispatch.md), ff88f98d [identity](c1-ax-identity.md), 5ba59b22 [fullscreen](c1-fullscreen.md), 4ae7e76a [menu](c1-menu.md) | Lifecycle and resource evidence, clean and parallel build dependency tests, matched load |
+| I01–04, I07, R05 | [C2 baseline](c2-implementation-2026-12-01.md), 58fe07df [endpoint](c2-runtime-endpoint.md), 9c463c0f [workers](c2-owner-lifetime.md), fd3fc9dd [service](c2-service.md) | SA peer policy and exact compatibility, service identity, native faults and Q1 |
+| O01–05 | c4d06b54 [independent observer](o3-observer.md), 7155d64b [visibility](o02-visibility.md), 0be3d48a [settlement](p05-settlement.md), 32badcfc [delivery](o05-coverage.md), [attribution](c2-attribution-audit.md) | Q2, actual notification delivery and capacity, availability and cost |
+| M01–03, M05–07, U17, S04, R02 | 9c18745a [MC](c3-mission-control.md), f26dcd57 [focus](c3-focus.md), 90fd4270 [display focus](c3-display-focus.md), cd64de04 [topology](c3-topology.md), c7b8e461 [gestures](c3-gestures.md) | Q3, real reconnect, keyboard focus, transfers, direction and transient visibility |
+| S01–02 | [transfer audit](c3-transfer-audit.md), 7506a7e5 [swaps](s01-swaps.md), 8b9087bf [dispatch](s02-dispatch.md), 6c2ef4a3 [reorder](s02-reorder.md) | Exact supported Dock build and capability evidence, no forced activation |
+| U06, N01–04 | [N0](n0-native-tabs.md), 1c6df959 [observations](n1-observation.md), 03df9c01 [owner fixtures](n2-lifecycle.md) | Independent live bindings, destruction reservation, merge, detach, opacity, focus and toggling before Q4 |
+| R01–03, U07–11 | 98c5b461 [resize](r0-resize.md), 42093e01 [G1](g1-probe.md), a1e2efbe [G2](g2-geometry.md) | G1 ABI and independent client evidence, owner cost, current resize qualification and G2 settlement before activation |
+| U12, F01 | [Ordered prerequisites](../PLAN.md) | SVC awaits foundational qualification. Layer policy awaits I and D5. |
+
+I06 remains audit-only. Reference, rejected and deferred decisions retain their original dispositions. No optional stable path, floating-layer policy, automatic overflow floating, or D-stage behavior was activated.

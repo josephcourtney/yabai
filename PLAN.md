@@ -1,6 +1,6 @@
 # PLAN — Approved development sequence
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed aa05dca9. K2 retains unresolved startup and recycled identity hints. C2 hands queued queries to connection workers for formatting. Optional GQ5 measurement and comparison are available. A dashboard timeout did not recur in isolation. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
+[December 13 development evidence and decision coverage](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 
 **Updated:** 2026-12-12. **Status:** implementation plan, not a claim of completion. Baseline: [ad5f190](https://github.com/josephcourtney/yabai/commit/ad5f1901225940c2766310d273187c018281430d). Design authority: [DESIGN.md](DESIGN.md), [runtime diagnostics](docs/runtime-diagnostics-design.md). Source traceability and all considered/deferred/rejected changes: [December 1 ledger](docs/upstream-integration-decisions-2026-12-01.md), [December 12 update](docs/upstream-integration-decisions-2026-12-12.md). Previous plan and historical progress ledger are preserved [at the baseline](https://github.com/josephcourtney/yabai/blob/ad5f1901225940c2766310d273187c018281430d/PLAN.md).
 
