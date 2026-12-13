@@ -136,3 +136,32 @@ def test_focus_reconciliation_requires_live_agreement_and_validates_pair_before_
     assert display.index("space_display_id(new_sid)!=new_did")<display.index("g_display_manager.current_display_id=new_did")
     assert "g_space_manager.current_space_id==new_sid" in display
     assert "param1==1 && !application_is_frontmost(application)" in EV
+
+
+def test_application_subscription_capacity(tmp_path):
+    """Compile an optional eighth notification, reject mask overflow."""
+    import subprocess
+    import sys
+    import pytest
+    if sys.platform != "darwin":
+        pytest.skip("requires macOS headers")
+    source = ROOT / "src"
+    manifest = (source / "manifest.m").read_text().replace(
+        '#include "application.h"', '#include "capacity.h"')
+    (tmp_path / "manifest.m").write_text(manifest)
+    header = (source / "application.h").read_text()
+    for count in (8, 9):
+        for marker in ('"kAXMenuClosedNotification"', 'kAXMenuClosedNotification'):
+            suffix = marker + '\n};'
+            header = header.replace(suffix, marker + ',\n    ' + suffix, 1)
+        (tmp_path / "capacity.h").write_text(header + f"""
+_Static_assert(array_count(((struct application *)0)->observer_notification_status) == {count},
+               "observer storage mismatch");
+""")
+        result = subprocess.run(["clang", "-fsyntax-only", "-DTESTS", "-DPROFILE=1",
+                                 "-I", str(source), str(tmp_path / "manifest.m")],
+                                capture_output=True, text=True, timeout=60)
+        if count == 8:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode and "widen application notification" in result.stderr

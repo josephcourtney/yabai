@@ -65,6 +65,11 @@ static CFStringRef ax_application_notification[] =
     [AX_APPLICATION_WINDOW_MENU_CLOSED_INDEX]   = kAXMenuClosedNotification
 };
 
+_Static_assert(array_count(ax_application_notification_str) == array_count(ax_application_notification),
+               "each AX subscription needs a diagnostic name");
+_Static_assert(array_count(ax_application_notification) <= 8,
+               "widen application notification and registration masks before adding more subscriptions");
+
 // Owned callback envelope: retain both references until owner dispatch.
 struct application_creation_event {
     AXObserverRef observer;
@@ -81,7 +86,7 @@ struct application
     AXObserverRef observer_ref;
     uint8_t notification;
     uint8_t observer_success_mask,observer_attempted_mask;
-    AXError observer_create_status,observer_notification_status[7];
+    AXError observer_create_status,observer_notification_status[array_count(ax_application_notification)];
     uint32_t open_menus;
     uint64_t reconcile_generation;
     CFIndex reconcile_offset;
