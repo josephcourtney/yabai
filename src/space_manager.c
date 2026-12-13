@@ -606,59 +606,96 @@ uint64_t space_manager_active_space(void)
     return display_space_id(did);
 }
 
-void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count)
+// LCS-Dev-Ergos 7ffbe28bf reports rejection despite a resolved symbol on
+// this specific build. Other builds still require actual membership readback.
+static bool space_transfer_bridge_rejected(void)
 {
-    if (SLSPerformAsynchronousBridgedWindowManagementOperation) {
-        CFArrayRef window_list_ref = cfarray_of_cfnumbers(window_list, sizeof(uint32_t), window_count, kCFNumberSInt32Type);
+    char build[64] = {0};
+    size_t length = sizeof(build);
+    return sysctlbyname("kern.osversion", build, &length, NULL, 0) == 0 &&
+           length == sizeof("26C5047e") && !memcmp(build, "26C5047e", sizeof("26C5047e"));
+}
+
+static CFArrayRef space_transfer_array(uint32_t *ids, int count)
+{
+    CFMutableArrayRef array = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
+    if (!array) return NULL;
+    for (int i = 0; i < count; ++i) {
+        CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, ids + i);
+        if (!number) {
+            CFRelease(array);
+            return NULL;
+        }
+        CFArrayAppendValue(array, number);
+        CFRelease(number);
+    }
+    return array;
+}
+
+static bool space_transfer_destination_valid(uint64_t sid)
+{
+    return !mission_control_is_active() && !(diag_owner && mission_control_space_known(sid)) &&
+           space_display_id(sid) && (space_is_user(sid) || space_is_fullscreen(sid));
+}
+
+enum space_transfer_result space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count)
+{
+    if (!space_transfer_valid(sid, window_list, window_count) || !space_transfer_destination_valid(sid))
+        return SPACE_TRANSFER_REFUSED;
+
+    bool workaround = workspace_use_macos_space_workaround();
+    if (workaround) {
+        // The sender checks wire version and per-operation attributes before
+        // mutation. Only a definite refusal may fall through to another path.
+        uint64_t deadline = ipc_now_ms() + SA_OPERATION_MS;
+        if (scripting_addition_move_window_list_to_space(sid, window_list, window_count))
+            return SPACE_TRANSFER_ACCEPTED;
+        if (scripting_addition_last_result() != SA_RESULT_REFUSED)
+            return SPACE_TRANSFER_UNCONFIRMED;
+        if (ipc_now_ms() >= deadline || !space_transfer_destination_valid(sid))
+            return SPACE_TRANSFER_REFUSED;
+    }
+
+    if (SLSPerformAsynchronousBridgedWindowManagementOperation && !space_transfer_bridge_rejected()) {
         Class cls = objc_getClass("SLSBridgedMoveWindowsToManagedSpaceOperation");
         SEL sel = sel_registerName("initWithWindows:spaceID:");
-        id operation = ((id (*)(id, SEL, id, uint64_t))objc_msgSend)([cls alloc], sel, (__bridge id)window_list_ref, sid);
-        SLSPerformAsynchronousBridgedWindowManagementOperation(operation);
-        [operation release];
-        CFRelease(window_list_ref);
-    } else if (!workspace_use_macos_space_workaround()) {
-        CFArrayRef window_list_ref = cfarray_of_cfnumbers(window_list, sizeof(uint32_t), window_count, kCFNumberSInt32Type);
-        SLSMoveWindowsToManagedSpace(g_connection, window_list_ref, sid);
-        CFRelease(window_list_ref);
-    } else if (!scripting_addition_move_window_list_to_space(sid, window_list, window_count)) {
-        if (scripting_addition_last_result() == SA_RESULT_UNCONFIRMED) {
-            debug("Space list transfer unconfirmed; no second backend attempted\n");
-            return;
+        if (cls && sel && class_getInstanceMethod(cls, sel)) {
+            CFArrayRef list = space_transfer_array(window_list, window_count);
+            if (!list) return SPACE_TRANSFER_REFUSED;
+            id operation = ((id (*)(id, SEL, id, uint64_t))objc_msgSend)([cls alloc], sel, (__bridge id)list, sid);
+            if (!operation) {
+                CFRelease(list);
+                return SPACE_TRANSFER_REFUSED;
+            }
+            SLSPerformAsynchronousBridgedWindowManagementOperation(operation);
+            [operation release];
+            CFRelease(list);
+            return SPACE_TRANSFER_UNCONFIRMED;
         }
-        SLSSpaceSetCompatID(g_connection, sid, 0x79616265);
-        SLSSetWindowListWorkspace(g_connection, window_list, window_count, 0x79616265);
-        SLSSpaceSetCompatID(g_connection, sid, 0x0);
     }
+
+    if (!workaround) {
+        CFArrayRef list = space_transfer_array(window_list, window_count);
+        if (!list) return SPACE_TRANSFER_REFUSED;
+        SLSMoveWindowsToManagedSpace(g_connection, list, sid);
+        CFRelease(list);
+        return SPACE_TRANSFER_ACCEPTED;
+    }
+
+    const int workspace = 0x79616265;
+    if (SLSSpaceSetCompatID(g_connection, sid, workspace) != kCGErrorSuccess)
+        return SPACE_TRANSFER_REFUSED;
+    CGError result = SLSSetWindowListWorkspace(g_connection, window_list, window_count, workspace);
+    // Cleanup is required even after a failed mutation. Its failure leaves
+    // independent state behind and cannot be cleared by membership readback.
+    if (SLSSpaceSetCompatID(g_connection, sid, 0) != kCGErrorSuccess)
+        return SPACE_TRANSFER_PARTIAL;
+    return result == kCGErrorSuccess ? SPACE_TRANSFER_ACCEPTED : SPACE_TRANSFER_UNCONFIRMED;
 }
 
 bool space_manager_confirm_window_on_space(uint64_t sid, uint32_t wid)
 {
     return sid && window_single_space(wid) == sid;
-}
-
-void space_manager_move_window_to_space(uint64_t sid, struct window *window)
-{
-    if (SLSPerformAsynchronousBridgedWindowManagementOperation) {
-        CFArrayRef window_list_ref = cfarray_of_cfnumbers(&window->id, sizeof(uint32_t), 1, kCFNumberSInt32Type);
-        Class cls = objc_getClass("SLSBridgedMoveWindowsToManagedSpaceOperation");
-        SEL sel = sel_registerName("initWithWindows:spaceID:");
-        id operation = ((id (*)(id, SEL, id, uint64_t))objc_msgSend)([cls alloc], sel, (__bridge id)window_list_ref, sid);
-        SLSPerformAsynchronousBridgedWindowManagementOperation(operation);
-        [operation release];
-        CFRelease(window_list_ref);
-    } else if (!workspace_use_macos_space_workaround()) {
-        CFArrayRef window_list_ref = cfarray_of_cfnumbers(&window->id, sizeof(uint32_t), 1, kCFNumberSInt32Type);
-        SLSMoveWindowsToManagedSpace(g_connection, window_list_ref, sid);
-        CFRelease(window_list_ref);
-    } else if (!scripting_addition_move_window_to_space(sid, window->id)) {
-        if (scripting_addition_last_result() == SA_RESULT_UNCONFIRMED) {
-            debug("Space transfer unconfirmed; no second backend attempted\n");
-            return;
-        }
-        SLSSpaceSetCompatID(g_connection, sid, 0x79616265);
-        SLSSetWindowListWorkspace(g_connection, &window->id, 1, 0x79616265);
-        SLSSpaceSetCompatID(g_connection, sid, 0x0);
-    }
 }
 
 static inline uint64_t space_manager_find_first_user_space_for_display(uint32_t did)
@@ -699,61 +736,7 @@ static inline bool space_manager_is_space_last_user_space(uint64_t sid)
     return result;
 }
 
-static enum space_op_error space_manager_swap_space_with_space_on_display(uint32_t a_did, uint64_t a_sid, uint32_t b_did, uint64_t b_sid)
-{
-    if (display_manager_display_is_animating(a_did)) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
-    if (display_manager_display_is_animating(b_did)) return SPACE_OP_ERROR_DISPLAY_IS_ANIMATING;
-
-    float window_animation_duration = g_window_manager.window_animation_duration;
-    g_window_manager.window_animation_duration = 0.0f;
-    __asm__ __volatile__ ("" ::: "memory");
-
-    int a_window_list_count = 0;
-    uint32_t *a_window_list = space_window_list(a_sid, &a_window_list_count, true);
-
-    int b_window_list_count = 0;
-    uint32_t *b_window_list = space_window_list(b_sid, &b_window_list_count, true);
-
-    struct view *a_view = space_manager_find_view(&g_space_manager, a_sid);
-    struct view *b_view = space_manager_find_view(&g_space_manager, b_sid);
-
-    table_remove(&g_space_manager.view, &a_sid);
-    table_remove(&g_space_manager.view, &b_sid);
-
-    a_view->sid = b_sid;
-    b_view->sid = a_sid;
-
-    CFStringRef tmp = a_view->uuid;
-    a_view->uuid    = b_view->uuid;
-    b_view->uuid    = tmp;
-
-    table_add(&g_space_manager.view, &a_sid, b_view);
-    table_add(&g_space_manager.view, &b_sid, a_view);
-
-    if (a_window_list_count) {
-        space_manager_move_window_list_to_space(b_sid, a_window_list, a_window_list_count);
-    }
-
-    if (b_window_list_count) {
-        space_manager_move_window_list_to_space(a_sid, b_window_list, b_window_list_count);
-    }
-
-    for (int i = 0; i < buf_len(g_space_manager.labels); ++i) {
-        struct space_label *label = &g_space_manager.labels[i];
-        if      (label->sid == a_sid) label->sid = b_sid;
-        else if (label->sid == b_sid) label->sid = a_sid;
-    }
-
-    view_update(a_view);
-    view_update(b_view);
-
-    view_flush(a_view);
-    view_flush(b_view);
-
-    __asm__ __volatile__ ("" ::: "memory");
-    g_window_manager.window_animation_duration = window_animation_duration;
-    return SPACE_OP_ERROR_SUCCESS;
-}
+#include "space_swap.c"
 
 enum space_op_error space_manager_swap_space_with_space(uint64_t acting_sid, uint64_t selector_sid)
 {

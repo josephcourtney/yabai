@@ -1,5 +1,6 @@
 #include "osax/protocol.h"
 #include "osax/platform.h"
+#include "misc/space_transfer.h"
 #include "sa.h"
 
 extern int csr_get_active_config(uint32_t *config);
@@ -703,7 +704,7 @@ bool scripting_addition_order_window_in(uint32_t *window_list, int window_count)
 bool scripting_addition_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count)
 {
     sa_last_result = SA_RESULT_REFUSED;
-    if (!window_list || window_count <= 0 || window_count > SA_SOCKET_BUFF_LEN / 4) return false;
+    if (!space_transfer_valid(sid, window_list, window_count)) return false;
     sa_payload_init();
     pack(sid);
     pack(window_count);

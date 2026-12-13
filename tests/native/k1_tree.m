@@ -2,7 +2,7 @@
 #include <assert.h>
 static uint64_t locations[128];
 static int membership_count = 1;
-static unsigned moves, probes, delayed;
+static unsigned moves, probes, delayed, batches, partial;
 unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
@@ -100,8 +100,15 @@ int main(void)
     assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_INVALID_SRC_NODE);
     assert(!moves);
     table_add(&wm->window, &b.id, &b);
+    delayed = a.id;
+    assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(batches==1 && moves==2 && probes==1 && locations[c.id]==right.sid);
+    assert(left.insertion_point==b.id && right.insertion_point==c.id);
+    check_tree(true);
+    locations[b.id] = left.sid;
+    delayed = moves = batches = probes = 0;
     assert(window_manager_swap_window(sm, wm, &a, &c) == WINDOW_OP_ERROR_SUCCESS);
-    assert(moves == 3 && !probes);
+    assert(moves == 3 && batches == 2 && !probes);
     assert(left.insertion_point == c.id && right.insertion_point == a.id);
     assert(window_manager_find_managed_window(wm, &b) == &right);
     check_tree(true);
@@ -110,6 +117,13 @@ int main(void)
     assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
     assert(moves == 3);
     membership_count = 1;
+    partial = 1;
+    assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
+    assert(moves == 4 && probes == 1 && locations[c.id] == right.sid && left.root->window_count == 1);
+    check_tree(true);
+    locations[c.id] = left.sid;
+    partial = probes = 0;
+    moves = 3;
     delayed = c.id;
     assert(window_manager_warp_window(sm, wm, &c, &a) == WINDOW_OP_ERROR_SPACE_UNCONFIRMED);
     assert(moves == 4 && probes == 1 && left.root->window_count == 1);

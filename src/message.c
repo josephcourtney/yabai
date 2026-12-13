@@ -1933,6 +1933,25 @@ static void handle_domain_display(FILE *rsp, struct token domain, char *message)
     }
 }
 
+static bool space_transfer_error(FILE *rsp, enum space_op_error result)
+{
+    switch (result) {
+    case SPACE_OP_ERROR_TRANSFER_REFUSED:
+        daemon_fail(rsp, "Space transfer refused before submission.\n");
+        return true;
+    case SPACE_OP_ERROR_TRANSFER_PENDING:
+        daemon_fail(rsp, "Space transfer unconfirmed. Check membership before retrying.\n");
+        return true;
+    case SPACE_OP_ERROR_TRANSFER_PARTIAL:
+        daemon_fail(rsp, "Space transfer incomplete. Some windows or settings may have changed.\n");
+        return true;
+    case SPACE_OP_ERROR_GESTURE_PENDING:
+        daemon_fail(rsp, "cannot switch spaces while a gesture is pending.\n");
+        return true;
+    default: return false;
+    }
+}
+
 static void handle_domain_space(FILE *rsp, struct token domain, char *message)
 {
     TIME_FUNCTION;
@@ -1976,9 +1995,8 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_switch_space(selector.sid);
                 space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
-                if (result == SPACE_OP_ERROR_GESTURE_PENDING) {
-                    daemon_fail(rsp, "cannot focus space while a Space gesture is pending.\n");
-                } else if (result == SPACE_OP_ERROR_SAME_SPACE) {
+                if (space_transfer_error(rsp,result)) return;
+                if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot focus an already focused space.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
                     daemon_fail(rsp, "cannot focus space because the display is in the middle of an animation.\n");
@@ -2008,6 +2026,7 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             struct selector selector = parse_space_selector(rsp, &message, acting_sid, false);
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_swap_space_with_space(acting_sid, selector.sid);
+                if (space_transfer_error(rsp,result)) return;
                 if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot swap space with itself.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
@@ -2977,8 +2996,14 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
                 } else {
                     daemon_fail(rsp, "could not locate the window to act on!\n");
                 }
-            } else if (!window_manager_toggle_scratchpad_window_by_label(&g_window_manager, value.text)) {
-                daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
+            } else {
+                enum scratchpad_result result = window_manager_toggle_scratchpad_window_by_label(&g_window_manager, value.text);
+                if (result == SCRATCHPAD_UNCONFIRMED) {
+                    daemon_fail(rsp, "scratchpad toggle was not confirmed. The window may have moved or changed order.\n");
+                    return;
+                }
+                if (result == SCRATCHPAD_MISSING)
+                    daemon_fail(rsp, "unknown value '%.*s' given to command '%.*s' for domain '%.*s'\n", value.length, value.text, command.length, command.text, domain.length, domain.text);
             }
         } else if (token_equals(command, COMMAND_WINDOW_SUB_LAYER)) {
             struct token value = get_token(&message);
@@ -3050,10 +3075,16 @@ static void handle_domain_window(FILE *rsp, struct token domain, char *message)
             } else if (parse_label(rsp, token, LABEL_WINDOW, &label)) {
                 if (label) {
                     if (!window_manager_set_scratchpad_for_window(&g_window_manager, acting_window, label)) {
+                        free(label);
                         daemon_fail(rsp, "the given scratchpad is already assigned to a different window!\n");
                     }
                 } else {
-                    if (!window_manager_remove_scratchpad_for_window(&g_window_manager, acting_window, true)) {
+                    enum scratchpad_result result = window_manager_remove_scratchpad_for_window(&g_window_manager, acting_window, true);
+                    if (result == SCRATCHPAD_UNCONFIRMED) {
+                        daemon_fail(rsp, "scratchpad removal was not confirmed. The label was retained. The window may have moved or changed order.\n");
+                        return;
+                    }
+                    if (result == SCRATCHPAD_MISSING) {
                         daemon_fail(rsp, "the selected window was not assigned to a scratchpad!\n");
                     }
                 }

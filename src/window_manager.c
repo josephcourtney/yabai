@@ -2021,10 +2021,10 @@ static bool managed_stack_on_space(struct window_node *node, uint64_t sid)
     return true;
 }
 
-static void managed_stack_request_move(struct window_manager *wm, struct window_node *node, uint64_t sid)
+static bool managed_batch_requested(uint64_t sid, uint32_t *ids, int count)
 {
-    for (int i = 0; i < node->window_count; ++i)
-        space_manager_move_window_to_space(sid, window_manager_find_window(wm, node->window_list[i]));
+    enum space_transfer_result result = space_manager_move_window_list_to_space(sid,ids,count);
+    return result == SPACE_TRANSFER_ACCEPTED || result == SPACE_TRANSFER_UNCONFIRMED;
 }
 
 static void managed_stack_remap(struct window_manager *wm, struct view *view, struct window_node *node)
@@ -2057,8 +2057,8 @@ static void managed_stack_swap(struct window_manager *wm,
 // probes for eventual convergence, never issue a compensating move here.
 static bool managed_move_confirmed(struct window *window, uint64_t sid)
 {
-    space_manager_move_window_to_space(sid, window);
-    if (space_manager_confirm_window_on_space(sid, window->id)) return true;
+    if (managed_batch_requested(sid,&window->id,1) &&
+        space_manager_confirm_window_on_space(sid,window->id)) return true;
     space_membership_probe_schedule();
     return false;
 }
@@ -2301,9 +2301,11 @@ enum window_op_error window_manager_swap_window(struct space_manager *sm, struct
     if (a_view != b_view) {
         if (!managed_stack_on_space(a_node, a_view->sid) || !managed_stack_on_space(b_node, b_view->sid))
             return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
-        managed_stack_request_move(wm, a_node, b_view->sid);
-        managed_stack_request_move(wm, b_node, a_view->sid);
-        if (!managed_stack_on_space(a_node, b_view->sid) || !managed_stack_on_space(b_node, a_view->sid)) {
+        if (!managed_batch_requested(b_view->sid,a_node->window_list,a_node->window_count) ||
+            !managed_stack_on_space(a_node,b_view->sid) ||
+            !managed_stack_on_space(b_node,b_view->sid) ||
+            !managed_batch_requested(a_view->sid,b_node->window_list,b_node->window_count) ||
+            !managed_stack_on_space(a_node,b_view->sid) || !managed_stack_on_space(b_node,a_view->sid)) {
             space_membership_probe_schedule();
             return WINDOW_OP_ERROR_SPACE_UNCONFIRMED;
         }
@@ -2500,7 +2502,9 @@ void window_manager_make_window_floating(struct space_manager *sm, struct window
 
         if (!window->defer_active_space_tiling && !window_check_flag(window, WINDOW_STICKY)) {
             if ((window_manager_should_manage_window(window)) && (!window_manager_find_managed_window(wm, window))) {
-                struct view *view = space_manager_tile_window_on_space(sm, window, space_manager_active_space());
+                uint64_t sid = space_manager_active_space();
+                if (source == FLOAT_SCRATCHPAD && !space_manager_confirm_window_on_space(sid, window->id)) return;
+                struct view *view = space_manager_tile_window_on_space(sm, window, sid);
                 window_manager_add_managed_window(wm, window, view);
             }
         }
@@ -2715,76 +2719,96 @@ void window_manager_toggle_window_pip(struct space_manager *sm, struct window *w
     scripting_addition_scale_window(window->id, bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
 }
 
-static inline struct window *window_manager_find_scratchpad_window(struct window_manager *wm, char *label)
+static struct scratchpad *window_manager_find_scratchpad(struct window_manager *wm, char *label)
 {
-    for (int i = 0; i < buf_len(wm->scratchpad_window); ++i) {
-        if (string_equals(wm->scratchpad_window[i].label, label)) {
-            return wm->scratchpad_window[i].window;
-        }
-    }
-
+    for (int i = 0; i < buf_len(wm->scratchpad_window); ++i)
+        if (string_equals(wm->scratchpad_window[i].label, label)) return &wm->scratchpad_window[i];
     return NULL;
 }
 
-bool window_manager_toggle_scratchpad_window_by_label(struct window_manager *wm, char *label)
+static bool scratchpad_current(struct window_manager *wm, const struct scratchpad *pad, uint64_t sid)
 {
-    struct window *window = window_manager_find_scratchpad_window(wm, label);
-    return window ? window_manager_toggle_scratchpad_window(wm, window, 0) : false;
+    struct window *window = window_manager_find_window(wm, pad->wid);
+    struct application *app = window_manager_find_application(wm, pad->pid);
+    return window && window == pad->window && window->scratchpad == pad->label &&
+           window->id == pad->wid && window->event_token == pad->token && pad->token &&
+           app && app == window->application && app->pid == pad->pid && pad->pid > 0 &&
+           app->reconcile_generation == pad->generation && pad->generation &&
+           __atomic_load_n(&window->id_ptr, __ATOMIC_ACQUIRE) == &window->id &&
+           !mission_control_is_active() && sid && space_is_user(sid) &&
+           space_manager_active_space() == sid && creation_server_owner(pad->wid, pad->pid);
 }
 
-bool window_manager_toggle_scratchpad_window(struct window_manager *wm, struct window *window, int forced_mode)
+static bool scratchpad_present(uint64_t sid, uint32_t wid, bool sticky)
+{
+    if (!sticky) return space_manager_confirm_window_on_space(sid, wid);
+    int count = 0;
+    uint64_t *spaces = window_space_list(wid, &count);
+    if (!spaces || count < 2) return false;
+    for (int i = 0; i < count; ++i)
+        if (spaces[i] == sid) return true;
+    return false;
+}
+
+// Removal always brings the window here first. Only a confirmed singleton can
+// be released for normal tiling. A sticky window may still toggle in place.
+static bool window_manager_toggle_scratchpad_window(struct window_manager *wm, const struct scratchpad *pad, bool removing)
 {
     TIME_FUNCTION;
-
     uint64_t sid = space_manager_active_space();
-    if (!sid) return false;
-
-    // TODO(asmvik): Both functions use the same underlying API and could be combined in a single function to reduce redundant work.
-    bool visible_space = window_space(window->id) == sid || window_is_sticky(window->id);
+    if (!scratchpad_current(wm, pad, sid)) return false;
+    int count = 0;
+    uint64_t *spaces = window_space_list(pad->wid, &count);
+    if (!spaces || count < 1 || !spaces[0]) return false;
+    bool sticky = count > 1;
+    if (sticky && removing) return false;
+    bool move = !sticky && spaces[0] != sid;
+    if (move && !space_is_user(spaces[0])) return false;
 
     uint8_t ordered_in = 0;
-    SLSWindowIsOrderedIn(g_connection, window->id, &ordered_in);
-
-    switch (forced_mode) {
-    case 0: goto mode_0;
-    case 1: goto mode_1;
-    case 2: goto mode_2;
-    case 3: goto mode_3;
+    if (!move && SLSWindowIsOrderedIn(g_connection, pad->wid, &ordered_in) != kCGErrorSuccess) return false;
+    if (move) {
+        uint32_t wid = pad->wid;
+        enum space_transfer_result result = space_manager_move_window_list_to_space(sid, &wid, 1);
+        // A submitted bridge can settle immediately. Membership can never
+        // establish that a failed compatibility cleanup succeeded.
+        if (result != SPACE_TRANSFER_ACCEPTED && result != SPACE_TRANSFER_UNCONFIRMED) return false;
     }
+    if (!scratchpad_present(sid, pad->wid, sticky) || !scratchpad_current(wm, pad, sid)) return false;
 
-mode_0:;
-    if (visible_space && ordered_in) {
-mode_1:;
-        struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, sid, 1, window->id);
+    if (ordered_in && !removing) {
+        struct window *next = window_manager_find_window_on_space_by_rank_filtering_window(wm, sid, 1, pad->wid);
+        if (!scripting_addition_order_window(pad->wid, 0, 0)) return false;
+        if (!scratchpad_current(wm, pad, sid) || !scratchpad_present(sid, pad->wid, sticky)) return false;
         if (next) {
             window_manager_focus_window_with_raise(&next->application->psn, next->id, next->ref);
         } else {
             _SLPSSetFrontProcessWithOptions(&g_process_manager.finder_psn, 0, kCPSNoWindows);
         }
-        scripting_addition_order_window(window->id, 0, 0);
-    } else if (visible_space && !ordered_in) {
-mode_2:;
-        scripting_addition_order_window(window->id, 1, 0);
-        window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
     } else {
-mode_3:;
-        space_manager_move_window_to_space(sid, window);
-        scripting_addition_order_window(window->id, 1, 0);
-        window_manager_focus_window_with_raise(&window->application->psn, window->id, window->ref);
+        if (!ordered_in && !scripting_addition_order_window(pad->wid, 1, 0)) return false;
+        if (!scratchpad_current(wm, pad, sid) || !scratchpad_present(sid, pad->wid, sticky)) return false;
+        window_manager_focus_window_with_raise(&pad->window->application->psn, pad->wid, pad->window->ref);
     }
 
-    return true;
+    return !removing || (scratchpad_current(wm, pad, sid) && space_manager_confirm_window_on_space(sid, pad->wid));
+}
+
+enum scratchpad_result window_manager_toggle_scratchpad_window_by_label(struct window_manager *wm, char *label)
+{
+    struct scratchpad *pad = window_manager_find_scratchpad(wm, label);
+    if (!pad) return SCRATCHPAD_MISSING;
+    return window_manager_toggle_scratchpad_window(wm, pad, false) ? SCRATCHPAD_OK : SCRATCHPAD_UNCONFIRMED;
 }
 
 bool window_manager_set_scratchpad_for_window(struct window_manager *wm, struct window *window, char *label)
 {
-    struct window *existing_window = window_manager_find_scratchpad_window(wm, label);
-    if (existing_window) return false;
+    if (window_manager_find_scratchpad(wm, label)) return false;
 
     window_manager_remove_scratchpad_for_window(wm, window, false);
     buf_push(wm->scratchpad_window, ((struct scratchpad) {
-        .label = label,
-        .window = window
+        .label = label, .window = window, .wid = window->id, .token = window->event_token,
+        .pid = window->application->pid, .generation = window->application->reconcile_generation
     }));
     window->scratchpad = label;
     window_manager_make_window_floating(&g_space_manager, wm, window, true, false, FLOAT_SCRATCHPAD);
@@ -2792,25 +2816,21 @@ bool window_manager_set_scratchpad_for_window(struct window_manager *wm, struct 
     return true;
 }
 
-bool window_manager_remove_scratchpad_for_window(struct window_manager *wm, struct window *window, bool unfloat)
+enum scratchpad_result window_manager_remove_scratchpad_for_window(struct window_manager *wm, struct window *window, bool unfloat)
 {
     for (int i = 0; i < buf_len(wm->scratchpad_window); ++i) {
-        if (wm->scratchpad_window[i].window == window) {
+        struct scratchpad *pad = &wm->scratchpad_window[i];
+        if (pad->window == window) {
+            if (unfloat && !window_manager_toggle_scratchpad_window(wm, pad, true)) return SCRATCHPAD_UNCONFIRMED;
             window->scratchpad = NULL;
-
-            free(wm->scratchpad_window[i].label);
+            free(pad->label);
             buf_del(wm->scratchpad_window, i);
-
-            if (unfloat) {
-                window_manager_toggle_scratchpad_window(wm, window, 3);
+            if (unfloat)
                 window_manager_make_window_floating(&g_space_manager, wm, window, false, false, FLOAT_SCRATCHPAD);
-            }
-
-            return true;
+            return SCRATCHPAD_OK;
         }
     }
-
-    return false;
+    return SCRATCHPAD_MISSING;
 }
 
 void window_manager_scratchpad_recover_windows(void)

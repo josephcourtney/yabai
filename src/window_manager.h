@@ -66,10 +66,16 @@ static const char *window_origin_mode_str[] =
     "cursor"
 };
 
+enum scratchpad_result { SCRATCHPAD_MISSING, SCRATCHPAD_OK, SCRATCHPAD_UNCONFIRMED };
+
 struct scratchpad
 {
     char *label;
     struct window *window;
+    uint32_t wid;
+    uintptr_t token;
+    pid_t pid;
+    uint64_t generation;
 };
 
 struct window_manager
@@ -211,10 +217,9 @@ void window_manager_toggle_window_windowed_fullscreen(struct window *window);
 bool window_manager_toggle_window_native_fullscreen(struct window *window);
 void window_manager_toggle_window_expose(struct window *window);
 void window_manager_toggle_window_pip(struct space_manager *sm, struct window *window);
-bool window_manager_toggle_scratchpad_window_by_label(struct window_manager *wm, char *label);
-bool window_manager_toggle_scratchpad_window(struct window_manager *wm, struct window *window, int forced_mode);
+enum scratchpad_result window_manager_toggle_scratchpad_window_by_label(struct window_manager *wm, char *label);
 bool window_manager_set_scratchpad_for_window(struct window_manager *wm, struct window *window, char *label);
-bool window_manager_remove_scratchpad_for_window(struct window_manager *wm, struct window *window, bool unfloat);
+enum scratchpad_result window_manager_remove_scratchpad_for_window(struct window_manager *wm, struct window *window, bool unfloat);
 void window_manager_scratchpad_recover_windows(void);
 bool window_manager_wait_for_native_fullscreen_transition(struct window *window);
 void window_manager_validate_and_check_for_windows_on_space(struct space_manager *sm, struct window_manager *wm, uint64_t sid);

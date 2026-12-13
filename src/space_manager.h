@@ -43,6 +43,9 @@ enum space_op_error
     SPACE_OP_ERROR_IN_MISSION_CONTROL   = 9,
     SPACE_OP_ERROR_SCRIPTING_ADDITION   = 10,
     SPACE_OP_ERROR_GESTURE_PENDING      = 11,
+    SPACE_OP_ERROR_TRANSFER_REFUSED     = 12,
+    SPACE_OP_ERROR_TRANSFER_PENDING     = 13,
+    SPACE_OP_ERROR_TRANSFER_PARTIAL     = 14,
 };
 
 static bool space_manager_gesture_busy(void);
@@ -91,9 +94,9 @@ bool space_manager_set_padding_for_space(struct space_manager *sm, uint64_t sid,
 bool space_manager_toggle_padding_for_space(struct space_manager *sm, uint64_t sid);
 bool space_manager_rotate_space(struct space_manager *sm, uint64_t sid, int degrees);
 bool space_manager_mirror_space(struct space_manager *sm, uint64_t sid, enum window_node_split axis);
-void space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count);
+#include "misc/space_transfer.h"
+enum space_transfer_result space_manager_move_window_list_to_space(uint64_t sid, uint32_t *window_list, int window_count);
 bool space_manager_confirm_window_on_space(uint64_t sid, uint32_t wid);
-void space_manager_move_window_to_space(uint64_t sid, struct window *window);
 // Only live notifications carry the even generation sampled at enqueue.
 // Replayed notifications still update focus bookkeeping, never switch Spaces.
 enum { SPACE_FOCUS_REPLAY = 1 };

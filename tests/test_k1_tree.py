@@ -21,8 +21,14 @@ def test_managed_placement(tmp_path):
         "view.c": {"view_update": "return;", "insert_feedback_show": "return;"},
         "event_loop.c": {"space_membership_probe_schedule": "++probes;"},
         "space_manager.c": {
-            "space_manager_move_window_to_space":
-                "++moves; if (window->id != delayed) locations[window->id] = sid;",
+            "space_manager_move_window_list_to_space": """
+                ++batches;
+                for (int i=0; i<window_count; ++i) {
+                    ++moves;
+                    if (window_list[i] != delayed) locations[window_list[i]] = sid;
+                }
+                return partial ? SPACE_TRANSFER_PARTIAL : SPACE_TRANSFER_UNCONFIRMED;
+            """,
         },
         "window_manager.c": {
             "window_manager_should_manage_window": "return true;",
