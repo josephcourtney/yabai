@@ -505,6 +505,7 @@ def main(argv=None):
     parser.add_argument("--view", choices=VIEWS, default="overview")
     parser.add_argument("--filter", default="", help="space-separated literal terms")
     parser.add_argument("--interval", type=int, choices=range(5,61), default=5, metavar="5..60")
+    parser.add_argument("--window-images", type=Path, help="private window policy for a live UI, starts off")
     parser.add_argument("--socket", type=Path, help="optional existing O5 broker for live UI timeline")
     parser.add_argument("--directory", type=Path, help="private directory for explicit incident export")
     action = parser.add_mutually_exclusive_group()
@@ -522,11 +523,18 @@ def main(argv=None):
         parser.error("offline mode is read-only")
     if args.export and not args.directory:
         parser.error("--export requires --directory")
+    if args.window_images and not (args.binary and args.ui and args.view in ("overview","windows","bsp","topology")):
+        parser.error("--window-images requires a live --ui and an initial snapshot view")
     if args.socket and not args.ui:
         parser.error("--socket requires --ui")
     if len(args.filter) > MAX_FILTER:
         parser.error("filter too long")
     try:
+        images = None
+        if args.window_images:
+            from diagnostic_image_session import configured
+            images = configured(args.binary, args.window_images)
+            args.binary = images.owner.binary
         client = Client(args.binary) if args.binary else None
         if control:
             print(client.control(control, client.status()["session"], args.directory))
@@ -542,7 +550,10 @@ def main(argv=None):
             except ImportError:
                 parser.error("Textual unavailable. Use requirements-dashboard.txt for --ui")
             feed = Feed(client, args.socket) if args.socket else None
-            Dashboard(client, current, args.view, args.interval, args.filter, args.directory, feed, retained).run()
+            if images:
+                images.check(current)
+            Dashboard(client, current, args.view, args.interval, args.filter, args.directory, feed, retained,
+                      images=images).run()
         else:
             print(render(current, args.view, args.filter))
             if retained and (current.selection["outcome"] != "retained"

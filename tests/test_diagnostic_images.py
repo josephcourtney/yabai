@@ -443,3 +443,176 @@ def test_refuse_another_trigger_during_preflight(images):
     assert agent.collect("sample") is None
     assert calls == [["helper","probe"]] and agent.recorder.counts["busy"]==1
     assert agent.recorder.mode=="off"
+
+
+class SyntheticOwner:
+    def __init__(self, f):
+        import threading
+        self.f = f
+        self.recorder = f.rec
+        self.withdrawn = threading.Event()
+        self.enter = threading.Event()
+        self.release = threading.Event()
+        self.calls = []
+
+    def withdraw(self):
+        self.withdrawn.set()
+        self.release.set()
+
+    def tick(self):
+        if self.withdrawn.is_set():
+            self.recorder.disable()
+        return self.recorder.tick()
+
+    def collect(self, kind, incident=None):
+        self.calls.append((kind, incident))
+        self.enter.set()
+        if not self.release.wait(3):
+            raise TimeoutError
+        if not self.withdrawn.is_set():
+            self.f.run(kind)
+
+
+def session_fixture(images, mode):
+    import time
+    import diagnostic_console as console
+    from diagnostic_image_session import ImageSession
+    f = Fake(images, None)
+    owner = SyntheticOwner(f)
+    current = console.Sample({"session":"aabc","profile":1,"incident":0,"sequence":20},
+                             f.point(20,f.now)["snapshot"],received=time.monotonic())
+    session = ImageSession(owner, mode, f.scope)
+    return f, owner, current, session
+
+
+def wait_until(predicate):
+    import time
+    for _ in range(200):
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError("worker did not reach expected state")
+
+
+def test_session_priority_and_shutdown(images):
+    f, owner, current, session = session_fixture(images, "buffered")
+    assert not session.submit("sample")
+    with pytest.raises(ValueError):
+        session.start(current)
+    with pytest.raises(ValueError):
+        session.start(replace(current,status={"session":"wrong"}),consent=True)
+    session.start(current,consent=True)
+    try:
+        assert not session.submit("manual")
+        assert session.submit("sample") and owner.enter.wait(1)
+        session.next_sample = 0
+        assert session.submit("sample")
+        event = f.incident()
+        assert session.submit("incident", event)
+        event["id"] += 100
+        assert not session.submit("incident",f.incident())
+        assert session.status()["drops"] == {"sample_replaced":1,"duplicate":1}
+        owner.release.set()
+        wait_until(lambda:len(owner.calls)==2)
+        assert owner.calls[1][1]["id"] == 21
+        wait_until(lambda:session.status()["metrics"].get("captured")==2)
+        assert "png" not in json.dumps(session.status())
+    finally:
+        session.close()
+        session.worker.join(2)
+    assert not session.worker.is_alive() and session.status()["mode"] == "off"
+    assert not any(f.rec.buckets.values()) and not session.submit("sample")
+    with pytest.raises(ValueError):
+        session.start(current,consent=True)
+
+
+def test_session_withdraw_in_flight(images):
+    _, owner, current, session = session_fixture(images, "manual")
+    session.start(current,consent=True)
+    assert session.submit("manual") and owner.enter.wait(1)
+    assert session.submit("manual") and not session.submit("manual")
+    session.close()
+    session.worker.join(2)
+    assert not session.worker.is_alive() and len(owner.calls) == 1
+    assert not session.status()["timeline"] and session.status()["drops"]["busy"] == 1
+
+
+def test_session_textual_consent(images):
+    pytest.importorskip("textual")
+    import asyncio
+    from diagnostic_ui import Dashboard
+    from textual.widgets import Input
+
+    async def pilot_test():
+        _, owner, current, session = session_fixture(images, "manual")
+        owner.release.set()
+        app = Dashboard(object(), current, interval=60, images=session)
+        async with app.run_test(size=(128,35)) as pilot:
+            async def command(value):
+                await pilot.press("i")
+                app.query_one(Input).value = value
+                await pilot.press("enter")
+            await pilot.press("s")
+            await command("allow manual 98")
+            assert not session.started and not owner.calls
+            await command("allow manual 99")
+            assert session.started and not owner.calls
+            await pilot.press("s")
+            await asyncio.to_thread(wait_until,lambda:session.status()["timeline"])
+            await command("pin 1")
+            await asyncio.to_thread(wait_until,lambda:session.status()["timeline"][0]["tier"]=="pinned")
+            await command("delete 1")
+            await asyncio.to_thread(wait_until,lambda:not session.status()["timeline"])
+            await pilot.press("x","s")
+            assert session.closed and len(owner.calls)==1
+        assert not session.worker.is_alive()
+    asyncio.run(pilot_test())
+
+
+def test_session_expiry_and_old_mark(images):
+    f, owner, current, session = session_fixture(images, "incident")
+    session.clock = lambda: f.now/images.SECOND
+    current.status["incident"] = 21
+    session.start(current, consent=True)
+    assert not session.submit("incident", f.incident())
+    f.now += 301*images.SECOND
+    session.worker.join(2)
+    assert not owner.calls and session.closed and session.status()["drops"]["session_expired"] == 1
+
+
+@pytest.mark.parametrize("case", ["off", "bad_scope", "unknown", "unsafe", "ok"])
+def test_private_window_settings(images, tmp_path, case):
+    import hashlib
+    from dataclasses import asdict
+    from diagnostic_image_session import configured
+    f = Fake(images, None)
+    exe = tmp_path/"fake"
+    exe.write_bytes(b"dummy")
+    exe.chmod(0o700)
+    settings = {"schema":1,"mode":"manual","scope":asdict(f.scope),
+                "observer":str(exe),"helper":str(exe),
+                "sha256":dict.fromkeys(("binary","observer","helper"),hashlib.sha256(b"dummy").hexdigest())}
+    if case=="bad_scope":
+        settings["scope"]["display"] = True
+    if case=="unknown":
+        settings["consent"] = True
+    if case=="off":
+        settings["mode"] = "off"
+    path = tmp_path/"config.json"
+    path.write_text(json.dumps(settings))
+    path.chmod(0o644 if case=="unsafe" else 0o600)
+    if case=="ok":
+        session = configured(exe,path)
+        assert session.status()["mode"]=="off" and not session.started
+    else:
+        with pytest.raises(ValueError):
+            configured(exe,path)
+
+
+@pytest.mark.parametrize("args", [["--offline","file","--ui"],["--binary","fake"],
+                                  ["--binary","fake","--ui","--view","timeline"]])
+def test_image_policy_requires_live_snapshot_ui(images,args):
+    import diagnostic_console
+    with pytest.raises(SystemExit) as error:
+        diagnostic_console.main([*args,"--window-images","fake.json"])
+    assert error.value.code==2

@@ -67,3 +67,11 @@ The full diagnostic suite passed 219 tests with the optional dashboard dependenc
 d=$(mktemp -d)
 PYTHONPATH=scripts UV_CACHE_DIR=.cache/uv uv run --no-project --isolated --with-requirements requirements-test.txt --with-requirements requirements-dashboard.txt python -m pytest -q --basetemp="$d/pytest" tests/test_diagnostic*.py -x --tb=short
 ```
+
+## Optional Textual session
+
+The live console accepts `--binary PATH --ui --window-images FILE` with an initial snapshot view. FILE is a user-owned private JSON document with exactly schema 1, mode (manual, incident or buffered), scope (session, epoch, pid, application_generation, wid, generation, display), observer and helper executable paths, and sha256 as defined above. Use numeric identity fields except the session string. A policy file never enables capture. Leave this option out for ordinary use. Native trials require operator isolation, reviewed trusted identities and explicit consent.
+
+The [external owner](../scripts/diagnostic_image_session.py) starts only after the operator presses i and types the displayed allow phrase including the mode and window ID. Manual s requests one still. Incident mode uses marks seen in the incidents view, including m, after arming. Buffered mode adds opportunistic samples at most every three seconds while the UI is responsive. No automatic mark or incident polling. One waiting slot allows an incident to displace a queued sample. A running helper is never duplicated. The recorder rechecks each trigger. Pin and delete by serial through i. The UI shows non-atomic timeline entries, scopes and losses. The session ends on x, pause, loss of attachment, terminal worker failure, exit or a cooperative five-minute limit. The worker cancels and discards all session images, including pins. Ordinary exports exclude pixels.
+
+254 diagnostic tests passed with Textual, including a headless consent pilot, priority, frozen incident identity, in-flight withdrawal, expiry, private settings and refusal of offline or non-UI capture. No live observer, permission request or pixels were acquired. Attachment identity, timing, display and consent interactions remain native gates. Finite CLI parity and native resource limits remain open.

@@ -30,9 +30,10 @@ class Dashboard(App):
         ("q", "quit", "Quit"),
     ]
 
-    def __init__(self, client, current, view="overview", interval=5, search="", directory=None, feed=None, retained=None):
+    def __init__(self, client, current, view="overview", interval=5, search="", directory=None, feed=None, retained=None, images=None):
         super().__init__()
         self.client, self.current, self.view_name = client, current, view
+        self.images = images
         self.retained = retained
         self.interval, self.search, self.directory, self.feed = interval, search, directory, feed
         self.paused = self.busy = False
@@ -42,6 +43,8 @@ class Dashboard(App):
     def compose(self) -> ComposeResult:
         yield Static("   ".join(f"{i} {name.title()}" for i,name in enumerate(VIEWS, 1)), id="nav")
         yield Static(id="health", markup=False)
+        if self.images:
+            yield Static(id="images", markup=False)
         with VerticalScroll(id="content"):
             yield Static(id="rows", markup=False)
         yield Input(id="prompt", max_length=MAX_FILTER)
@@ -54,6 +57,12 @@ class Dashboard(App):
         yield Static(help_text, id="help")
 
     def on_mount(self):
+        if self.images:
+            self.bind("i", "prompt('images')")
+            self.bind("x", "stop_images")
+            self.bind("s", "still")
+            self.image_status()
+            self.set_interval(1, self.image_status)
         if self.retained:
             self.bind("b", "step(-1)")
             self.bind("n", "step(1)")
@@ -67,9 +76,41 @@ class Dashboard(App):
             self.set_interval(self.interval, self.poll)
 
     async def on_unmount(self):
+        if self.images:
+            self.images.close()
+            if self.images.started:
+                await asyncio.to_thread(self.images.worker.join, 3)
         if self.feed:
             self.feed.close()
             await asyncio.to_thread(self.feed.worker.join, 2)
+
+    def action_stop_images(self):
+        if self.images:
+            self.images.close()
+            self.image_status()
+
+    def action_still(self):
+        if self.images and not self.paused and not self.busy and not self.stale:
+            self.notice("Still queued" if self.images.submit("manual") else "Still request refused")
+
+    def image_status(self):
+        images = self.images
+        state = images.status()
+        mode = "stopped" if state["closed"] else state["mode"]
+        scope = images.scope
+        prompt = f"i Configure {images.mode}   x Stop" if not state["closed"] else "Restart UI to rearm"
+        if mode == "manual":
+            prompt += "   s Still"
+        if (not state["closed"] and images.started and
+                time.monotonic()-self.current.received > max(15, self.interval*2)):
+            images.close()
+            mode = "stopped"
+        if mode == "buffered" and not self.paused and not self.busy and not self.stale:
+            images.submit("sample")
+        kept = " ".join(f"{row['serial']} {row['tier']} {row['phase']} #{row['incident']}" for row in state["timeline"])
+        self.query_one("#images", Static).update(
+            f"Images {mode} {state['seconds_left']}s   PID {scope.pid}   Window {scope.wid}   Display {scope.display}   {prompt}\n"
+            f"Non-atomic   {kept or 'No retained stills'}   {state['metrics']}   {state['drops']}")
 
     def notice(self, text):
         self.query_one("#notice", Static).update(text)
@@ -119,11 +160,19 @@ class Dashboard(App):
             if self.paused:
                 return
             if current.status["session"] != self.current.status["session"]:
+                self.action_stop_images()
                 self.notice("Session changed. Previous evidence is no longer live.")
             elif self.stale:
                 self.notice("Reconnected. No previous control was retried.")
             self.current, self.view_name, self.stale = current, view, ""
+            if self.images and self.images.started and current.incident and self.images.mode != "manual":
+                try:
+                    await asyncio.to_thread(self.images.submit, "incident", current.incident)
+                except ERRORS:
+                    self.action_stop_images()
+                    self.notice("Still unavailable. Structured evidence retained.")
         except ERRORS as exc:
+            self.action_stop_images()
             self.stale = type(exc).__name__
             if control:
                 self.notice("Control or refresh unconfirmed. Inspect current state before retrying.")
@@ -182,6 +231,8 @@ class Dashboard(App):
     def action_pause(self):
         if self.client:
             self.paused = not self.paused
+            if self.paused and self.images and self.images.started:
+                self.action_stop_images()
             self.draw_health()
             self.poll()
 
@@ -200,7 +251,10 @@ class Dashboard(App):
         prompt = self.query_one(Input)
         prompt.placeholder = ("Profile: off, minimal, standard or trace. Enter applies."
                               if mode == "profile" else "Literal terms. Enter applies, empty clears.")
-        if mode == "revision":
+        if mode == "images" and self.images:
+            prompt.placeholder = ("pin ID or delete ID" if self.images.started else
+                f"Sensitive pixels. Type allow {self.images.mode} {self.images.scope.wid} for this window")
+        elif mode == "revision":
             prompt.placeholder = "Exact revision number. Enter selects and clears comparison."
         elif mode == "compare":
             prompt.placeholder = "Earlier revision number. Enter compares, empty clears."
@@ -217,7 +271,22 @@ class Dashboard(App):
         mode = self.prompt_mode
         self.action_dismiss_prompt()
         value = event.value.strip()
-        if mode == "filter":
+        if mode == "images" and self.images:
+            images = self.images
+            try:
+                if self.busy or self.paused or self.stale or images.closed:
+                    raise ValueError
+                if not images.started and value == f"allow {images.mode} {images.scope.wid}":
+                    images.start(self.current, consent=True)
+                    self.notice("Window permission will be checked on each attempt. x stops and discards stills.")
+                else:
+                    action, serial = value.split()
+                    if action not in ("pin","delete") or not images.submit(action,int(serial)):
+                        raise ValueError
+                    self.notice("Image operation queued. Check the timeline for confirmation.")
+            except ERRORS:
+                self.notice("Image command refused. Use a live snapshot and the exact prompt.")
+        elif mode == "filter":
             self.search = value
             self.draw_sample()
         elif mode in ("revision", "compare") and self.retained:
