@@ -217,40 +217,58 @@ out:
     return space_count;
 }
 
+static uint64_t space_manager_space_ref_id(CFDictionaryRef space)
+{
+    if (!space || CFGetTypeID(space) != CFDictionaryGetTypeID()) return 0;
+    CFNumberRef number = CFDictionaryGetValue(space, CFSTR("ManagedSpaceID"));
+    if (!number) number = CFDictionaryGetValue(space, CFSTR("id64"));
+    int64_t sid;
+    if (!number || CFGetTypeID(number) != CFNumberGetTypeID() || CFNumberIsFloatType(number) ||
+        !CFNumberGetValue(number, kCFNumberSInt64Type, &sid) || sid <= 0) return 0;
+    return (uint64_t)sid;
+}
+
+static uint64_t *display_spaces_matching_uuid(CFArrayRef displays, CFStringRef uuid, int *count)
+{
+    *count = 0;
+    if (!uuid || !displays || CFGetTypeID(displays) != CFArrayGetTypeID()) return NULL;
+    CFArrayRef spaces = NULL;
+    for (CFIndex i=0; i<CFArrayGetCount(displays); ++i) {
+        CFDictionaryRef entry = CFArrayGetValueAtIndex(displays,i);
+        if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) return NULL;
+        CFStringRef identifier = CFDictionaryGetValue(entry, CFSTR("Display Identifier"));
+        if (!identifier || CFGetTypeID(identifier) != CFStringGetTypeID()) return NULL;
+        if (!CFEqual(uuid,identifier)) continue;
+        if (spaces) return NULL;
+        spaces = CFDictionaryGetValue(entry,CFSTR("Spaces"));
+        if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID()) return NULL;
+    }
+    if (!spaces) return NULL;
+    CFIndex n = CFArrayGetCount(spaces);
+    if (!n || n > 4096) return NULL;
+    // Some callers concatenate consecutive temporary lists. A refused
+    // inventory must not leave a hole in the linear allocation.
+    uint64_t checked[n]; // bounded above by 32 KiB
+    for (CFIndex j=0; j<n; ++j) {
+        checked[j] = space_manager_space_ref_id(CFArrayGetValueAtIndex(spaces,j));
+        if (!checked[j]) return NULL;
+    }
+    uint64_t *list = ts_alloc_list(uint64_t,n);
+    memcpy(list,checked,sizeof checked);
+    *count = (int)n;
+    return list;
+}
+
 uint64_t *display_space_list(uint32_t did, int *count)
 {
-    uint64_t *space_list = NULL;
-
+    *count = 0;
     CFStringRef uuid = display_uuid(did);
-    if (!uuid) goto out;
-
+    if (!uuid) return NULL;
     struct diag_span diagnostic_span=diag_span_begin();
-    CFArrayRef display_spaces_ref = SLSCopyManagedDisplaySpaces(g_connection);
-    diag_span_end(diagnostic_span,DIAG_SLS_DISPLAY_SPACES,display_spaces_ref?0:-1);
-    if (!display_spaces_ref) goto err;
-
-    int display_spaces_count = CFArrayGetCount(display_spaces_ref);
-    for (int i = 0; i < display_spaces_count; ++i) {
-        CFDictionaryRef display_ref = CFArrayGetValueAtIndex(display_spaces_ref, i);
-        CFStringRef identifier = CFDictionaryGetValue(display_ref, CFSTR("Display Identifier"));
-        if (!CFEqual(uuid, identifier)) continue;
-
-        CFArrayRef spaces_ref = CFDictionaryGetValue(display_ref, CFSTR("Spaces"));
-        int spaces_count = CFArrayGetCount(spaces_ref);
-
-        space_list = ts_alloc_list(uint64_t, spaces_count);
-        *count = spaces_count;
-
-        for (int j = 0; j < spaces_count; ++j) {
-            CFDictionaryRef space_ref = CFArrayGetValueAtIndex(spaces_ref, j);
-            CFNumberRef sid_ref = CFDictionaryGetValue(space_ref, CFSTR("id64"));
-            CFNumberGetValue(sid_ref, CFNumberGetType(sid_ref), &space_list[j]);
-        }
-    }
-
-    CFRelease(display_spaces_ref);
-err:
+    CFArrayRef displays = SLSCopyManagedDisplaySpaces(g_connection);
+    diag_span_end(diagnostic_span,DIAG_SLS_DISPLAY_SPACES,displays?0:-1);
+    uint64_t *list = display_spaces_matching_uuid(displays,uuid,count);
+    if (displays) CFRelease(displays);
     CFRelease(uuid);
-out:
-    return space_list;
+    return list;
 }

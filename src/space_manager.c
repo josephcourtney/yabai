@@ -517,17 +517,6 @@ struct space_positions
     CFIndex display, destination_display;
 };
 
-static uint64_t space_manager_space_ref_id(CFDictionaryRef space)
-{
-    if (!space || CFGetTypeID(space) != CFDictionaryGetTypeID()) return 0;
-    CFNumberRef number = CFDictionaryGetValue(space, CFSTR("ManagedSpaceID"));
-    if (!number) number = CFDictionaryGetValue(space, CFSTR("id64"));
-    int64_t sid;
-    if (!number || CFGetTypeID(number) != CFNumberGetTypeID() || CFNumberIsFloatType(number) ||
-        !CFNumberGetValue(number, kCFNumberSInt64Type, &sid) || sid <= 0) return 0;
-    return (uint64_t)sid;
-}
-
 static struct space_positions space_manager_positions(uint64_t source, uint64_t destination, int ordinal)
 {
     struct space_positions result = {0};
@@ -1223,56 +1212,95 @@ bool space_manager_refresh_application_windows(struct space_manager *sm)
     return window_count != g_window_manager.window.count;
 }
 
-void space_manager_handle_display_add(struct space_manager *sm, uint32_t did)
+#include "misc/topology_identity.h"
+
+static bool space_uuid_valid(CFStringRef name)
 {
-    int space_count;
-    uint64_t *space_list = display_space_list(did, &space_count);
-    if (!space_list) return;
+    return name && CFGetTypeID(name) == CFStringGetTypeID() && CFStringGetLength(name) > 0;
+}
 
-    int list_count = 0;
-    struct view *view_list[sm->view.count];
-    CFStringRef uuid_list[sm->view.count];
+static bool space_uuid_equal(const void *a, const void *b)
+{
+    return CFEqual(a,b);
+}
 
-    table_for (struct view *view, sm->view, {
-        view_list[list_count] = view;
-        uuid_list[list_count] = view->uuid;
-        ++list_count;
+// Preflight every identity and label before detaching any key. Existing
+// buckets can be reused without allocating or invalidating view pointers.
+static bool space_manager_reconnect(struct space_manager *sm, const struct topology_identity *incoming,
+                                    unsigned count)
+{
+    struct topology_identity old[TOPOLOGY_LIMIT];
+    struct view *views[TOPOLOGY_LIMIT];
+    struct space_label *labels[TOPOLOGY_LIMIT];
+    struct bucket *moving[TOPOLOGY_LIMIT];
+    struct topology_plan plan;
+    unsigned n = 0;
+    table_for (struct view *v, sm->view, {
+        if (n >= TOPOLOGY_LIMIT || !space_uuid_valid(v->uuid) ||
+            table_find(&sm->view,&v->sid) != v) return false;
+        views[n] = v;
+        old[n].sid = v->sid;
+        old[n].uuid = v->uuid;
+        old[n].discardable = false;
+        ++n;
     })
-
-    for (int i = 0; i < space_count; ++i) {
-        uint64_t sid = space_list[i];
-        CFStringRef uuid = SLSSpaceCopyName(g_connection, sid);
-        if (!uuid) continue;
-
-        for (int j = 0; j < list_count; ++j) {
-            CFStringRef view_uuid = uuid_list[j];
-            if (!view_uuid) continue;
-
-            if (CFEqual(view_uuid, uuid)) {
-                struct view *view = view_list[j];
-
-                uuid_list[j] = NULL;
-                view_list[j] = NULL;
-
-                table_remove(&sm->view, &view->sid);
-                CFRelease(view->uuid);
-
-                struct space_label *label = space_manager_get_label_for_space(sm, view->sid);
-                if (label) label->sid = sid;
-
-                view->sid = sid;
-                view->uuid = CFRetain(uuid);
-
-                table_add(&sm->view, &sid, view);
-                break;
-            }
-        }
-
-        CFRelease(uuid);
+    if (n != (unsigned)sm->view.count || count > TOPOLOGY_LIMIT) return false;
+    for (unsigned i=0; i<count; ++i)
+        if (!space_uuid_valid(incoming[i].uuid)) return false;
+    if (topology_plan_reconnect(old,n,incoming,count,space_uuid_equal,&plan) != TOPOLOGY_OK)
+        return false;
+    for (unsigned i=0; i<plan.count; ++i) {
+        struct topology_move move = plan.moves[i];
+        uint64_t target = incoming[move.destination].sid;
+        if (move.placeholder != TOPOLOGY_NONE ||
+            (!table_find(&sm->view,&target) && space_manager_get_label_for_space(sm,target))) return false;
+        labels[i] = space_manager_get_label_for_space(sm,old[move.source].sid);
     }
+    for (unsigned i=0; i<plan.count; ++i) {
+        struct view *v = views[plan.moves[i].source];
+        struct bucket **link = table_get_bucket(&sm->view,&v->sid);
+        moving[i] = *link;
+        *link = moving[i]->next;
+    }
+    for (unsigned i=0; i<plan.count; ++i) {
+        struct topology_move move = plan.moves[i];
+        struct view *v = views[move.source];
+        v->sid = incoming[move.destination].sid;
+        if (labels[i]) labels[i]->sid = v->sid;
+        *(uint64_t *)moving[i]->key = v->sid;
+        struct bucket **link = table_get_bucket(&sm->view,&v->sid);
+        assert(!*link);
+        moving[i]->next = NULL;
+        *link = moving[i];
+        view_clear_flag(v,VIEW_IS_VALID);
+        view_set_flag(v,VIEW_IS_DIRTY);
+    }
+    return true;
+}
 
-    sm->current_space_id = space_manager_active_space();
-    sm->last_space_id = sm->current_space_id;
+bool space_manager_handle_display_add(struct space_manager *sm, uint32_t did)
+{
+    int count;
+    uint64_t *spaces = display_space_list(did,&count);
+    if (!spaces || count <= 0 || count > (int)TOPOLOGY_LIMIT) return false;
+    struct topology_identity incoming[TOPOLOGY_LIMIT] = {0};
+    bool ok = false;
+    for (int i=0; i<count; ++i) {
+        if (mission_control_space_known(spaces[i])) goto cleanup;
+        incoming[i].sid = spaces[i];
+        incoming[i].uuid = SLSSpaceCopyName(g_connection,spaces[i]);
+        if (!space_uuid_valid(incoming[i].uuid)) goto cleanup;
+    }
+    ok = space_manager_reconnect(sm,incoming,(unsigned)count);
+    if (ok) {
+        uint64_t active = space_manager_active_space();
+        uint32_t display = active ? space_display_id(active) : 0;
+        if (display && !mission_control_space_known(active) && display_space_id(display) == active)
+            sm->last_space_id = sm->current_space_id = active;
+    }
+cleanup:
+    for (int i=0; i<count; ++i) if (incoming[i].uuid) CFRelease(incoming[i].uuid);
+    return ok;
 }
 
 void space_manager_begin(struct space_manager *sm)

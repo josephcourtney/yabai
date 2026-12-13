@@ -45,6 +45,41 @@ int main(void)
     assert(window_manager_add_managed_window(wm, &c, &right));
     check_tree(true);
 
+    @autoreleasepool {
+        left.uuid = CFSTR("left");
+        right.uuid = CFSTR("right");
+        uint64_t first = left.sid, second = right.sid;
+        buf_push(sm->labels, ((struct space_label){first,"a"}));
+        buf_push(sm->labels, ((struct space_label){second,"b"}));
+        struct topology_identity swap[] = {{second,left.uuid,false},{first,right.uuid,false}};
+        struct topology_identity conflict[] = {{second,left.uuid,false},{first,left.uuid,false}};
+        struct topology_identity stale[] = {{first,CFSTR("new owner"),false}};
+        assert(!space_manager_reconnect(sm,conflict,2));
+        assert(!space_manager_reconnect(sm,stale,1));
+        assert(left.sid==first && right.sid==second && sm->labels[0].sid==first);
+        assert(space_manager_reconnect(sm,swap,2));
+        assert(table_find(&sm->view,&first)==&right && table_find(&sm->view,&second)==&left);
+        assert(sm->labels[0].sid==second && sm->labels[1].sid==first && sm->view.count==2);
+        assert(view_check_flag(&right,VIEW_IS_DIRTY) && !view_check_flag(&right,VIEW_IS_VALID));
+        assert(window_manager_find_managed_window(wm,&a)==&left);
+        check_tree(true);
+        struct topology_identity restore[] = {{first,left.uuid,false},{second,right.uuid,false}};
+        assert(space_manager_reconnect(sm,restore,2));
+        assert(left.sid==first && right.sid==second && sm->labels[0].sid==first);
+        buf_free(sm->labels);
+        sm->labels=NULL;
+        int count = -1;
+        NSArray *display = @[@{@"Display Identifier":@"D", @"Spaces":@[@{@"ManagedSpaceID":@(first)},@{@"id64":@2}]}];
+        uint64_t *list = display_spaces_matching_uuid((CFArrayRef)display,CFSTR("D"),&count);
+        assert(list && count==2 && list[0]==first && list[1]==2);
+        uint64_t used=g_temp_storage.used;
+        for (id bad in @[@{}, @"invalid", @{@"Display Identifier":@"D",@"Spaces":@[@{@"id64":@1},@{}]}]) {
+            assert(!display_spaces_matching_uuid((CFArrayRef)@[bad],CFSTR("D"),&count));
+            assert(!count && used==g_temp_storage.used);
+        }
+        assert(!display_spaces_matching_uuid((CFArrayRef)@[display[0],display[0]],CFSTR("D"),&count));
+    }
+
     left.insertion_point = b.id;
     view_find_window_node(&left, b.id)->insert_dir = STACK;
     assert(window_manager_warp_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);

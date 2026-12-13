@@ -2135,8 +2135,10 @@ static EVENT_HANDLER(DISPLAY_ADDED)
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
     uint32_t did = (uint32_t)(intptr_t) context;
     debug("%s: %d\n", __FUNCTION__, did);
-    space_manager_handle_display_add(&g_space_manager, did);
-    window_manager_handle_display_add_and_remove(&g_space_manager, &g_window_manager, did);
+    if (space_manager_handle_display_add(&g_space_manager, did))
+        window_manager_handle_display_add_and_remove(&g_space_manager, &g_window_manager, did);
+    else
+        debug("display reconnect: unknown or conflicting Space identities on display %u\n", did);
     event_signal_push(SIGNAL_DISPLAY_ADDED, context);
 }
 

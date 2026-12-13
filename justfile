@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery test-geometry test-native-tabs
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery test-geometry test-native-tabs test-topology
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -332,6 +332,9 @@ test-geometry: (_test-policy "layout_geometry layout_learning")
 
 # Group identity and deferred visibility classification.
 test-native-tabs: (_test-policy "native_tabs")
+
+# Space correspondence on display reconnect.
+test-topology: (_test-policy "topology_identity")
 
 _test-policy units:
     #!/usr/bin/env bash

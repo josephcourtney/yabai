@@ -9,6 +9,9 @@ import pytest
 @pytest.mark.skipif(sys.platform != "darwin", reason="requires CoreFoundation")
 def test_space_selectors(tmp_path):
     source = (Path(__file__).resolve().parents[1] / "src/space_manager.c").read_text()
+    display = (Path(__file__).resolve().parents[1] / "src/display.c").read_text()
+    number = display[display.index("static uint64_t space_manager_space_ref_id("):
+                     display.index("static uint64_t *display_spaces_matching_uuid(")]
     start = source.index("struct space_positions\n")
     end = source.index("uint64_t space_manager_active_space(void)", start)
     unit = tmp_path / "selectors.m"
@@ -31,7 +34,7 @@ static CFArrayRef SLSCopyManagedDisplaySpaces(int cid)
 }
 static uint32_t display_manager_cursor_display_id(void) { abort(); }
 static uint64_t display_space_id(uint32_t did) { (void)did; abort(); }
-""" + source[start:end] + """
+""" + number + source[start:end] + """
 int main(void)
 {
     @autoreleasepool {
