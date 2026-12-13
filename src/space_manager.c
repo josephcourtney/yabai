@@ -65,6 +65,48 @@ bool space_manager_query_spaces_for_display(FILE *rsp, uint32_t did, uint64_t fl
     return true;
 }
 
+static int space_manager_compare_query_id(const void *lhs, const void *rhs)
+{
+    uint64_t x = *(const uint64_t *)lhs, y = *(const uint64_t *)rhs;
+    return (x > y) - (x < y);
+}
+
+// Match the CG encounter order even if SLS supplies displays in another
+// order. ID-only queries need no view creation or window management.
+static unsigned space_manager_query_ids(const uint32_t *displays, unsigned count,
+                                        uint64_t *ids, uint64_t deadline)
+{
+    struct diag_span span = diag_span_begin();
+    CFArrayRef inventory = SLSCopyManagedDisplaySpaces(g_connection);
+    diag_span_end(span, DIAG_SLS_DISPLAY_SPACES, inventory ? 0 : -1);
+    if (!inventory) return 0;
+    unsigned used = 0;
+    if (CFGetTypeID(inventory) != CFArrayGetTypeID() || CFArrayGetCount(inventory) != count) goto fail;
+    for (unsigned i = 0; i < count; ++i) {
+        if (ipc_now_ms() >= deadline) goto fail;
+        CFStringRef uuid = display_uuid(displays[i]);
+        if (!uuid) goto fail;
+        int n = 0;
+        uint64_t *list = display_spaces_matching_uuid(inventory, uuid, &n);
+        CFRelease(uuid);
+        if (!list || n <= 0 || (unsigned)n > QUERY_IDS_MAX_SPACES - used) goto fail;
+        memcpy(ids + used, list, sizeof(*ids) * n);
+        used += n;
+    }
+    CFRelease(inventory);
+
+    // Duplicate IDs (including a repeated display UUID) make the inventory
+    // ambiguous. Sort a private copy, never the list being queried.
+    uint64_t *sorted = ts_alloc_list(uint64_t, used);
+    memcpy(sorted, ids, sizeof(*ids) * used);
+    qsort(sorted, used, sizeof(*sorted), space_manager_compare_query_id);
+    for (unsigned i = 1; i < used; ++i) if (sorted[i] == sorted[i-1]) return 0;
+    return used;
+fail:
+    CFRelease(inventory);
+    return 0;
+}
+
 bool space_manager_query_spaces_for_displays(FILE *rsp, uint64_t flags)
 {
     TIME_FUNCTION;

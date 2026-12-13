@@ -59,6 +59,48 @@ void window_manager_query_window_rules(FILE *rsp)
     fprintf(rsp, "]\n");
 }
 
+static struct query_ids *query_ids_capture(enum query_id_kind kind, uint64_t deadline)
+{
+    if ((kind != QUERY_IDS_WINDOWS && kind != QUERY_IDS_SPACES && kind != QUERY_IDS_DISPLAYS) ||
+        ipc_now_ms() >= deadline) return NULL;
+
+    uint32_t displays[QUERY_IDS_MAX_DISPLAYS + 1];
+    unsigned count = display_manager_query_ids(displays);
+    if (!count || ipc_now_ms() >= deadline) return NULL;
+    uint32_t *narrow = displays;
+    uint64_t *spaces = NULL;
+    if (kind != QUERY_IDS_DISPLAYS) {
+        // Scratch allocator exhaustion is fatal. Reserve headroom for the
+        // flat list, per-display lists (including one refused overflow),
+        // duplicate check, aligned window inventory and allocator padding.
+        size_t required = 4 * QUERY_IDS_MAX_SPACES * sizeof(uint64_t)
+                        + QUERY_IDS_MAX_WINDOWS * sizeof(uint32_t) + 16;
+        if (g_temp_storage.used + required > g_temp_storage.size) return NULL;
+        spaces = ts_alloc_list(uint64_t, QUERY_IDS_MAX_SPACES);
+        count = space_manager_query_ids(displays, count, spaces, deadline);
+        if (!count || ipc_now_ms() >= deadline) return NULL;
+    }
+    if (kind == QUERY_IDS_WINDOWS) {
+        bool complete;
+        int n;
+        narrow = space_read_windows(spaces, (int)count, 0, &n, true, &complete);
+        if (!complete || n < 0 || n > QUERY_IDS_MAX_WINDOWS || (n && !narrow) ||
+            ipc_now_ms() >= deadline) return NULL;
+        count = (unsigned)n;
+    }
+
+    struct query_ids *result = malloc(sizeof(*result) + count * sizeof(*result->values));
+    if (!result) return NULL;
+    result->kind = kind;
+    result->count = count;
+    for (unsigned i = 0; i < count; ++i) {
+        result->values[i] = kind == QUERY_IDS_SPACES ? spaces[i] : narrow[i];
+        if (!result->values[i]) { free(result); return NULL; }
+    }
+    if (ipc_now_ms() >= deadline) { free(result); return NULL; }
+    return result;
+}
+
 void window_manager_query_windows_for_spaces(FILE *rsp, uint64_t *space_list, int space_count, uint64_t flags)
 {
     TIME_FUNCTION;

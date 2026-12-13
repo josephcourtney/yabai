@@ -2,6 +2,29 @@ extern struct display_manager g_display_manager;
 extern struct window_manager g_window_manager;
 extern int g_connection;
 
+#include "misc/query_ids.h"
+
+static bool display_manager_read_active(uint32_t capacity, uint32_t *ids, uint32_t *count)
+{
+    struct diag_span span = diag_span_begin();
+    CGError status = CGGetActiveDisplayList(capacity, ids, count);
+    diag_span_end(span, DIAG_CG_DISPLAYS, status);
+    return status == kCGErrorSuccess;
+}
+
+static unsigned display_manager_query_ids(uint32_t *ids)
+{
+    // One spare slot detects truncation without a count/read race.
+    uint32_t count = 0;
+    if (!display_manager_read_active(QUERY_IDS_MAX_DISPLAYS + 1, ids, &count) ||
+        !count || count > QUERY_IDS_MAX_DISPLAYS) return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!ids[i]) return 0;
+        for (unsigned j = 0; j < i; ++j) if (ids[j] == ids[i]) return 0;
+    }
+    return count;
+}
+
 bool display_manager_query_displays(FILE *rsp, uint64_t flags)
 {
     TIME_FUNCTION;
@@ -390,20 +413,16 @@ bool display_manager_display_is_animating(uint32_t did)
 
 int display_manager_active_display_count(void)
 {
-    uint32_t count;
-    struct diag_span s=diag_span_begin();
-    CGError status=CGGetActiveDisplayList(0, NULL, &count);
-    diag_span_end(s,DIAG_CG_DISPLAYS,status);
-    return (int)count;
+    uint32_t count = 0;
+    return display_manager_read_active(0, NULL, &count) ? (int)count : 0;
 }
 
 uint32_t *display_manager_active_display_list(int *count)
 {
     int display_count = display_manager_active_display_count();
     uint32_t *result = ts_alloc_list(uint32_t, display_count);
-    struct diag_span s=diag_span_begin();
-    CGError status=CGGetActiveDisplayList(display_count, result, (uint32_t*)count);
-    diag_span_end(s,DIAG_CG_DISPLAYS,status);
+    uint32_t used = 0;
+    *count = display_count && display_manager_read_active(display_count, result, &used) ? (int)used : 0;
     return result;
 }
 

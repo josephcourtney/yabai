@@ -19,9 +19,12 @@ void CFRelease(const void *p)
 {
     assert(p && --refs[(const int *)p - objects] == 0);
 }
-#define SLSCopyManagedDisplayForSpace(...) NULL
-#define CFUUIDCreateFromString(...) NULL
-#define CGDisplayGetDisplayIDFromUUID(...) 0
+#define SLSCopyManagedDisplayForSpace(...) acquire(1)
+#define CFUUIDCreateFromString(...) acquire(2)
+#define CGDisplayGetDisplayIDFromUUID(uuid) (assert(uuid),42)
+#define CFGetTypeID(value) (fail==5 ? 0 : ((value)==objects+1 ? 1 : 2))
+#define CFStringGetTypeID() 1
+#define CFArrayGetTypeID() 2
 #define SLSSpaceGetType(...) 0
 #define display_space_id(...) 0
 #define cfarray_of_cfnumbers(...) acquire(1)
@@ -42,6 +45,7 @@ void CFRelease(const void *p)
 struct diag_span {int value;};
 #define diag_span_begin() ((struct diag_span){0})
 #define diag_span_end(...) ((void)diagnostic_span)
+uint32_t space_display_id(uint64_t sid);
 #include "../../src/space.c"
 
 static void check(int failure,int count,int delivered,bool expected)
@@ -58,6 +62,14 @@ static void check(int failure,int count,int delivered,bool expected)
 int main(void)
 {
     for(int i=1;i<=4;++i) check(i,2,2,false);
+    check(5,2,2,false);
+    for (int error=0;error<3;++error) {
+        fail=error;
+        assert(space_display_id(123)==(error ? 0 : 42));
+        assert(!refs[1] && !refs[2]);
+    }
+    fail=5;
+    assert(!space_display_id(123) && !refs[1] && !refs[2]);
     check(0,0,0,true);
     check(0,2,2,true);
     check(0,2,1,false);

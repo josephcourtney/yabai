@@ -3730,19 +3730,26 @@ static uint64_t message_timing_ns(void)
     return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
 }
 
-static bool message_timing_allowed(const char *body, size_t size)
+#include "misc/query_ids.h"
+
+static bool message_id_query(const char *body, size_t size, enum query_id_kind *kind)
 {
     static const char displays[] = "query\0--displays\0id\0";
     static const char spaces[] = "query\0--spaces\0id\0";
     static const char windows[] = "query\0--windows\0id\0";
-    return (size == sizeof displays && !memcmp(body, displays, size)) ||
-           (size == sizeof spaces && !memcmp(body, spaces, size)) ||
-           (size == sizeof windows && !memcmp(body, windows, size));
+    if (size == sizeof displays && !memcmp(body, displays, size)) *kind = QUERY_IDS_DISPLAYS;
+    else if (size == sizeof spaces && !memcmp(body, spaces, size)) *kind = QUERY_IDS_SPACES;
+    else if (size == sizeof windows && !memcmp(body, windows, size)) *kind = QUERY_IDS_WINDOWS;
+    else return false;
+    return true;
 }
 
 static unsigned message_outstanding;
 struct message_request {
     unsigned references;
+    bool id_query;
+    enum query_id_kind kind;
+    struct query_ids *ids;
     struct diag_status *status;
     struct diag_snapshot *snapshot;
     struct diag_history_reply *history;
@@ -3796,6 +3803,7 @@ static void message_request_release(struct message_request *r)
 {
     if (__atomic_sub_fetch(&r->references, 1, __ATOMIC_ACQ_REL)) return;
     if (r->completed) dispatch_release(r->completed);
+    free(r->ids);
     free(r->snapshot);
     free(r->status);
     free(r->history);
@@ -3816,7 +3824,10 @@ static void message_format_reply(struct message_request *r)
 {
     FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
     if (!rsp) { r->failure = FAILURE_MESSAGE "reply allocation failed\n"; return; }
-    if (r->status) diag_status_write(rsp,r->status);
+    if (r->id_query) {
+        if (!query_ids_serialize(rsp,r->ids,r->deadline))
+            r->failure = FAILURE_MESSAGE "ID query reply unavailable\n";
+    } else if (r->status) diag_status_write(rsp,r->status);
     else if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
     else if (r->history) diag_history_write(rsp, r->history);
     else if (r->report) diag_report_write(rsp,r->report);
@@ -3840,6 +3851,9 @@ void message_request_execute(void *context)
     if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else if (r->id_query) {
+        r->ids = query_ids_capture(r->kind,r->deadline);
+        if (!r->ids) r->failure = FAILURE_MESSAGE "ID query inventory unavailable or incomplete\n";
     } else if (r->status) {
         diag_own_request = true;
         diag_status_capture(r->status);
@@ -3888,10 +3902,12 @@ static void message_serve(int fd)
     bool framed = timed || ((size_t)n >= sizeof(IPC_V2_TOKEN) &&
                !memcmp(body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)));
     size_t prefix = timed ? sizeof(IPC_TIMING_TOKEN) : framed ? sizeof(IPC_V2_TOKEN) : 0;
+    enum query_id_kind kind = QUERY_IDS_WINDOWS;
+    bool id_query = message_id_query(body + prefix,(size_t)n - prefix,&kind);
     if (framed) {
         char extra;
         if (!ipc_legacy_frame_valid(body + prefix, (size_t)n - prefix) ||
-            (timed && !message_timing_allowed(body + prefix, (size_t)n - prefix)) ||
+            (timed && !id_query) ||
             ipc_recv(fd, &extra, 1, deadline) != 0) {
             message_send_failure(fd, FAILURE_MESSAGE "malformed framed request\n", true);
             free(body); return;
@@ -3903,6 +3919,8 @@ static void message_serve(int fd)
         free(body);
         return;
     }
+    r->id_query = id_query;
+    r->kind = kind;
     r->body = body;
     r->timed = timed;
     r->framed = framed;
@@ -3968,7 +3986,7 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
         goto done;
     }
-    if ((r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
+    if ((r->id_query || r->status || r->snapshot || r->history || r->report) && !r->failure) message_format_reply(r);
     if (ipc_now_ms() >= r->deadline) {
         message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
     } else if (r->failure) {

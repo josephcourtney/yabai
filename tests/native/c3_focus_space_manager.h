@@ -1,7 +1,7 @@
 static int gestures, assignments, warps;
 static uint64_t membership = 3;
 static bool animating, allocation_failed, assignment_failed, sa_ok = true, normal_level = true;
-static CFArrayRef inventory(void)
+static CFArrayRef fixture_display_inventory(void)
 {
     return CFRetain((CFArrayRef)@[@{@"Spaces": @[@{@"id64": @1}, @{@"id64": @2}, @{@"id64": @3}]},
                                   @{@"Spaces": @[@{@"id64": @4}]}]);
@@ -13,7 +13,7 @@ static bool sa_focus(uint64_t sid)
     return sa_ok;
 }
 
-#define SLSCopyManagedDisplaySpaces(cid) inventory()
+#define SLSCopyManagedDisplaySpaces(cid) fixture_display_inventory()
 #define display_manager_display_is_animating(did) animating
 #define display_manager_active_display_id() 1
 #define display_manager_cursor_display_id() 2

@@ -5,11 +5,12 @@ inline uint32_t space_display_id(uint64_t sid)
     CFStringRef uuid_string = SLSCopyManagedDisplayForSpace(g_connection, sid);
     if (!uuid_string) return 0;
 
-    CFUUIDRef uuid = CFUUIDCreateFromString(NULL, uuid_string);
-    uint32_t id = CGDisplayGetDisplayIDFromUUID(uuid);
-
-    CFRelease(uuid);
+    CFUUIDRef uuid = CFGetTypeID(uuid_string)==CFStringGetTypeID() ?
+        CFUUIDCreateFromString(NULL,uuid_string) : NULL;
     CFRelease(uuid_string);
+    if (!uuid) return 0;
+    uint32_t id = CGDisplayGetDisplayIDFromUUID(uuid);
+    CFRelease(uuid);
 
     return id;
 }
@@ -31,6 +32,7 @@ static uint32_t *space_read_windows(uint64_t *space_list, int space_count, int c
     diag_span_end(diagnostic_span,DIAG_SLS_WINDOW_LIST,window_list_ref?0:-1);
     if (!window_list_ref) goto err;
 
+    if (CFGetTypeID(window_list_ref)!=CFArrayGetTypeID()) goto out;
     CFIndex capacity = CFArrayGetCount(window_list_ref);
     if (!capacity) { *complete = true; goto out; }
     if (capacity < 0 || capacity > 65536) goto out;
