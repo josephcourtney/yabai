@@ -334,6 +334,8 @@ test-geometry:
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     for flags in '-O2' '-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all'; do
-        clang -std=c11 -Wall -Wextra -Werror $flags tests/portable/layout_geometry.c -lm -o "$tmp/geometry"
-        python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/geometry"
+        for unit in layout_geometry layout_learning; do
+            clang -std=c11 -Wall -Wextra -Werror $flags "tests/portable/$unit.c" -lm -o "$tmp/geometry"
+            python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/geometry"
+        done
     done
