@@ -1,5 +1,7 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
+[Tart qualification](docs/tart-qualification-2026-12-13.md) records the 9cb25b22 guest build and the first G1 mismatch on 26B123. The ABI remains inconclusive. Subsequent G2 and FQ corrections require fresh combined qualification.
+
 [December 13 development evidence and decision coverage](docs/integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.

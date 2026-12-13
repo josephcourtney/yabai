@@ -1,0 +1,30 @@
+# Tart qualification · December 13
+
+Development branch `feature/r1-registration-recovery-20261211`. This follows the [host checkpoint](integration-2026-12-13.md) and [operator procedure](operator-session-2026-12-13.md). No production daemon, personal hook, SIP, Dock or permission changes. No screenshots. Results apply only to their listed inputs.
+
+## Environment and negative controls
+
+A stacked clone on the external volume did not reach agent readiness within 24 minutes. It was stopped. The private SSD copy of the same Cirrus Labs Golden Gate base (OCI digest `4859ea9483a1f6e377301f23a5243798044266a373fc36635e9dcd045e09292f`) booted with a fresh MAC address. The guest runs arm64 macOS 27.2 build 26B123 with two vCPUs and 4 GiB RAM. The test login owns the console. Source and offline dependencies entered through a read-only share. The test environment uses Python 3.13.18, uv offline, private output and umask 077.
+
+* a1e2efbe host-signed files passed guest signature checks and the daemon trust probe. Suite verification refused untracked Python bytecode. Host and guest OS builds also differ. No interactive run used these files. The guest local suite had 1,245 passes and four optional skips. The dashboard suite had 482 passes. Both failed the same directory refusal control.
+* [B08](c1-embedded-build.md) at 4c07f16c corrected duplicate build producers and partial publication. The guest local suite now had 1,256 passes, four skips and the same failure. A requested 0755 directory under umask 077 was actually private. Under 022 the negative control passed. At 9cb25b22 the fixture explicitly sets and verifies the public mode. Both masks passed the focused control. The production validator is unchanged.
+* Further guest runs disable Python bytecode writes to keep the checkout clean. The guest lacks a development signing identity. Guest builds use local ad hoc signatures. No signing keys were transferred. This cannot qualify installed identity, host performance, host permission continuity or scripting addition compatibility.
+* The stock [Zen 1.24.3b release](https://github.com/zen-browser/desktop/releases/tag/1.24.3b) DMG matched SHA-256 `86f6a01e786095d7661c68357396a00cd3e169d6ae5e176245077bb701af8b65`. Strict verification on the mounted image reported Finder metadata on ChannelPrefs.framework. A private copy excluding resource forks and extended attributes passed deep strict signature verification. The image was ejected. No personal app configuration or profile was copied.
+
+## Gate A and G1 · 9cb25b22cd0e9346729a2877ea6bc79d9ed35afa
+
+Guest `just test-local` passed with 1,257 Python passes, four optional skips, 56 native passes, portable controls and sanitizers. The separate Textual diagnostic run passed all 483. The arm64 yabai-v7.1.25 build and helper logs contained no warnings. All five ad hoc signatures and suite provenance verified. Preflight reported trusted candidate, no running daemon, Scroot or borders and zero recent invalid-window messages. The driver reported AX trust and event posting available. No consent settings were changed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| yabai | c087b3a64001fbfff5689b5835176621cba24bce85c88a29e212e6300572d3b0 |
+| diagnostic-observer | 79ad9c7b2b48f3b0c4205935aeaf41802c7a9bbba3e44fcf6b1fcec580c00fa4 |
+| qualification-ui-driver | ad0bc9878adf4a7df774c2ca935a222fd5742171a789e348837ef35c9c372334 |
+| qualification-capture | e640471938de9d08a55d8d72bf1060b0910d78d5b4d43de4912eb11106ed3f03 |
+| float-fixture | 7300e6142122af12de0d7a10e6b6eca0e8c79f869ab7ec711f79d2496089ecf3 |
+
+The [G1 supervisor](g1-probe.md) resolved the dependencies and stopped on the first unshown control. The 521 × 369 frame reported all four limits as zero despite explicit 201 × 143 and 813 × 541 bounds. Helper SHA-256 `9c98702e9bd18b66100fb5de5ecd81d45795a0bb567c2afeee4d9c7946fa4e20`, fixture exit 1, ABI inconclusive. The supervisor retained the observation and refused acceptance. No second or fixed control ran. Investigate publication timing and visibility independently before another attempt. No production use of these limits.
+
+## Separate guest regression copies
+
+The exact checkout remained unchanged. [G2](g2-geometry.md) failed the new one-point drag assertion before cbab5892 and passed optimized and sanitized geometry afterward. Three [FQ](window-management-recovery-2026-12-10.md) clock controls failed before 2cc5f97 and all 27 runner tests passed after. Neither change is included in the Gate A identity above.

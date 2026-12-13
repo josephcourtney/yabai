@@ -1,5 +1,7 @@
 # Upstream integration decision ledger — 2026-12-01
 
+[Tart qualification](tart-qualification-2026-12-13.md) records the 9cb25b22 guest build and the first G1 mismatch on 26B123. The ABI remains inconclusive. Subsequent G2 and FQ corrections require fresh combined qualification.
+
 [December 13 development evidence and decision coverage](integration-2026-12-13.md#decision-coverage-at-a1e2efbe) records signed a1e2efbe. R checks every tile before preview release. O02 is opt-in. O8 preserves visibility decisions and recording gaps. N and G2 remain offline. Tart is the isolated test target. Native gates, Q1 latency and promotion remain open.
 
 [December 12 implementation checkpoint](k1-k2-qualification.md) updates the overlapping tree, tap and registration work. Historical decisions and performance evidence remain in force.
