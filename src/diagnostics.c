@@ -3,8 +3,8 @@
 #define DIAG_NODE_CAP 512
 #define DIAG_VIEW_CAP 128
 struct diag_window_row { uint32_t id; uint64_t generation,sid,application_generation; int pid; unsigned flags,creation_path,admission_cause,float_origin,float_reasons,float_initial_reasons; uint64_t float_changed_ns,float_revision; bool eligible,live_request,observer_async; CGRect frame,requested; CGSize minimum; struct window_layout_effect effect; };
-struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
-struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
+struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; int insert_dir; uint32_t feedback_id; };
+struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; uint32_t insertion_point; };
 struct diag_snapshot {
     char session[sizeof diag_session];
     uint64_t revision,epoch,ns,sequence;
@@ -28,7 +28,8 @@ static int diag_capture_node(struct diag_snapshot *s,const struct window_node *n
     int idx=(int)s->nodes++;
     diag_seen[idx]=n;
     struct diag_node_row *r=&s->n[idx];
-    *r=(struct diag_node_row){.sid=sid,.parent=parent_index,.left=-1,.right=-1,.zoom=-1,.count=n->window_count,.ratio=n->ratio,.area=n->area};
+    *r=(struct diag_node_row){.sid=sid,.parent=parent_index,.left=-1,.right=-1,.zoom=-1,.count=n->window_count,.ratio=n->ratio,.area=n->area,
+        .insert_dir=n->insert_dir,.feedback_id=n->feedback_window.id};
     if (n->parent!=parent || (!!n->left != !!n->right) ||
         n->window_count<0 || n->window_count>NODE_MAX_WINDOW_COUNT ||
         ((n->left||n->right) && n->window_count!=0)) ++s->violations;
@@ -94,7 +95,8 @@ static void diag_capture(struct diag_snapshot *s)
         live_views[s->views] = v;
         struct diag_view_row *row=&s->v[s->views++];
         *row=((struct diag_view_row){.sid=v->sid,.layout=v->layout,.root=-1,.flags=v->flags,
-            .padding={v->top_padding,v->right_padding,v->bottom_padding,v->left_padding},.gap=v->window_gap});
+            .padding={v->top_padding,v->right_padding,v->bottom_padding,v->left_padding},.gap=v->window_gap,
+            .insertion_point=v->insertion_point});
         if(v->root) row->root=diag_capture_node(s,v->root,NULL,-1,v->sid,0);
     })
     table_for (struct window *w,g_window_manager.window,{
@@ -258,7 +260,7 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
     fputs("],\"views\":[",rsp);
     for(unsigned i=0;i<s->views;++i) {
         const struct diag_view_row *v=&s->v[i];
-        fprintf(rsp,"%s{\"sid\":%llu,\"layout\":%d,\"root\":%d,\"flags\":%llu,\"padding\":[%d,%d,%d,%d],\"gap\":%d}",i?",":"",(unsigned long long)v->sid,v->layout,v->root,(unsigned long long)v->flags,v->padding[0],v->padding[1],v->padding[2],v->padding[3],v->gap);
+        fprintf(rsp,"%s{\"sid\":%llu,\"layout\":%d,\"root\":%d,\"flags\":%llu,\"padding\":[%d,%d,%d,%d],\"gap\":%d,\"insertion_point\":%u}",i?",":"",(unsigned long long)v->sid,v->layout,v->root,(unsigned long long)v->flags,v->padding[0],v->padding[1],v->padding[2],v->padding[3],v->gap,v->insertion_point);
     }
     fputs("],\"nodes\":[",rsp);
     for(unsigned i=0;i<s->nodes;++i) {
@@ -267,7 +269,7 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
         if(isfinite(n->ratio)) fprintf(rsp,"%.6f",n->ratio); else fputs("null",rsp);
         fprintf(rsp,",\"zoom\":%d,\"raw_area\":",n->zoom);
         diag_print_frame(rsp,CGRectMake(n->area.x,n->area.y,n->area.w,n->area.h));
-        fputs(",\"windows\":[",rsp);
+        fprintf(rsp,",\"insert_dir\":%d,\"feedback_id\":%u,\"windows\":[",n->insert_dir,n->feedback_id);
         for(int j=0;j<n->count&&j<NODE_MAX_WINDOW_COUNT;++j) fprintf(rsp,"%s%u",j?",":"",n->ids[j]);
         fputs("]}",rsp);
     }

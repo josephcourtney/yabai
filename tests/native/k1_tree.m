@@ -120,10 +120,40 @@ int main(void)
     }
 
     left.insertion_point = b.id;
-    view_find_window_node(&left, b.id)->insert_dir = STACK;
+    struct window_node *marked = view_find_window_node(&left, b.id);
+    marked->insert_dir = STACK;
+    // Snapshot must only copy this synthetic ID. Never release it via SLS.
+    marked->feedback_window.id = UINT32_MAX;
+    check_tree(true);
+    marked->feedback_window.id = 0;
+    char *payload = NULL;
+    size_t length = 0;
+    FILE *stream = open_memstream(&payload, &length);
+    assert(stream);
+    diag_print_snapshot(stream, &diag_snapshot);
+    assert(!fclose(stream));
+    NSDictionary *captured = [NSJSONSerialization JSONObjectWithData:
+        [NSData dataWithBytes:payload length:length] options:0 error:NULL];
+    free(payload);
+    unsigned points = 0, markers = 0;
+    for (NSDictionary *view in captured[@"views"]) {
+        assert(view[@"insertion_point"]);
+        if ([view[@"insertion_point"] unsignedIntValue] == b.id) ++points;
+    }
+    for (NSDictionary *node in captured[@"nodes"]) {
+        assert(node[@"insert_dir"] && node[@"feedback_id"]);
+        if ([node[@"feedback_id"] unsignedIntValue] != UINT32_MAX) continue;
+        assert([node[@"insert_dir"] intValue] == STACK);
+        assert([node[@"windows"] isEqual:@[@(b.id)]]);
+        ++markers;
+    }
+    assert(points == 1 && markers == 1);
     assert(window_manager_warp_window(sm, wm, &a, &b) == WINDOW_OP_ERROR_SUCCESS);
     assert(left.insertion_point == 0 && left.root->window_count == 2);
     check_tree(true);
+    for (unsigned i=0; i<diag_snapshot.views; ++i) assert(!diag_snapshot.v[i].insertion_point);
+    for (unsigned i=0; i<diag_snapshot.nodes; ++i)
+        assert(!diag_snapshot.n[i].feedback_id && !diag_snapshot.n[i].insert_dir);
     uint32_t list[] = {a.id,b.id};
     window_manager_check_for_windows_on_space(wm, &left, list, 2);
     assert(window_node_is_leaf(left.root) && left.root->window_count == 2);
