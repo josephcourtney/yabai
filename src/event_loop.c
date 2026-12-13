@@ -580,6 +580,9 @@ static uint64_t admission_configured_space(enum admission_cause cause)
     return 0;
 }
 
+static struct view *admission_insert(struct window *window, uint64_t sid, uint32_t insertion_point,
+                                     bool batch, bool recovered);
+
 static struct view *admission_place(struct window *window, uint64_t configured_sid,
                                     uint32_t insertion_point, bool batch)
 {
@@ -589,6 +592,12 @@ static struct view *admission_place(struct window *window, uint64_t configured_s
     bool recovered = !admission_is_creation(window->admission_cause);
     uint64_t sid = recovered ? window_single_space(window->id) :
         g_window_manager.window_origin_mode == WINDOW_ORIGIN_DEFAULT ? window_space(window->id) : configured_sid;
+    return admission_insert(window, sid, insertion_point, batch, recovered);
+}
+
+static struct view *admission_insert(struct window *window, uint64_t sid, uint32_t insertion_point,
+                                     bool batch, bool recovered)
+{
     if (!sid) {
         debug("admission: no confirmed Space for window %u\n", window->id);
         return NULL;
