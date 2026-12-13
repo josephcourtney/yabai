@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records signed 9c463c0f. C2 now formats queued window, display and Space queries and exact rule and signal lists on connection workers. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
+[December 13 development evidence](docs/integration-2026-12-13.md) records signed aa05dca9. K2 retains unresolved startup and recycled identity hints. C2 hands queued queries to connection workers for formatting. Optional GQ5 measurement and comparison are available. A dashboard timeout did not recur in isolation. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  

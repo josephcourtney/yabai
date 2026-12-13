@@ -252,3 +252,21 @@ e3cc4cb1196a6ad614e1002f74448ca987d383dda88665678984ae9c123811d8  bin/FloatQuali
 ```
 
 Preflight confirmed the build and Accessibility trust, no Scroot or borders and zero preceding invalid-window messages over 30 seconds. It refused isolation because PID 25784 still used the separate yabai-r1-qual checkout. Logs in /private/tmp/yabai-gate.vJKFgG. No candidate daemon, input, screenshot or deployment. The [operator prerequisites](operator-session-2026-12-13.md) above still apply. Measure full-query latency, owner OS calls, partial-read frequency, compatibility and memory under concurrent traffic. Earlier Q1 failures remain unresolved. Rebuild on the selected revision before any qualification.
+
+## Signed checkout aa05dca9155ddde883f0d18db33148622f7c8282
+
+964fbb7d and fae521a4 add opt-in [GQ5 UI measurement and offline screening](gq4-images.md#gq5-console-measurements). 92f9eed3 adds [K2 registration identity checks](k2-disabled.md#reused-ids-during-delayed-activation-after-fae521a). The clean intermediate run passed 1,096 Python cases, four optional skips, all 56 native cases, portable and IPC sanitizer checks and the 342-case Textual run. No intermediate signing or live run. aa05dca9 extends startup activation coverage and checks the age of prepared identities after slow owner reads.
+
+On clean arm64 macOS 27.0.1 build 26A434, `just test-local` passed 1,105 Python cases, four optional skips, 56 native cases and portable checks. Separate IPC ASan/UBSan and TSan passed. The concurrent dashboard run failed waiting for the second private review page after successful export and refusal of a reused code. 341 passed and one failed. No evidence identifies the cause. A follow-up with identical limits completed 50/50 synthetic trials and 100 page writes, with median write time 0.71 ms and maximum 299.04 ms. The standalone Textual rerun passed 342/342 including the skipped pilots. Retain the timeout as an unresolved reliability observation.
+
+The checkout-only signed yabai-v7.1.25 suite verified.
+
+```text
+7c08064a253fcd49ee3cd584c098b9b2ad2e023d8efbbbb6214601689495a7a8  bin/yabai
+90aa665b27b59b417fe8209c18382fbeba7d0420654b2d41ab0fa187a3a5f6b8  bin/diagnostic-observer
+33c124c2f528f95a8b3f2932981b0ad89d912bb5cb74c1fcc0c286c105b707ab  bin/qualification-ui-driver
+79434999b6bc6f9c0c423ec88267b328352554377023b5b4f14213063c67d57b  bin/qualification-capture
+d244b595448c007cb035d2039f4eeb5f48aa137d9859cc63f06db32549ffa9a1  bin/FloatQualification.app/Contents/MacOS/float-fixture
+```
+
+Preflight verified provenance and Accessibility trust, no matching Scroot or borders, and zero preceding invalid-window messages over 30 seconds. Existing PID 25784 on the separate yabai-r1-qual checkout prevented isolation. Temporary logs in /private/tmp/yabai-gate.mwd7Wr. No live management or visual evidence. No change to the earlier Q1 failure, phase dependencies or promotion eligibility. Repeat the clean gate in an isolated session, including the [operator plan](operator-session-2026-12-13.md) and the new delayed activation controls.

@@ -1,6 +1,6 @@
 # Upstream integration decision update — 2026-12-12
 
-[December 13 development evidence](integration-2026-12-13.md) records signed 9c463c0f. C2 now formats queued window, display and Space queries and exact rule and signal lists on connection workers. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
+[December 13 development evidence](integration-2026-12-13.md) records signed aa05dca9. K2 retains unresolved startup and recycled identity hints. C2 hands queued queries to connection workers for formatting. Optional GQ5 measurement and comparison are available. A dashboard timeout did not recur in isolation. Preflight refused the separate daemon. Owner observation cost, Q1 latency and native acceptance remain open. G1 remains symbols-only and N/G2 remain offline.
 
 Companion to the [December 1 decision ledger](upstream-integration-decisions-2026-12-01.md) and [active plan](../PLAN.md). Preserve historical decisions and evidence. This update supersedes the earlier **implementation status and ordering**, not unchanged architectural decisions. Source presence, portable testing, native build, runtime witness, comparative performance and promotion are separate states. No source or native testing was performed by this review.
 
