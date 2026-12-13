@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery test-geometry
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -326,3 +326,14 @@ test-registration-recovery:
 # Real non-Zen two-window missed-creation scenario, using the same guarded fixture.
 qualify-registration space_index space_id display_id output *options:
     python3 scripts/qualify_float_recovery.py --registration-only --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}
+
+# Pure split feasibility and exhaustive reference comparisons.
+test-geometry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    for flags in '-O2' '-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all'; do
+        clang -std=c11 -Wall -Wextra -Werror $flags tests/portable/layout_geometry.c -lm -o "$tmp/geometry"
+        python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/geometry"
+    done
