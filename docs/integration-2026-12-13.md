@@ -87,3 +87,13 @@ Clean checkout on macOS 27.0.1 arm64 (26A434). The full local gate passed 637 Py
 Preflight verified the stamp and nonprompting Accessibility trust, found no Scroot or borders and refused existing PID 25784. The WindowServer log query timed out. Its error count is unknown. No daemon launch or live qualification. Original performance failures remain. The [operator prerequisites](operator-session-2026-12-13.md) still apply.
 
 A subsequent sustained owner test reproduced [unbounded temporary retention](c1-dispatch.md) at this build's source. The correction requires new combined gates.
+
+## Combined candidate 82defdc7dff311aa22246c2a934ef3690b58b678
+
+- 43993ca6 bounds [owner pool lifetime](c1-dispatch.md). 58fe07df adds a [private bind and legacy socket link](c2-runtime-endpoint.md). 977edfeb rejects [unavailable or malformed query values](c1-query-observation.md).
+- 1fb76b2c adds [N2 lifecycle controls](n2-lifecycle.md) with synthetic bindings. No runtime grouping.
+- 692aa093 restricts [management bootstrap](c3-startup-audit.md) to standalone literal invocations. 7f02a197 bounds [ordering probes and stale geometry writes](r0-resize.md). 82defdc7 protects [newer tree owners](c3-topology.md) during ordinary validation.
+
+With clean inputs on macOS 27.0.1 arm64 (26A434), the local gate passed 680 Python cases, 56 native tests and all portable checks. Two optional dashboard cases skipped. The separate Textual-enabled diagnostic suite passed 201 cases including the pilots. IPC lifetime passed ASan/UBSan and TSan. Apple Development yabai-v7.1.25 SHA-256 `8388beea2aad15ee825256d75c878c28a9a598047d0e3ad76aafcb2441a28edc`, observer `9f371ab66e4c745da51a67765b6c740df5ea132b9e3e44702f71f7bee8289c3c`. The two embedded source hashes match f085db2 above. Temporary logs in /private/tmp/yabai-gate.Rt6Gtm.
+
+The candidate passed provenance and nonprompting Accessibility checks. No Scroot or borders process. Existing PID 25784 prevented isolation. Preflight counted ten invalid-window messages in the preceding 30 seconds before any candidate daemon launch. No attribution is established. No live session, performance rerun or promotion. Use the [controlled procedure](operator-session-2026-12-13.md) on a fresh exact build. All Q gates retain their prior status.
