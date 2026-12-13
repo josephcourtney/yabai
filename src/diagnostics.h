@@ -34,6 +34,7 @@ static inline uint64_t diag_now(void) { return diag_clock(CLOCK_MONOTONIC); }
 static inline uint64_t diag_elapsed(uint64_t a,uint64_t b) { return a && b>=a ? b-a : 0; }
 static void diag_record(unsigned kind,unsigned code,uint64_t wall,uint64_t cpu,uint64_t wait,unsigned depth,int result)
 {
+    if (diag_level() == DIAG_OFF) return;
     struct diag_record row={.ns=diag_now(),.revision=diag_revision,.wall_ns=wall,.cpu_ns=cpu,
         .wait_ns=wait,.kind=kind,.code=code,.depth=depth,.result=result};
     row=diag_ring_append(&diag_history,row);
@@ -61,6 +62,10 @@ static inline void diag_span_end(struct diag_span s,unsigned code,int result)
     if (s.wall) diag_record(DIAG_API,code,diag_elapsed(s.wall,diag_now()),
         diag_elapsed(s.cpu,diag_clock(CLOCK_THREAD_CPUTIME_ID)),0,0,result);
 }
+struct diag_snapshot;
+static struct diag_snapshot *diag_snapshot_allocate(void);
+static void diag_capture(struct diag_snapshot *s);
+static void diag_snapshot_write(FILE *rsp, const struct diag_snapshot *s);
 static void diag_command(FILE *rsp,char *message);
 static void diag_periodic(void);
 static void diag_trigger(unsigned type);

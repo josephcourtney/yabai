@@ -3663,8 +3663,8 @@ void handle_message(FILE *rsp, char *message)
     }
 }
 
-// At most four requests in flight. Workers own descriptors and request
-// storage until the owner signals completion, even after client timeout.
+// At most four admitted requests, including timed-out requests still
+// owned by the event loop. Only connection workers touch descriptors.
 // Explicit read-only attribution protocol. Ordinary legacy and IPC2
 // responses remain unchanged. All values are local monotonic nanoseconds.
 #define IPC_TIMING_TOKEN "__yabai_ipc_timing1"
@@ -3687,7 +3687,10 @@ static bool message_timing_allowed(const char *body, size_t size)
            (size == sizeof windows && !memcmp(body, windows, size));
 }
 
+static unsigned message_outstanding;
 struct message_request {
+    unsigned references;
+    struct diag_snapshot *snapshot;
     char *body;
     char *reply;
     size_t size, capacity;
@@ -3720,11 +3723,53 @@ static int message_reply_write(void *context, const char *buf, int n)
     return n;
 }
 
+static struct message_request *message_request_create(void)
+{
+    unsigned count = __atomic_load_n(&message_outstanding, __ATOMIC_RELAXED);
+    do {
+        if (count >= array_count(g_message_loop.threads)) return NULL;
+    } while (!__atomic_compare_exchange_n(&message_outstanding, &count, count + 1, false,
+                                           __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
+    struct message_request *r = calloc(1, sizeof *r);
+    if (r) r->references = 1;
+    else __atomic_sub_fetch(&message_outstanding, 1, __ATOMIC_RELEASE);
+    return r;
+}
+
+static void message_request_release(struct message_request *r)
+{
+    if (__atomic_sub_fetch(&r->references, 1, __ATOMIC_ACQ_REL)) return;
+    if (r->completed) dispatch_release(r->completed);
+    free(r->snapshot);
+    free(r->reply);
+    free(r->body);
+    free(r);
+    __atomic_sub_fetch(&message_outstanding, 1, __ATOMIC_RELEASE);
+}
+
+static void message_request_complete(struct message_request *r)
+{
+    dispatch_semaphore_signal(r->completed);
+    message_request_release(r);
+}
+
+static void message_format_reply(struct message_request *r)
+{
+    FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
+    if (!rsp) { r->failure = FAILURE_MESSAGE "reply allocation failed\n"; return; }
+    if (r->snapshot) diag_snapshot_write(rsp, r->snapshot);
+    else handle_message(rsp, r->body + r->prefix);
+    if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
+    if (fclose(rsp) != 0) r->overflow = true;
+    if (r->overflow)
+        r->failure = FAILURE_MESSAGE "reply too large or unavailable; operation may have applied\n";
+}
+
 void message_request_reject(void *context)
 {
     struct message_request *r = context;
     r->failure = FAILURE_MESSAGE "event queue overloaded\n";
-    dispatch_semaphore_signal(r->completed);
+    message_request_complete(r);
 }
 
 void message_request_execute(void *context)
@@ -3733,21 +3778,14 @@ void message_request_execute(void *context)
     if (r->timed) r->timing[2] = message_timing_ns();
     if (ipc_now_ms() >= r->deadline) {
         r->failure = FAILURE_MESSAGE "request expired before dispatch\n";
+    } else if (r->snapshot) {
+        diag_own_request = true;
+        diag_capture(r->snapshot);
     } else {
-        // Legacy handlers still format owner-consistent results in memory.
-        // No descriptor, peer wait or socket write runs on the owner.
-        FILE *rsp = funopen(r, NULL, message_reply_write, NULL, NULL);
-        if (!rsp) r->failure = FAILURE_MESSAGE "reply allocation failed\n";
-        else {
-            handle_message(rsp, r->body + r->prefix);
-            if (fflush(rsp) != 0 || ferror(rsp)) r->overflow = true;
-            if (fclose(rsp) != 0) r->overflow = true;
-            if (r->overflow)
-                r->failure = FAILURE_MESSAGE "reply too large or unavailable; operation may have applied\n";
-        }
+        message_format_reply(r);
     }
     if (r->timed) r->timing[3] = message_timing_ns();
-    dispatch_semaphore_signal(r->completed);
+    message_request_complete(r);
 }
 
 static void message_send_failure(int fd, const char *failure, bool framed)
@@ -3767,56 +3805,78 @@ static void message_serve(int fd)
         message_send_failure(fd, FAILURE_MESSAGE "invalid request length or read timeout\n", false);
         return;
     }
-    struct message_request r = {0};
-    r.body = calloc((size_t)n + 2, 1); // parser lookahead, including terminal token
-    if (!r.body) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", false); return; }
-    if (!ipc_read_exact(fd, r.body, (size_t)n, deadline) ||
-        !ipc_legacy_frame_valid(r.body, (size_t)n)) {
+    char *body = calloc((size_t)n + 2, 1); // parser lookahead, including terminal token
+    if (!body) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", false); return; }
+    if (!ipc_read_exact(fd, body, (size_t)n, deadline) ||
+        !ipc_legacy_frame_valid(body, (size_t)n)) {
         message_send_failure(fd, FAILURE_MESSAGE "malformed or incomplete request\n", false);
-        free(r.body); return;
+        free(body); return;
     }
-    r.timed = (size_t)n >= sizeof(IPC_TIMING_TOKEN) &&
-              !memcmp(r.body, IPC_TIMING_TOKEN, sizeof(IPC_TIMING_TOKEN));
-    r.framed = r.timed || ((size_t)n >= sizeof(IPC_V2_TOKEN) &&
-               !memcmp(r.body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)));
-    r.prefix = r.timed ? sizeof(IPC_TIMING_TOKEN) : r.framed ? sizeof(IPC_V2_TOKEN) : 0;
-    if (r.framed) {
+    bool timed = (size_t)n >= sizeof(IPC_TIMING_TOKEN) &&
+              !memcmp(body, IPC_TIMING_TOKEN, sizeof(IPC_TIMING_TOKEN));
+    bool framed = timed || ((size_t)n >= sizeof(IPC_V2_TOKEN) &&
+               !memcmp(body, IPC_V2_TOKEN, sizeof(IPC_V2_TOKEN)));
+    size_t prefix = timed ? sizeof(IPC_TIMING_TOKEN) : framed ? sizeof(IPC_V2_TOKEN) : 0;
+    if (framed) {
         char extra;
-        if (!ipc_legacy_frame_valid(r.body + r.prefix, (size_t)n - r.prefix) ||
-            (r.timed && !message_timing_allowed(r.body + r.prefix, (size_t)n - r.prefix)) ||
+        if (!ipc_legacy_frame_valid(body + prefix, (size_t)n - prefix) ||
+            (timed && !message_timing_allowed(body + prefix, (size_t)n - prefix)) ||
             ipc_recv(fd, &extra, 1, deadline) != 0) {
             message_send_failure(fd, FAILURE_MESSAGE "malformed framed request\n", true);
-            free(r.body); return;
+            free(body); return;
         }
     }
-    r.completed = dispatch_semaphore_create(0);
-    if (!r.completed) { free(r.body); message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", r.framed); return; }
-    r.deadline = ipc_now_ms() + IPC_OPERATION_MS;
-    if (r.timed) { r.timing[0] = started; r.timing[1] = message_timing_ns(); }
-    event_loop_post(&g_event_loop, DAEMON_MESSAGE, &r, 0);
-    if (dispatch_semaphore_wait(r.completed, dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC))) {
-        message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r.framed);
-        shutdown(fd, SHUT_RDWR);
-        // Retain the slot and stack context until the owner relinquishes it.
-        // This limits queued requests even when the owner is blocked.
-        dispatch_semaphore_wait(r.completed, DISPATCH_TIME_FOREVER);
-    } else if (r.failure) {
-        message_send_failure(fd, r.failure, r.framed);
-    } else if (r.framed) {
-        if (r.timed) r.timing[4] = message_timing_ns();
-        bool sent = ipc_reply_frame_write(fd, r.reply, r.size, r.deadline);
-        if (r.timed && sent) {
-            r.timing[5] = message_timing_ns();
+    struct message_request *r = message_request_create();
+    if (!r) {
+        message_send_failure(fd, FAILURE_MESSAGE "request slots unavailable\n", framed);
+        free(body);
+        return;
+    }
+    r->body = body;
+    r->timed = timed;
+    r->framed = framed;
+    r->prefix = prefix;
+    static const char snapshot[] = "diagnostics\0--snapshot\0";
+    if ((size_t)n - r->prefix == sizeof snapshot &&
+        !memcmp(r->body + r->prefix, snapshot, sizeof snapshot)) {
+        r->snapshot = diag_snapshot_allocate();
+        if (!r->snapshot) {
+            message_send_failure(fd, FAILURE_MESSAGE "snapshot allocation failed\n", r->framed);
+            goto done;
+        }
+    }
+    r->completed = dispatch_semaphore_create(0);
+    if (!r->completed) { message_send_failure(fd, FAILURE_MESSAGE "request allocation failed\n", r->framed); goto done; }
+    r->deadline = ipc_now_ms() + IPC_OPERATION_MS;
+    if (r->timed) { r->timing[0] = started; r->timing[1] = message_timing_ns(); }
+    dispatch_time_t until = dispatch_time(DISPATCH_TIME_NOW, (int64_t)IPC_OPERATION_MS * NSEC_PER_MSEC);
+    __atomic_add_fetch(&r->references, 1, __ATOMIC_RELAXED);
+    event_loop_post(&g_event_loop, DAEMON_MESSAGE, r, 0);
+    if (dispatch_semaphore_wait(r->completed, until)) {
+        // No cancellation claim. Only immutable framing may be read while
+        // the owner still holds the payload and possibly executes a command.
+        message_send_failure(fd, FAILURE_MESSAGE "request timed out; operation may have applied\n", r->framed);
+        goto done;
+    }
+    if (r->snapshot && !r->failure) message_format_reply(r);
+    if (ipc_now_ms() >= r->deadline) {
+        message_send_failure(fd, FAILURE_MESSAGE "reply expired; operation may have applied\n", r->framed);
+    } else if (r->failure) {
+        message_send_failure(fd, r->failure, r->framed);
+    } else if (r->framed) {
+        if (r->timed) r->timing[4] = message_timing_ns();
+        bool sent = ipc_reply_frame_write(fd, r->reply, r->size, r->deadline);
+        if (r->timed && sent) {
+            r->timing[5] = message_timing_ns();
             uint64_t trailer[7] = { IPC_TIMING_MAGIC };
-            memcpy(trailer + 1, r.timing, sizeof r.timing);
-            ipc_write_exact(fd, trailer, sizeof trailer, r.deadline);
+            memcpy(trailer + 1, r->timing, sizeof r->timing);
+            ipc_write_exact(fd, trailer, sizeof trailer, r->deadline);
         }
     } else {
-        ipc_write_exact(fd, r.reply, r.size, r.deadline);
+        ipc_write_exact(fd, r->reply, r->size, r->deadline);
     }
-    dispatch_release(r.completed);
-    free(r.body);
-    free(r.reply);
+done:
+    message_request_release(r);
 }
 
 static void *message_loop_run(void *context)

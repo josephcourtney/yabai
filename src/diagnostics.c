@@ -6,6 +6,7 @@ struct diag_window_row { uint32_t id; uint64_t generation,sid,application_genera
 struct diag_node_row { uint64_t sid; int parent,left,right,zoom,count; float ratio; struct area area; uint32_t ids[NODE_MAX_WINDOW_COUNT]; };
 struct diag_view_row { uint64_t sid; int layout,root; uint64_t flags; int padding[4],gap; };
 struct diag_snapshot {
+    char session[sizeof diag_session];
     uint64_t revision,epoch,ns;
     uint32_t focused;
     uint64_t active_space;
@@ -80,6 +81,7 @@ static void diag_check_managed(struct diag_snapshot *s, unsigned mapped)
 static void diag_capture(struct diag_snapshot *s)
 {
     memset(s,0,sizeof *s);
+    memcpy(s->session,diag_session,sizeof s->session);
     s->revision=diag_revision; s->epoch=diag_epoch; s->ns=diag_now();
     s->focused=g_window_manager.focused_window_id; s->active_space=g_space_manager.current_space_id;
     s->gesture=g_mouse_state.current_action!=MOUSE_MODE_NONE || g_mouse_state.preview_resize_active;
@@ -244,6 +246,19 @@ static void diag_print_snapshot(FILE *rsp,const struct diag_snapshot *s)
     }
     fputs("]}",rsp);
 }
+// No manager pointers or borrowed storage cross the worker boundary.
+static struct diag_snapshot *diag_snapshot_allocate(void)
+{
+    return malloc(sizeof(struct diag_snapshot));
+}
+
+static void diag_snapshot_write(FILE *rsp, const struct diag_snapshot *s)
+{
+    fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"snapshot\":",s->session);
+    diag_print_snapshot(rsp,s);
+    fputs("}\n",rsp);
+}
+
 static bool diag_mark(void)
 {
     if(diag_incident.id) { ++diag_suppressed_incidents; return false; }
@@ -440,8 +455,8 @@ static void diag_command(FILE *rsp,char *message)
     } else if(token_is_valid(arg)) { daemon_fail(rsp,"unexpected diagnostic argument\n"); return; }
     else if(token_equals(cmd,"--snapshot")) {
         diag_capture(&diag_snapshot);
-        fprintf(rsp,"{\"schema\":1,\"session\":\"%s\",\"snapshot\":",diag_session);
-        diag_print_snapshot(rsp,&diag_snapshot); fputs("}\n",rsp); return;
+        diag_snapshot_write(rsp,&diag_snapshot);
+        return;
     } else if(token_equals(cmd,"--mark")) {
         if(!diag_level()) { daemon_fail(rsp,"enable recording before marking an incident\n"); return; }
         if(!diag_mark()) { daemon_fail(rsp,"incident slot occupied; export and explicitly clear first\n"); return; }

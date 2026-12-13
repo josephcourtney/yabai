@@ -1,0 +1,129 @@
+// Use production framing, queue, worker, capture and serializer. Only the
+// operation timeout is shortened. All connections are local socket pairs.
+#include <assert.h>
+#include "../../src/misc/socket_io.h"
+#undef IPC_OPERATION_MS
+#define IPC_OPERATION_MS 250
+unsigned char __src_osax_payload[1], __src_osax_loader[1];
+unsigned int __src_osax_payload_len, __src_osax_loader_len;
+#include "../../src/manifest.m"
+
+static void *serve_one(void *arg)
+{
+    int fd = (int)(intptr_t)arg;
+    message_serve(fd);
+    close(fd);
+    return NULL;
+}
+
+static pthread_t worker;
+static const char snapshot[] = IPC_V2_TOKEN "\0diagnostics\0--snapshot\0";
+static int submit(const char *body, int32_t size)
+{
+    int fd[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    assert(ipc_peer_is(fd[1], geteuid()));
+    assert(ipc_prepare_socket(fd[0]));
+    assert(write(fd[0], &size, sizeof size) == sizeof size);
+    assert(write(fd[0], body, size) == size);
+    assert(!shutdown(fd[0], SHUT_WR));
+    assert(!pthread_create(&worker, NULL, serve_one, (void *)(intptr_t)fd[1]));
+    return fd[0];
+}
+
+static struct message_request *take(void)
+{
+    struct event_queue_item item;
+    uint64_t until = ipc_now_ms() + 2000;
+    while (!event_queue_pop(&g_event_loop.queue, &item)) {
+        assert(ipc_now_ms() < until);
+        usleep(100);
+    }
+    assert(item.type == DAEMON_MESSAGE);
+    return item.context;
+}
+
+static void response(int fd, const char *contains)
+{
+    char reply[4096] = {0};
+    size_t size;
+    assert(ipc_reply_frame_read(fd, reply, sizeof reply-1, &size, ipc_now_ms()+2000));
+    assert(size && strstr(reply, contains));
+    close(fd);
+    assert(!pthread_join(worker, NULL));
+}
+
+int main(void)
+{
+    assert(event_queue_init(&g_event_loop.queue, g_event_loop.slots, EVENT_QUEUE_CAPACITY));
+    g_event_loop.semaphore = dispatch_semaphore_create(0);
+    strcpy(diag_session, "session-A");
+    int fd = submit(snapshot, sizeof snapshot);
+    struct message_request *r = take();
+    assert(r->snapshot && !r->reply);
+    __atomic_add_fetch(&r->references, 1, __ATOMIC_RELAXED);
+    message_request_execute(r);
+    assert(diag_own_request);
+    strcpy(diag_session, "session-B");
+    response(fd, "\"session\":\"session-A\"");
+    assert(r->size && !r->failure);
+    message_request_release(r);
+
+    static const char legacy[] = "diagnostics\0--snapshot\0";
+    fd = submit(legacy, sizeof legacy);
+    r = take();
+    assert(!r->framed && r->snapshot);
+    message_request_execute(r);
+    char text[4096] = {0};
+    size_t used = 0;
+    for (;;) {
+        assert(used < sizeof text - 1);
+        ssize_t n = ipc_recv(fd, text + used, sizeof text - 1 - used, ipc_now_ms()+2000);
+        assert(n >= 0);
+        if (!n) break;
+        used += n;
+    }
+    assert(text[0] == '{' && strstr(text, "\"session\":\"session-B\""));
+    close(fd);
+    assert(!pthread_join(worker, NULL));
+
+    static const char extra[] = IPC_V2_TOKEN "\0diagnostics\0--snapshot\0forbidden\0";
+    fd = submit(extra, sizeof extra);
+    r = take();
+    assert(!r->snapshot);
+    message_request_execute(r);
+    response(fd, "unexpected diagnostic argument");
+
+    static const char check[] = IPC_V2_TOKEN "\0diagnostics\0--check\0structural\0";
+    for (int i = 0; i < 2; ++i) {
+        diag_set_level(i ? DIAG_STANDARD : DIAG_OFF);
+        uint64_t before = diag_history.sequence;
+        fd = submit(check, sizeof check);
+        message_request_execute(take());
+        response(fd, "\"structural\":\"pass\"");
+        assert(diag_history.sequence == before + i);
+    }
+    fd = submit(snapshot, sizeof snapshot);
+    message_request_reject(take());
+    response(fd, "event queue overloaded");
+    assert(!message_outstanding);
+
+    struct message_request *late[4];
+    for (int i = 0; i < 4; ++i) {
+        fd = submit(snapshot, sizeof snapshot);
+        late[i] = take();
+        response(fd, "request timed out");
+    }
+    assert(message_outstanding == 4);
+    response(submit(snapshot, sizeof snapshot), "request slots unavailable");
+    struct event_queue_item item;
+    assert(!event_queue_pop(&g_event_loop.queue, &item));
+    diag_own_request = false;
+    for (int i = 0; i < 4; ++i) message_request_execute(late[i]);
+    assert(!message_outstanding && !diag_own_request);
+    fd = submit(snapshot, sizeof snapshot);
+    message_request_execute(take());
+    response(fd, "\"session\":\"session-B\"");
+    assert(!message_outstanding);
+    dispatch_release(g_event_loop.semaphore);
+}
