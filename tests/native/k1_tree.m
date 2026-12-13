@@ -7,6 +7,7 @@ unsigned char __src_osax_payload[1], __src_osax_loader[1];
 unsigned int __src_osax_payload_len, __src_osax_loader_len;
 #include "manifest.m"
 #include "n_tab_switch.h"
+#include "layout_capture.h"
 
 static void register_member(struct window *w, struct application *app)
 {
@@ -24,6 +25,7 @@ static void check_tree(bool valid)
 
 int main(void)
 {
+    captured_geometry();
     struct window_manager *wm = &g_window_manager;
     struct space_manager *sm = &g_space_manager;
     assert(ts_init(1024 * 1024));
