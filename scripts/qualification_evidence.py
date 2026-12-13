@@ -1,8 +1,10 @@
 """Private, bounded qualification artifacts. Optional evidence cannot authorize UI actions."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -282,23 +284,33 @@ def annotate_capture(path, item):
     return out
 
 
-def inventory(root, *, exclude=()):
+def inventory(root, *, exclude=(), private=False):
     """Never include symlinks, hardlinks, devices or unbounded evidence."""
-    result, total = [], 0
-    for path in sorted(root.rglob("*")):
+    result, total, count = [], 0, 0
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        st = path.lstat()
+        if private and (st.st_uid != os.getuid() or st.st_mode & 0o077):
+            raise ValueError("nonprivate evidence")
+        if stat.S_ISDIR(st.st_mode):
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > MAX_FILES * 2:
+                        raise ValueError("evidence entry budget exceeded")
+                    pending.append(Path(entry.path))
+            continue
+        if path == root or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError("unsafe evidence path")
         rel = path.relative_to(root).as_posix()
         if rel in exclude:
             continue
-        st = path.lstat()
-        if stat.S_ISDIR(st.st_mode):
-            continue
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            raise ValueError(f"unsafe evidence path: {rel}")
         total += st.st_size
-        if len(result)>=MAX_FILES or total>MAX_BUNDLE_BYTES:
+        if len(result) >= MAX_FILES or total > MAX_BUNDLE_BYTES:
             raise ValueError("evidence archive budget exceeded")
         result.append({"path": rel, "bytes": st.st_size, "sha256": digest(path)})
-    return result
+    return sorted(result, key=lambda item: item["path"])
 
 
 def archive_directory(root):
@@ -315,6 +327,12 @@ def archive_directory(root):
                 path = root/item["path"]
                 # Never let tar recursively traverse directories or dereference links.
                 tar.add(path, arcname=f"{root.name}/{item['path']}", recursive=False)
+        if any(item["path"] == "manifest.json" for item in files):
+            manifest = root/"manifest.json"
+            if manifest.stat().st_size > 4 << 20 or json.loads(manifest.read_bytes())["files"] != [
+                    item for item in files if item["path"] != "manifest.json"]:
+                raise ValueError("evidence changed after manifest creation")
+        compare_archive(root, tmp, files)
         # Atomic no-overwrite publication in the same directory.
         os.link(tmp, destination)
         return destination
@@ -339,3 +357,50 @@ def render_report(report):
             "</table><h2>Visual evidence</h2><p>Private pixels; inspect before sharing.</p><ul>"+images+
             "</ul><h2>Structured evidence</h2><p><a href='report.json'>Report</a> · "
             "<a href='manifest.json'>Manifest</a> · <a href='environment.json'>Environment</a> · <a href='timeline.jsonl'>Timeline</a></p></html>")
+
+
+def _read_member(stream):
+    """Parse only a regular header, optionally preceded by one short PAX header."""
+    raw = stream.read(512)
+    info = tarfile.TarInfo.frombuf(raw, "utf-8", "strict")
+    if info.type == tarfile.XHDTYPE:
+        if not 0 < info.size <= 8192:
+            raise ValueError("excessive archive metadata")
+        raw += stream.read(((info.size + 511) // 512) * 512 + 512)
+        info = tarfile.TarInfo.frombuf(raw[-512:], "utf-8", "strict")
+    if info.type != tarfile.REGTYPE:
+        raise ValueError("unexpected archive member type")
+    # Isolate header processing from the payload, including sparse extensions.
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as headers:
+        return headers.next()
+
+
+def compare_archive(root, archive, files, *, private=False):
+    """Verify the exact ordered writer format in place, without extraction."""
+    st = archive.lstat()
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid()
+            or st.st_mode & 0o077 or st.st_size > MAX_BUNDLE_BYTES + (16 << 20)):
+        raise ValueError("unsafe archive")
+    with gzip.open(archive, "rb") as stream:
+        for item in files:
+            member = _read_member(stream)
+            if (member is None or member.name != f"{root.name}/{item['path']}"
+                    or member.size != item["bytes"] or member.sparse is not None
+                    or set(member.pax_headers) - {"mtime", "path", "uname", "gname"}
+                    or (private and (member.mode & 0o077 or member.uid != os.getuid()))):
+                raise ValueError("archive member mismatch")
+            remaining = member.size
+            checksum = hashlib.sha256()
+            while remaining:
+                chunk = stream.read(min(remaining, 65536))
+                if not chunk:
+                    raise ValueError("truncated archive")
+                checksum.update(chunk)
+                remaining -= len(chunk)
+            pad = -member.size % 512
+            if stream.read(pad) != bytes(pad) or checksum.hexdigest() != item["sha256"]:
+                raise ValueError("archive digest or padding mismatch")
+        # Require both zero blocks and record padding, forcing the gzip CRC check.
+        padding = 1024 + (-(stream.tell() + 1024) % tarfile.RECORDSIZE)
+        if stream.read(padding + 1) != bytes(padding):
+            raise ValueError("invalid archive terminator")

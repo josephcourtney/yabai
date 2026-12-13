@@ -113,3 +113,11 @@ d=$(mktemp -d)
 UV_CACHE_DIR=.cache/uv uv run --no-project --isolated --with-requirements requirements-test.txt \
   python -m pytest --basetemp="$d/pytest" -q tests/test_qual*.py
 ```
+
+## Retained evidence check
+
+Run `python3 scripts/verify_qualification.py "$run_directory"` locally after cleanup. Supply the original retained directory beside its same-name archive. Exit zero means integrity checks passed. Read the recorded outcome, cleanup and loss counters separately. Missing timelines or archives fail verification even when intentionally omitted. Preserve the directory on failure.
+
+The writer now checks the manifest inventory and streams the temporary archive back before publication. The reviewer checks private ownership and modes, member names, types, bounds, sizes and digests, report and manifest agreement, timeline framing, scoped capture IDs, intervals, PNG headers and declared annotations. It never extracts an archive. Use it on quiescent local sessions. There is no external signature, protection against concurrent replacement, pixel inspection, independent build authentication, timing or mapping qualification. Review those separately.
+
+Offline checks passed on five original December 11 local RQ pairs (on 163756, 164251, 165423, 165949 and off 170229). The first three recorded failures, the last two partial coverage. Each recorded passed cleanup and zero dropped timeline or capture records. These historical outcomes remain unchanged. Synthetic tests also rejected corrupt or extra archive data, unsafe entries, mismatched outcomes, swapped targets and suppressed publication after forced readback failure.
