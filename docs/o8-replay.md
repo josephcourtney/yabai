@@ -87,3 +87,9 @@ This increment covers diagnostic decisions only. Real archived incident
 qualification, normalized production event dispatch through fake OS
 adapters, effect settlement replay and the later shared planner remain
 open. No native or performance qualification was performed.
+
+## Visibility records after 7155d64b
+
+[O02](o02-visibility.md) comparison now survives offline fixture extraction. The reduction retains numeric Space lists and frame pairs, typed owner eligibility, flags, active Space and effect state, and the observer status from a fixed list. It drops titles, arbitrary debug fields and connection identifiers. Replayed visibility scope is part of the decision comparison. Partial reads, changed generations, late reads and incomplete CG observations cannot establish a hidden-Space discrepancy.
+
+The original reducer failed nine controls. All 26 replay cases passed after the change, including a 512-Space user list, multiple memberships, sticky and possible PiP exemptions, incomplete coverage and rejection of out-of-range or unsafe inputs. Only synthetic evidence was used.

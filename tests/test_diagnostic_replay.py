@@ -181,3 +181,60 @@ def test_impossible_clock_injection_is_refused(module):
     record["incident"]["pre"][0]["ns"] = 0
     with pytest.raises(ValueError, match="zero clock"):
         module.replay(record, "regress-clock")
+
+
+def visibility():
+    data = observation()
+    for side in ("before", "after"):
+        model = data[side]["snapshot"]
+        model["active_space"] = 99
+        model["windows"][0].update(eligible=True, flags=1, layout_effect={"state":2, "title":"sensitive"})
+    data["observation"].update(cg_end_ns=22, visibility={
+        "outcome":"complete", "start_ns":23, "end_ns":28, "visible":[99],
+        "user_spaces":list(range(1,513)), "debug":"sensitive",
+        "windows":[dict(id=4, pid=7, bounds=[0,0,350,300], screen=[0,0,350,300],
+                        spaces=[10], title="sensitive", connection=1234567)]})
+    return data
+
+
+@pytest.mark.parametrize("case", ["hidden", "partial", "possible_pip", "sticky", "multiple"])
+def test_visibility_reduction_preserves_decision(module, tmp_path, case):
+    data = visibility()
+    probe = data["observation"]["visibility"]
+    if case == "partial":
+        probe.update(outcome="partial", windows=[], visible=[], user_spaces=[])
+    elif case == "possible_pip":
+        probe["windows"][0]["screen"][2] -= 2
+    elif case == "sticky":
+        for side in ("before","after"):
+            data[side]["snapshot"]["windows"][0]["flags"] |= 16
+    elif case == "multiple":
+        probe["windows"][0]["spaces"] = list(range(1,513))
+    result = module.replay(data)
+    decision = result["decision"]
+    assert bool(decision["candidates"]) == (case == "hidden")
+    path = module.extract(data, tmp_path/"private")
+    assert decision["visibility"]["outcome"] == ("partial" if case == "partial" else "sampled")
+    text = path.read_text()
+    assert all(s not in text for s in ("sensitive", "private-session", "title", "connection", "1234567"))
+    fixture = module.history.load(path)
+    assert module.replay(fixture) == result
+    for fault in ("cg-partial","reused-window","late-read"):
+        assert module.replay(fixture, fault)["decision"]["visibility"]["outcome"] == "unobservable"
+
+
+@pytest.mark.parametrize("case", ["outcome", "windows", "user_spaces", "spaces"])
+def test_visibility_refuses_unsafe_reduction(module, tmp_path, case):
+    data = visibility()
+    probe = data["observation"]["visibility"]
+    if case == "outcome":
+        probe[case] = "sensitive"
+    elif case == "windows":
+        probe[case] *= 65
+    elif case == "user_spaces":
+        probe[case].append(513)
+    else:
+        probe["windows"][0][case] = ["sensitive"]
+    with pytest.raises(ValueError):
+        module.extract(data, tmp_path/"private")
+    assert not (tmp_path/"private").exists()

@@ -70,7 +70,7 @@ class RecordedObserver:
         # the original comparison field as a decision or expected outcome.
         comparison = capture.compare(self.before, observed, after)
         result = {k:comparison[k] for k in ("comparable","outcome","membership","eligibility",
-                  "geometry_convergence","coverage","candidates") if k in comparison}
+                  "geometry_convergence","coverage","candidates","visibility") if k in comparison}
         result["geometry"] = [{k:item[k] for k in ("sid","result","reason","feasibility") if k in item}
                               for item in comparison.get("raw_geometry", [])]
         if not comparison["comparable"]:
@@ -181,11 +181,39 @@ def numbers(data, keys):
     return selected
 
 
-def reduced_snapshot(snap):
+def reduced_visibility(probe):
+    require(isinstance(probe, dict) and probe.get("outcome") in
+            ("complete", "partial", "unobservable", "deadline", "unsupported"),
+            "unknown visibility outcome")
+    result = numbers(probe, ("start_ns", "end_ns"))
+    result["outcome"] = probe["outcome"]
+
+    def ids(values, limit):
+        require(isinstance(values, list) and len(values) <= limit and
+                all(type(x) is int and 0 < x < 2**63 for x in values),
+                "invalid visibility Space list")
+        return values
+
+    result["visible"] = ids(probe.get("visible"), 32)
+    result["user_spaces"] = ids(probe.get("user_spaces"), 512)
+    result["windows"] = [dict(numbers(row, ("id","pid","bounds","screen")),
+                              spaces=ids(row.get("spaces"), 512))
+                         for row in rows(probe, "windows", 64)]
+    return result
+
+
+def reduced_snapshot(snap, visibility=False):
     body = numbers(snap, ("revision","sequence","epoch","ns","gesture","mission_control",
                           "truncated","structural_violations"))
     body["windows"] = [numbers(w, (*history.IDENTITY,"managed_space","cached_frame","learned_minimum"))
                        for w in snap["windows"]]
+    if visibility:
+        body.update(numbers(snap, ("active_space",)))
+        for source, window in zip(snap["windows"], body["windows"]):
+            window.update(numbers(source, ("flags", "eligible")))
+            if "layout_effect" in source:
+                require(isinstance(source["layout_effect"], dict), "invalid effect")
+                window["layout_effect"] = numbers(source["layout_effect"], ("state",))
     body["nodes"] = [numbers(n, ("sid","parent","left","right","zoom","count","raw_area","windows"))
                      for n in snap["nodes"]]
     body["views"] = [numbers(v, ("sid","layout","root","flags")) for v in snap["views"]]
@@ -199,14 +227,18 @@ def extract(record, directory):
     require(record.get("kind") == kind, "extract from original evidence only")
     reduced = {"schema":1,"kind":kind}
     if kind == "observation":
+        observed = record.get("observation")
+        visibility = observed is not None and "visibility" in observed
         for key in ("before","after"):
             reduced[key] = {"schema":1,"session":"fixture",
-                            "snapshot":reduced_snapshot(record[key]["snapshot"])}
-        observed = record.get("observation")
+                            "snapshot":reduced_snapshot(record[key]["snapshot"], visibility)}
         reduced["observation"] = None
         if observed is not None:
             sample = numbers(observed, ("schema","start_ns","end_ns","cg_available","cg_incomplete",
                                         "ax_trusted","ax_id_available"))
+            if visibility:
+                sample.update(numbers(observed, ("cg_end_ns",)))
+                sample["visibility"] = reduced_visibility(observed["visibility"])
             if "ax_outcome" in observed:
                 sample["ax_outcome"] = observed["ax_outcome"]
             for source in ("cg_windows","ax_windows"):
