@@ -9,6 +9,12 @@ typedef CFTypeRef AXUIElementRef;
 struct process { uint32_t references; char *name; };
 #define workspace_application_destroy_running_ns_application(ctx,p) abort()
 enum query_id_kind { QUERY_IDS_WINDOWS };
+enum policy_kind { POLICY_NONE };
+// Rejection precedes owner capture. Any attached result would violate that path.
+struct policy_list;
+struct window_query;
+static void policy_list_free(struct policy_list *list) { assert(!list); }
+static void window_query_free(struct window_query *windows) { assert(!windows); }
 #define FAILURE_MESSAGE "!"
 #define array_count(a) (sizeof(a) / sizeof(*(a)))
 struct { int threads[4]; } g_message_loop;
