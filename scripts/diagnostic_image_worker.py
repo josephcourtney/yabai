@@ -14,14 +14,26 @@ def system_ns():
 
 
 class WindowObserver:
-    """Run on one external worker with preverified executables. Withdrawal is thread-safe."""
+    """Run on one external worker. Only withdrawal is intended for other threads."""
 
-    def __init__(self, binary, observer, helper, *, clock=system_ns, invoke=capture.invoke):
+    def __init__(self, binary, observer, helper, *, clock=system_ns, invoke=None, expected_sha256=None):
         self.recorder = Recorder(clock)
-        self.binary, self.observer, self.helper = map(str, (binary, observer, helper))
-        self.invoke = invoke
+        paths = {"binary": binary, "observer": observer, "helper": helper}
+        self.pins = {}
+        # An injected adapter supplies synthetic replies. Real subprocesses
+        # require independent build digests before any consent can be armed.
+        if invoke is None or invoke is capture.invoke or expected_sha256 is not None:
+            require(type(expected_sha256) is dict and expected_sha256.keys() == paths.keys()
+                    and all(type(v) is str and len(v) == 64 for v in expected_sha256.values()),
+                    "trusted binary, observer and helper digests required")
+            self.pins = {role: capture.PinnedExecutable(path, expected_sha256[role])
+                         for role, path in paths.items()}
+            paths = {role: pin.path for role, pin in self.pins.items()}
+        self.binary, self.observer, self.helper = map(str, paths.values())
+        self.invoke = capture.invoke if invoke is None else invoke
         self.withdrawn = threading.Event()
         self.last_attempt = {}
+        self.collecting = threading.Lock()
 
     def withdraw(self):
         # One-way cancellation, including when a child has closed stdout.
@@ -33,11 +45,15 @@ class WindowObserver:
         return self.recorder.tick()
 
     def _run(self, args, deadline, limit):
+        for pin in self.pins.values():
+            pin.verify()
         now = self.tick()
         if self.recorder.mode == "off" or now >= deadline:
             raise InterruptedError("capture unavailable")
         result = self.invoke(args, timeout=(deadline-now)/SECOND, limit=limit,
                              cancelled=self.withdrawn)
+        for pin in self.pins.values():
+            pin.verify()
         if self.tick() >= deadline or self.recorder.mode == "off":
             raise InterruptedError("observation expired")
         return result
@@ -55,6 +71,16 @@ class WindowObserver:
                 "probe": probe, "probe_ns": probe_ns}
 
     def collect(self, kind, *, incident=None):
+        # The recorder ticket starts only after corroboration. Refuse a second
+        # request during that first second too, even for another trigger kind.
+        if not self.collecting.acquire(blocking=False):
+            return self.recorder._drop("busy")
+        try:
+            return self._collect(kind, incident)
+        finally:
+            self.collecting.release()
+
+    def _collect(self, kind, incident):
         rec = self.recorder
         now = self.tick()
         if kind not in MODES[rec.mode]:
@@ -79,12 +105,22 @@ class WindowObserver:
             end_ns = self.tick()
             require(unsigned(data["display_id"]) and data["display_id"] == scope.display,
                     "display changed")
-            png = base64.b64decode(data.pop("png_base64"), validate=True)
+            encoded = data.pop("png_base64")
+            require(type(encoded) is str and len(encoded) <= 4*((MAX_PNG+2)//3), "invalid image data")
+            png = base64.b64decode(encoded, validate=True)
             require(0 < len(png) <= MAX_PNG, "invalid PNG size")
             after = self._evidence(ticket.deadline_ns)
             if self.withdrawn.is_set():
                 raise InterruptedError("consent withdrawn")
-            return rec.finish(ticket, metadata=data, png=png, end_ns=end_ns, evidence=after)
+            serial = rec.finish(ticket, metadata=data, png=png, end_ns=end_ns, evidence=after)
+            # Validation can overlap withdrawal or cross the deadline. The
+            # single owner must not expose a just-completed still in that case.
+            if serial is not None:
+                finished = rec.clock()
+                if self.withdrawn.is_set() or not unsigned(finished) or not rec.last_time <= finished < ticket.deadline_ns:
+                    rec.delete(serial)
+                    return rec._drop("withdrawn" if self.withdrawn.is_set() else "timeout", True)
+            return serial
         except INVALID + (AttributeError, OSError, subprocess.SubprocessError):
             return rec._drop("withdrawn" if self.withdrawn.is_set() else "helper_failed", True)
         except BaseException:

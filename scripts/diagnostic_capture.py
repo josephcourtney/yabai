@@ -5,6 +5,7 @@ management command or automatically clears an incident.
 """
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -13,6 +14,8 @@ import stat
 import sys
 import subprocess
 import selectors
+import re
+import signal
 import time
 import uuid
 
@@ -20,15 +23,62 @@ MAX_REPLY = 8 * 1024 * 1024
 MAX_FILES = 64
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_CAPTURE = 4 * 1024 * 1024
+MAX_EXECUTABLE = 128 * 1024 * 1024
+
+
+class PinnedExecutable:
+    """Bind a user-selected command to one resolved file for this observer."""
+
+    def __init__(self, path, expected_sha256=None):
+        self.path = Path(path).resolve(strict=True)
+        info = self.path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_EXECUTABLE
+                or info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o6022
+                or not os.access(self.path, os.X_OK)):
+            raise PermissionError("unsafe diagnostic executable")
+        self.identity = self._identity(info)
+        if expected_sha256 is not None:
+            digest = hashlib.sha256()
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                if self._identity(os.fstat(fd)) != self.identity:
+                    raise PermissionError("executable changed before verification")
+                remaining = info.st_size
+                while remaining:
+                    chunk = stream.read(min(remaining, 65536))
+                    if not chunk:
+                        raise PermissionError("executable truncated")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+            if digest.hexdigest() != expected_sha256:
+                raise PermissionError("unexpected diagnostic executable digest")
+            self.verify()
+
+    @staticmethod
+    def _identity(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    def verify(self):
+        if self._identity(self.path.lstat()) != self.identity:
+            raise PermissionError("diagnostic executable changed")
+
+    def run(self, *args, **kwargs):
+        self.verify()
+        result = invoke([str(self.path), *args], **kwargs)
+        self.verify()
+        return result
 
 
 def invoke(argv, timeout=10, *, limit=None, cancelled=None):
     # Enforce the byte cap while reading. A stalled helper or a descendant
     # holding stdout open must not pin a probe or accumulate a temporary file.
+    if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+        raise ValueError("invalid observation timeout")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("invalid output limit")
     deadline = time.monotonic() + timeout
     cap = MAX_REPLY if limit is None else min(limit, MAX_REPLY)
-    if cap < 1:
-        raise ValueError("invalid output limit")
 
     def wait_budget():
         if cancelled is not None and cancelled.is_set():
@@ -40,7 +90,8 @@ def invoke(argv, timeout=10, *, limit=None, cancelled=None):
 
     wait_budget()
     raw = bytearray()
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=True) as child:
         try:
             with selectors.DefaultSelector() as poller:
                 poller.register(child.stdout, selectors.EVENT_READ)
@@ -61,16 +112,54 @@ def invoke(argv, timeout=10, *, limit=None, cancelled=None):
             if child.returncode:
                 raise subprocess.CalledProcessError(child.returncode, argv)
         finally:
-            if child.poll() is None:
-                child.kill()
+            # A failed read can leave stdout held by a helper's descendants.
+            # Only signal the private group while its leader is still unreaped.
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except OSError:
+                    child.kill()
+    wait_budget()
+
     def unique(pairs):
         result = dict(pairs)
         if len(result) != len(pairs):
             raise ValueError("duplicate reply key")
         return result
 
-    data = json.loads(raw, object_pairs_hook=unique,
-                      parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
+    def integer(value):
+        if len(value.lstrip("-")) > 20:
+            raise ValueError("oversized reply integer")
+        return int(value)
+
+    def finite(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite reply number")
+        return number
+
+    # Some JSON decoders accept arbitrary depth. Count structure outside
+    # strings before allocating the response tree, skipping escaped quotes.
+    quoted = False
+    depth = 0
+    for index, token in enumerate(re.finditer(rb'\\.|["{}\[\]]', raw)):
+        if index % 4096 == 0:
+            wait_budget()
+        char = token[0]
+        if char == b'"':
+            quoted = not quoted
+        elif not quoted and char in (b"{", b"["):
+            depth += 1
+            if depth > 64:
+                raise ValueError("reply too deeply nested")
+        elif not quoted and char in (b"}", b"]"):
+            depth -= 1
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                          parse_float=finite, parse_constant=finite, parse_int=integer)
+    except RecursionError as exc:
+        raise ValueError("reply too deeply nested") from exc
+    wait_budget()
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unexpected schema")
     return data
@@ -239,9 +328,19 @@ def _write_locked(directory, fd, record):
                 info = entry.stat(follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode):
                     entries.append(info.st_size)
-    raw = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode()
-    if len(entries) >= MAX_FILES or sum(entries) + len(raw) > MAX_TOTAL or len(raw) > MAX_CAPTURE:
+    budget = min(MAX_CAPTURE, MAX_TOTAL - sum(entries))
+    if len(entries) >= MAX_FILES or budget <= 0:
         raise ValueError("capture retention cap reached; archive files explicitly")
+    raw = bytearray()
+    try:
+        for fragment in json.JSONEncoder(indent=2, allow_nan=False).iterencode(record):
+            # The default encoder escapes non-ASCII, so lengths here are bytes.
+            if len(raw) + len(fragment) + 1 > budget:
+                raise ValueError("capture retention cap reached; archive files explicitly")
+            raw.extend(fragment.encode("ascii"))
+    except RecursionError as exc:
+        raise ValueError("capture too deeply nested") from exc
+    raw.extend(b"\n")
     name = f"capture-{uuid.uuid4().hex}.json"
     tmp = "." + name + ".tmp"
     handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -328,19 +427,20 @@ def main():
     modes.add_argument("--watch", action="store_true", help="foreground serial observer and incident exporter")
     p.add_argument("--interval", type=float, default=5.0)
     args = p.parse_args()
-    binary = str(args.binary.resolve())
-    def query(*tokens):
-        return invoke([binary, "-m", "diagnostics", *tokens])
     if not 5 <= args.interval <= 60 or (args.watch and not args.observer):
         p.error("watch needs an observer and an interval of 5–60 seconds")
+    binary = PinnedExecutable(args.binary)
+    observer = (PinnedExecutable(args.observer)
+                if args.observer and not args.incident and not args.management else None)
+
+    def query(*tokens):
+        return binary.run("-m", "diagnostics", *tokens)
 
     def observe(cg_only):
         before = query("--snapshot")
         try:
-            command = [str(args.observer.resolve())] if args.observer else []
-            if cg_only and command:
-                command.append("--cg-only")
-            observed = invoke(command, timeout=6) if command else None
+            flags = ("--cg-only",) if cg_only else ()
+            observed = observer.run(*flags, timeout=6) if observer else None
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             observed = None
             reason = type(exc).__name__
@@ -369,8 +469,8 @@ def main():
             while True:
                 started = time.monotonic()
                 health, status = watchdog_probe(
-                    lambda: daemon_identity(binary),
-                    lambda: invoke([binary, "-m", "diagnostics", "--status"], timeout=2))
+                    lambda: daemon_identity(binary.path),
+                    lambda: binary.run("-m", "diagnostics", "--status", timeout=2))
                 if status is not None:
                     full = started - last_full >= 60
                     if full:

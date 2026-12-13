@@ -301,7 +301,8 @@ def test_future_or_mismatched_mark_never_authorizes_new_capture(images):
 
 
 @pytest.mark.parametrize("case", ["off","manual","sample","incident","denied","revoked","changed",
-                                  "switched","bad_image","withdrawn","late","busy","timeout"])
+                                  "switched","bad_image","withdrawn","late","busy","timeout",
+                                  "withdraw_finish","late_finish","oversized_encoded"])
 def test_external_observer_worker(images, case):
     import diagnostic_image_worker as worker
     mode = {"off":None, "incident":"incident", "sample":"buffered"}.get(case,"manual")
@@ -332,11 +333,25 @@ def test_external_observer_worker(images, case):
             f.now += 2*images.SECOND
         if case=="withdrawn":
             cancelled.set()
+        encoded = base64.b64encode(sample_png()).decode()
+        if case=="oversized_encoded":
+            encoded = "A"*limit
         return dict(metadata(),display_id=3 if case=="switched" else 2,
-                    png_base64="!" if case=="bad_image" else base64.b64encode(sample_png()).decode())
+                    png_base64="!" if case=="bad_image" else encoded)
     agent = worker.WindowObserver("daemon","observer","helper",clock=lambda:f.now,invoke=invoke)
     if mode:
         agent.recorder.enable(mode,f.scope,consent=True)
+    if case in ("withdraw_finish","late_finish"):
+        finish = agent.recorder.finish
+        def interrupted(*args, **kwargs):
+            serial = finish(*args, **kwargs)
+            assert serial == 1
+            if case=="withdraw_finish":
+                agent.withdraw()
+            else:
+                f.now += 3*images.SECOND
+            return serial
+        agent.recorder.finish = interrupted
     if case=="busy":
         assert agent.recorder.request("manual",f.evidence())
     serial = agent.collect(case if case in ("sample","incident") else "manual",
@@ -350,6 +365,10 @@ def test_external_observer_worker(images, case):
         agent.withdraw()
         agent.tick()
         assert agent.recorder.mode=="off"
+    elif case in ("withdraw_finish","late_finish"):
+        assert serial is None and not agent.recorder.timeline()
+        assert agent.recorder.mode=="off"
+        assert agent.recorder.counts["withdrawn" if case=="withdraw_finish" else "timeout"] == 1
     else:
         assert serial is None and not agent.recorder.counts["captured"]
         assert case=="busy" or agent.recorder.mode=="off"
@@ -357,3 +376,70 @@ def test_external_observer_worker(images, case):
             assert not calls
         if case=="denied":
             assert calls==[["helper","probe"]]
+
+
+@pytest.mark.parametrize("case", ["valid", "missing", "wrong", "writable", "symlink_swap",
+                                   "oversized", "nonexec", "changed_observer", "changed_binary"])
+def test_bound_executables(images, tmp_path, monkeypatch, case):
+    import diagnostic_image_worker as worker
+    import hashlib
+    roles = ("binary","observer","helper")
+    paths = [tmp_path / name for name in roles]
+    for path in paths:
+        path.write_bytes(path.name.encode())
+        path.chmod(0o700)
+    digests = {name:hashlib.sha256(name.encode()).hexdigest() for name in roles}
+    if case=="wrong":
+        digests["helper"] = digests["observer"]
+    if case=="writable":
+        paths[1].chmod(0o722)
+    if case=="nonexec":
+        paths[2].chmod(0o600)
+    if case=="oversized":
+        monkeypatch.setattr(worker.capture,"MAX_EXECUTABLE",5)
+    if case=="missing":
+        with pytest.raises(ValueError, match="digests"):
+            worker.WindowObserver(*paths)
+        return
+    if case in ("wrong","writable","nonexec","oversized"):
+        with pytest.raises(PermissionError):
+            worker.WindowObserver(*paths,expected_sha256=digests)
+        return
+    f = Fake(images)
+    calls = []
+    def synthetic(argv, **kwargs):
+        calls.append(argv)
+        if case=="changed_observer":
+            paths[1].write_bytes(b"replaced")
+        return {"schema":1,"supported":True,"authorized":True}
+    monkeypatch.setattr(worker.capture,"invoke",synthetic)
+    agent = worker.WindowObserver(*paths,clock=lambda:f.now,expected_sha256=digests)
+    agent.recorder.enable("manual", f.scope, consent=True)
+    if case=="valid":
+        assert agent._run([agent.helper,"probe"],f.now + images.SECOND,16384)["authorized"]
+        assert len(calls)==1
+        return
+    if case=="symlink_swap":
+        paths[2].unlink()
+        paths[2].symlink_to(paths[0])
+    if case=="changed_binary":
+        paths[0].write_bytes(b"replaced")
+    assert agent.collect("manual") is None
+    assert agent.recorder.mode=="off" and not agent.recorder.timeline()
+    assert len(calls)==(1 if case=="changed_observer" else 0)
+
+
+def test_refuse_another_trigger_during_preflight(images):
+    import diagnostic_image_worker as worker
+    f = Fake(images)
+    calls = []
+    def probe(argv, **kwargs):
+        calls.append(argv)
+        assert len(calls)==1
+        assert agent.collect("incident",incident=f.incident()) is None
+        return {"schema":1,"authorized":False,"supported":True}
+    agent = worker.WindowObserver("daemon","observer","helper",clock=lambda:f.now,invoke=probe)
+    agent.recorder.enable("buffered",f.scope,consent=True)
+    assert agent.collect("sample") is None
+    assert calls == [["helper","probe"]] and agent.recorder.counts["busy"]==1
+    assert agent.recorder.mode=="off"

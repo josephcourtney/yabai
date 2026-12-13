@@ -231,3 +231,96 @@ def test_cancellable_diagnostic_child():
         m.invoke([sys.executable,"-c","print('x'*8192)"],limit=64)
     with pytest.raises(ValueError,match="duplicate"):
         m.invoke([sys.executable,"-c",'''print('{"schema":1,"schema":1}')'''])
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"timeout":float("nan")}, {"timeout":float("inf")}, {"timeout":False},
+    {"timeout":-1}, {"timeout":61}, {"limit":True}, {"limit":1.5}, {"limit":0},
+])
+def test_invalid_probe_budget_never_spawns(kwargs, monkeypatch):
+    monkeypatch.setattr(m.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    with pytest.raises(ValueError):
+        m.invoke(["synthetic"], **kwargs)
+
+
+def test_invalid_numeric_and_nested_replies():
+    import sys
+    with pytest.raises(ValueError, match="nonfinite"):
+        m.invoke([sys.executable, "-c", '''print('{"schema":1,"value":1e999}')'''])
+    with pytest.raises(ValueError, match="deeply nested"):
+        m.invoke([sys.executable, "-c", '''print('['*10000+'0'+']'*10000)'''])
+
+
+def test_withdrawal_during_decode(monkeypatch):
+    import sys
+    import threading
+    event = threading.Event()
+    decode = m.json.loads
+    def withdraw(*args, **kwargs):
+        result = decode(*args, **kwargs)
+        event.set()
+        return result
+    monkeypatch.setattr(m.json, "loads", withdraw)
+    with pytest.raises(InterruptedError):
+        m.invoke([sys.executable, "-c", '''print('{"schema":1}')'''], cancelled=event)
+
+
+def test_failed_helper_with_inherited_stdout(tmp_path):
+    import subprocess
+    import sys
+    import time
+    # Leader exits immediately. Its child holds stdout after the leader exits.
+    marker = tmp_path / "survived"
+    script = """import subprocess,sys
+subprocess.Popen([sys.executable,"-c",
+    "import pathlib,sys,time; time.sleep(0.6); pathlib.Path(sys.argv[1]).touch()",sys.argv[1]])
+"""
+    with pytest.raises(subprocess.TimeoutExpired):
+        m.invoke([sys.executable, "-c", script, str(marker)], timeout=0.3)
+    time.sleep(0.8)
+    assert not marker.exists()
+
+
+def test_pin_rejects_substitution_during_or_before_command(monkeypatch, tmp_path):
+    target = tmp_path / "helper"
+    target.write_bytes(b"fixture")
+    target.chmod(0o700)
+    alias = tmp_path / "alias"
+    alias.symlink_to(target)
+    pin = m.PinnedExecutable(alias)
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"fixture")
+    replacement.chmod(0o700)
+    calls = []
+    def changed(argv, **kwargs):
+        calls.append(argv)
+        replacement.replace(target)
+        return {"schema":1}
+    monkeypatch.setattr(m, "invoke", changed)
+    with pytest.raises(PermissionError, match="changed"):
+        pin.run("probe")
+    with pytest.raises(PermissionError, match="changed"):
+        pin.run("probe")
+    assert calls == [[str(target.resolve()),"probe"]]
+
+
+def test_private_export_stops_at_byte_quota(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, "MAX_CAPTURE", 80)
+    class StopEarly(list):
+        def __iter__(self):
+            yield "x"*100
+            pytest.fail("continued serializing an oversized capture")
+    with pytest.raises(ValueError, match="retention cap"):
+        m.private_write(tmp_path/"private", {"data":StopEarly([1,2])})
+    assert not list((tmp_path/"private").glob("*.json"))
+
+def test_quoted_structure_and_numeric_limits():
+    import sys
+    import json
+    text = '"\\' + '['*100
+    good = {"schema":1,"text":text,"sequence":2**64-1}
+    def reply(value):
+        return m.invoke([sys.executable,"-c",f"print({json.dumps(value)!r})"])
+    assert reply(good) == good
+    with pytest.raises(ValueError, match="oversized reply integer"):
+        reply(dict(good,number=10**500))
