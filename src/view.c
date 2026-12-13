@@ -6,25 +6,51 @@ extern struct mouse_state g_mouse_state;
 
 #define INSERT_FEEDBACK_WIDTH 2
 #define INSERT_FEEDBACK_RADIUS 9
+// A hover must never become the insertion mode of a concurrent IPC or
+// admission operation. An explicit insertion already owns its leaf's marker.
+void insert_feedback_preview(struct window_node *node, int direction)
+{
+    if (!direction || (node && node->insert_dir)) node = NULL;
+    if (g_mouse_state.feedback_node && g_mouse_state.feedback_node != node)
+        insert_feedback_destroy(g_mouse_state.feedback_node);
+    if (!node || (g_mouse_state.feedback_node == node && g_mouse_state.feedback_dir == direction)) return;
+    g_mouse_state.feedback_node = node;
+    g_mouse_state.feedback_dir = direction;
+    insert_feedback_show(node);
+}
+
 void insert_feedback_show(struct window_node *node)
 {
-    CFTypeRef frame_region;
+    int direction = g_mouse_state.feedback_node == node ? g_mouse_state.feedback_dir : node->insert_dir;
+    if (direction != DIR_NORTH && direction != DIR_EAST && direction != DIR_SOUTH &&
+        direction != DIR_WEST && direction != STACK) return;
+    CFTypeRef frame_region = NULL;
     CGRect frame = {{node->area.x, node->area.y},{node->area.w, node->area.h}};
-    CGSNewRegionWithRect(&frame, &frame_region);
+    if (CGSNewRegionWithRect(&frame, &frame_region) != kCGErrorSuccess || !frame_region) return;
     frame.origin.x = 0; frame.origin.y = 0;
 
     if (!node->feedback_window.id) {
         uint64_t tags = (1ULL << 1) | (1ULL << 9);
         CFTypeRef empty_region = CGRegionCreateEmptyRegion();
-        SLSNewWindowWithOpaqueShapeAndContext(g_connection, 2, frame_region, empty_region, 13, &tags, 0, 0, 64, &node->feedback_window.id, NULL);
+        if (!empty_region) { CFRelease(frame_region); return; }
+        uint32_t id = 0;
+        CGError err = SLSNewWindowWithOpaqueShapeAndContext(g_connection, 2, frame_region, empty_region, 13, &tags, 0, 0, 64, &id, NULL);
         CFRelease(empty_region);
+        if (err != kCGErrorSuccess || !id) { CFRelease(frame_region); return; }
+        CGContextRef context = SLWindowContextCreate(g_connection, id, 0);
+        if (!context) {
+            SLSReleaseWindow(g_connection, id);
+            CFRelease(frame_region);
+            return;
+        }
+        node->feedback_window.id = id;
+        node->feedback_window.context = context;
 
         sls_window_disable_shadow(node->feedback_window.id);
         SLSSetWindowResolution(g_connection, node->feedback_window.id, 1.0f);
         SLSSetWindowOpacity(g_connection, node->feedback_window.id, 0);
         SLSSetWindowLevel(g_connection, node->feedback_window.id, window_level(node->window_order[0]));
         SLSSetWindowSubLevel(g_connection, node->feedback_window.id, window_sub_level(node->window_order[0]));
-        node->feedback_window.context = SLWindowContextCreate(g_connection, node->feedback_window.id, 0);
         CGContextSetLineWidth(node->feedback_window.context, INSERT_FEEDBACK_WIDTH);
         CGContextSetRGBFillColor(node->feedback_window.context,
                                    g_window_manager.insert_feedback_color.r,
@@ -52,7 +78,7 @@ void insert_feedback_show(struct window_node *node)
     CGFloat midx = CGRectGetMidX(frame);
     CGFloat midy = CGRectGetMidY(frame);
 
-    switch (node->insert_dir) {
+    switch (direction) {
     case DIR_NORTH: {
         clip_x = -0.5f * INSERT_FEEDBACK_WIDTH;
         clip_y = midy - 0.5f * INSERT_FEEDBACK_WIDTH;
@@ -83,12 +109,16 @@ void insert_feedback_show(struct window_node *node)
         clip_w = INSERT_FEEDBACK_WIDTH;
         clip_h = INSERT_FEEDBACK_WIDTH;
     } break;
+    default:
+        CFRelease(frame_region);
+        return;
     }
 
     CGRect rect = (CGRect) {{ 0.5f*INSERT_FEEDBACK_WIDTH, 0.5f*INSERT_FEEDBACK_WIDTH }, { frame.size.width - INSERT_FEEDBACK_WIDTH, frame.size.height - INSERT_FEEDBACK_WIDTH }};
     CGRect fill = CGRectInset(rect, 0.5f*INSERT_FEEDBACK_WIDTH, 0.5f*INSERT_FEEDBACK_WIDTH);
     CGRect clip = { { rect.origin.x + clip_x, rect.origin.y + clip_y }, { rect.size.width + clip_w, rect.size.height + clip_h } };
     CGPathRef path = CGPathCreateWithRoundedRect(rect, cgrect_clamp_x_radius(rect, INSERT_FEEDBACK_RADIUS), cgrect_clamp_y_radius(rect, INSERT_FEEDBACK_RADIUS), NULL);
+    if (!path) { CFRelease(frame_region); return; }
 
     SLSDisableUpdate(g_connection);
     SLSSetWindowShape(g_connection, node->feedback_window.id, 0.0f, 0.0f, frame_region);
@@ -114,7 +144,10 @@ static void insert_feedback_forget(struct window_node *node)
 
 void insert_feedback_destroy(struct window_node *node)
 {
-    if (g_mouse_state.feedback_node == node) g_mouse_state.feedback_node = NULL;
+    if (g_mouse_state.feedback_node == node) {
+        g_mouse_state.feedback_node = NULL;
+        g_mouse_state.feedback_dir = 0;
+    }
     if (node->feedback_window.id) {
         insert_feedback_forget(node);
 
@@ -414,7 +447,7 @@ static void window_node_split(struct view *view, struct window_node *node, struc
 void window_node_update(struct view *view, struct window_node *node)
 {
     if (window_node_is_leaf(node)) {
-        if (node->insert_dir) insert_feedback_show(node);
+        if (node->insert_dir || g_mouse_state.feedback_node == node) insert_feedback_show(node);
     } else {
         area_make_pair_for_node(view, node);
         window_node_update(view, node->left);
@@ -914,7 +947,7 @@ static struct window_node *view_remove_window_id(struct view *view, uint32_t wid
                       ? parent->parent
                       : view->root;
 
-    if (child->insert_dir) {
+    if (child->insert_dir || g_mouse_state.feedback_node == child) {
         bool drag_feedback = g_mouse_state.feedback_node == child;
         insert_feedback_destroy(parent);
         insert_feedback_forget(child);

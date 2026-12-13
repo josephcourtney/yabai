@@ -2004,6 +2004,7 @@ enum window_op_error window_manager_set_window_insertion(struct space_manager *s
     struct window_node *node = view_find_window_node(view, window->id);
     if (!node) return WINDOW_OP_ERROR_INVALID_SRC_NODE;
 
+    if (g_mouse_state.feedback_node == node) insert_feedback_preview(NULL, 0);
     // The marker belongs to the leaf. Its front ID may differ from the
     // selected member or change after a stack focus transition.
     if (view->insertion_point) {

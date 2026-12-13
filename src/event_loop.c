@@ -2561,11 +2561,7 @@ static EVENT_HANDLER(MOUSE_UP)
         struct window_node *b_node = window ? view_find_window_node(dst_view, window->id) : NULL;
 
         if (a_node && b_node && a_node != b_node) {
-            if (g_mouse_state.feedback_node) {
-                g_mouse_state.feedback_node->insert_dir = 0;
-                insert_feedback_destroy(g_mouse_state.feedback_node);
-                g_mouse_state.feedback_node = NULL;
-            }
+            insert_feedback_preview(NULL, 0);
 
             enum mouse_drop_action drop_action = mouse_determine_drop_action(&g_mouse_state, a_node, window, point);
             switch (drop_action) {
@@ -2608,10 +2604,7 @@ static EVENT_HANDLER(MOUSE_UP)
 err:
     g_mouse_state.window = NULL;
 res:
-    if (g_mouse_state.feedback_node) {
-        g_mouse_state.feedback_node->insert_dir = 0;
-        insert_feedback_destroy(g_mouse_state.feedback_node);
-    }
+    insert_feedback_preview(NULL, 0);
     bsp_resize_preview_cancel();
     g_mouse_state.preview_resize_active = false;
     g_mouse_state.live_resized = false;
@@ -2681,11 +2674,6 @@ static EVENT_HANDLER(MOUSE_DRAGGED)
         struct window_node *b_node = window ? view_find_window_node(dst_view, window->id) : NULL;
 
         if (a_node && b_node && a_node != b_node) {
-            if (g_mouse_state.feedback_node && g_mouse_state.feedback_node != b_node) {
-                g_mouse_state.feedback_node->insert_dir = 0;
-                insert_feedback_destroy(g_mouse_state.feedback_node);
-            }
-
             int insert_dir = 0;
             enum mouse_drop_action drop_action = mouse_determine_drop_action(&g_mouse_state, a_node, window, point);
             switch (drop_action) {
@@ -2715,17 +2703,9 @@ static EVENT_HANDLER(MOUSE_DRAGGED)
             // A stack target previews the whole stack, never a split edge.
             if (insert_dir && dst_view->layout == VIEW_STACK) insert_dir = STACK;
 
-            if (b_node->insert_dir != insert_dir) {
-                b_node->insert_dir = insert_dir;
-                insert_feedback_show(b_node);
-                g_mouse_state.feedback_node = b_node;
-            }
-        } else if (!b_node) {
-            if (g_mouse_state.feedback_node) {
-                g_mouse_state.feedback_node->insert_dir = 0;
-                insert_feedback_destroy(g_mouse_state.feedback_node);
-                g_mouse_state.feedback_node = NULL;
-            }
+            insert_feedback_preview(b_node, insert_dir);
+        } else {
+            insert_feedback_preview(NULL, 0);
         }
     }
 

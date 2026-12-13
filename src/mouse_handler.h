@@ -97,6 +97,7 @@ struct mouse_state
     bool bsp_resize_preview;
     bool preview_resize_active;
     struct window_node *feedback_node;
+    int feedback_dir;
 };
 
 static char *mouse_mod_str[] =

@@ -1,5 +1,43 @@
 #include <stdint.h>
 #include <assert.h>
+#include <CoreGraphics/CoreGraphics.h>
+// No WindowServer calls. Fail each successive allocation before drawing.
+static int stage, regions, released, contexts;
+static CGError fixture_region(CFTypeRef *out)
+{
+    if (!stage) return kCGErrorFailure;
+    *out = CFSTR("frame");
+    ++regions;
+    return kCGErrorSuccess;
+}
+static CFTypeRef fixture_empty(void)
+{
+    if (stage==1) return NULL;
+    ++regions;
+    return CFSTR("empty");
+}
+static void fixture_region_release(CFTypeRef ref)
+{
+    assert(ref && --regions>=0);
+}
+static CGError fixture_window(int cid,int type,CFTypeRef frame,CFTypeRef empty,int options,
+                              uint64_t *tags,float x,float y,int size,uint32_t *wid,void *context)
+{
+    assert(frame && empty && regions==2);
+    *wid = stage==3 ? 0 : 91;
+    return stage==2 ? kCGErrorFailure : kCGErrorSuccess;
+}
+static CGContextRef fixture_context(uint32_t id)
+{
+    assert(id==91 && stage==4);
+    ++contexts;
+    return NULL;
+}
+static void fixture_release(uint32_t id)
+{
+    assert(id==91 && stage==4);
+    ++released;
+}
 static uint64_t locations[128];
 static int membership_count = 1;
 static unsigned moves, probes, delayed, batches, partial;
@@ -166,6 +204,36 @@ int main(void)
     for (unsigned i=0; i<diag_snapshot.views; ++i) assert(!diag_snapshot.v[i].insertion_point);
     for (unsigned i=0; i<diag_snapshot.nodes; ++i)
         assert(!diag_snapshot.n[i].feedback_id && !diag_snapshot.n[i].insert_dir);
+    // Temporary drag feedback must not be consumed as an explicit command.
+    insert_feedback_preview(left.root, STACK);
+    assert(g_mouse_state.feedback_node == left.root);
+    assert(window_manager_set_window_insertion(sm, back, STACK) == WINDOW_OP_ERROR_SUCCESS);
+    assert(left.insertion_point == prior.window_order[0] && left.root->insert_dir == STACK);
+    assert(!g_mouse_state.feedback_node);
+    insert_feedback_preview(left.root, DIR_EAST);
+    assert(!g_mouse_state.feedback_node && left.root->insert_dir == STACK);
+    insert_feedback_preview(right.root, DIR_EAST);
+    assert(g_mouse_state.feedback_node == right.root && g_mouse_state.feedback_dir == DIR_EAST);
+    mouse_cancel_gesture(&g_mouse_state);
+    assert(!g_mouse_state.feedback_node && !g_mouse_state.feedback_dir);
+    assert(left.insertion_point == prior.window_order[0] && left.root->insert_dir == STACK);
+    assert(window_manager_set_window_insertion(sm, back, STACK) == WINDOW_OP_ERROR_SUCCESS);
+    assert(!left.insertion_point && !left.root->insert_dir);
+    insert_feedback_preview(left.root, STACK);
+    assert(!left.root->insert_dir && !left.insertion_point);
+    insert_feedback_preview(right.root, DIR_WEST);
+    assert(g_mouse_state.feedback_node == right.root && !left.root->insert_dir);
+    insert_feedback_preview(right.root, 0);
+    assert(!g_mouse_state.feedback_node && !right.root->insert_dir);
+    for (stage=0; stage<=4; ++stage) {
+        insert_feedback_preview(left.root, DIR_WEST);
+        assert(!regions && !left.root->feedback_window.id && !left.root->feedback_window.context);
+        assert(released==(stage==4) && contexts==released);
+        insert_feedback_preview(NULL, 0);
+        assert(!g_mouse_state.feedback_node && !g_mouse_state.feedback_dir);
+    }
+    stage=0;
+    check_tree(true);
     uint32_t list[] = {a.id,b.id};
     window_manager_check_for_windows_on_space(wm, &left, list, 2);
     assert(window_node_is_leaf(left.root) && left.root->window_count == 2);

@@ -22,7 +22,7 @@ def test_managed_placement(tmp_path):
             "window_space": "return locations[wid];",
         },
         "space.c": {"space_display_id": "return (uint32_t)(sid >> 32);", "space_is_user": "return false;", "space_is_visible": "return false;"},
-        "view.c": {"view_update": "return;", "insert_feedback_show": "return;"},
+        "view.c": {"view_update": "return;"},
         "event_loop.c": {"creation_server_owner": "return id && expected == 901;", "space_membership_probe_schedule": "++probes;"},
         "space_manager.c": {
             "space_transfer_destination_valid": "return sid == UINT64_C(0x100000001) || sid == UINT64_C(0x200000001);",
@@ -46,6 +46,21 @@ def test_managed_placement(tmp_path):
     for name, replacements in adapters.items():
         assert manifest.count(f'#include "{name}"') == 1
         content = (src / name).read_text()
+        if name == "view.c":
+            start = content.index("void insert_feedback_show(")
+            end = content.index("static void insert_feedback_forget(", start)
+            render = content[start:end]
+            for function, fake in {
+                "CGSNewRegionWithRect(&frame, &frame_region)": "fixture_region(&frame_region)",
+                "CGRegionCreateEmptyRegion()": "fixture_empty()",
+                "SLSNewWindowWithOpaqueShapeAndContext": "fixture_window",
+                "SLWindowContextCreate(g_connection, id, 0)": "fixture_context(id)",
+                "SLSReleaseWindow(g_connection, id)": "fixture_release(id)",
+                "CFRelease(": "fixture_region_release(",
+            }.items():
+                assert function in render
+                render = render.replace(function, fake)
+            content = content[:start] + render + content[end:]
         for function, body in replacements.items():
             pattern = rf"(^[\w *]+\b{function}\([^\n]*\)\n\{{).*?^\}}"
             content, count = re.subn(pattern, rf"\1 {body} }}", content, flags=re.M | re.S)

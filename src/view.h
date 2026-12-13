@@ -222,6 +222,7 @@ struct view
 #define view_set_flag(v, x)   ((v)->flags |=  (x))
 
 void insert_feedback_show(struct window_node *node);
+void insert_feedback_preview(struct window_node *node, int direction);
 void insert_feedback_destroy(struct window_node *node);
 void insert_feedback_rekey(struct window_node *node);
 

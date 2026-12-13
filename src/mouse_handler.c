@@ -405,9 +405,9 @@ static void mouse_cancel_gesture(struct mouse_state *state)
     if (state->live_resized && state->window)
         view_clear_live_resize_requests(window_manager_find_managed_window(&g_window_manager, state->window));
     if (state->feedback_node) {
-        state->feedback_node->insert_dir = 0;
         insert_feedback_destroy(state->feedback_node);
         state->feedback_node = NULL;
+        state->feedback_dir = 0;
     }
     mouse_abort_bsp_preview_gesture(state);
     state->window = NULL;
