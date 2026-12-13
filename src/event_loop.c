@@ -3318,7 +3318,7 @@ struct float_recovery_job {
     AXUIElementRef ref, app;
     pid_t pid;
     uint32_t wid;
-    uint64_t token, intent, epoch, mission, gesture, sid, started;
+    uint64_t token, intent, sticky_revision, epoch, mission, gesture, sid, started;
     CGRect prior_frame;
     struct window_ax_observation observation;
     bool observed;
@@ -3338,7 +3338,7 @@ static bool float_recovery_candidate(struct window *w)
 {
     return w && w->application && w->ref && w->application->ref &&
         __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)==&w->id &&
-        g_window_manager.manage && w->is_root && w->is_eligible &&
+        g_window_manager.manage && w->is_root && w->is_eligible && !w->sticky_requested &&
         float_policy_recoverable(w->float_origin) && window_check_flag(w, WINDOW_FLOAT) &&
         !window_check_flag(w, WINDOW_MINIMIZE|WINDOW_FULLSCREEN) &&
         !window_check_rule_flag(w, WINDOW_RULE_MANAGED) &&
@@ -3381,6 +3381,7 @@ static void float_recovery_pump(void)
     job->app=(AXUIElementRef)CFRetain(candidate->application->ref);
     job->pid=candidate->application->pid; job->wid=candidate->id;
     job->token=candidate->event_token; job->intent=candidate->float_revision;
+    job->sticky_revision=candidate->sticky_revision;
     job->epoch=diag_epoch; job->mission=g_mission_control_reconcile_generation;
     job->gesture=float_recovery_gesture_revision;
     job->sid=sid; job->started=now; job->prior_frame=candidate->frame;
@@ -3400,6 +3401,7 @@ static EVENT_HANDLER(FLOAT_RECOVERY_RESULT)
     bool current=float_recovery_candidate(w) && w->event_token==job->token &&
         w->ref==job->ref && w->application->ref==job->app &&
         w->application->pid==job->pid && w->float_revision==job->intent &&
+        w->sticky_revision==job->sticky_revision &&
         CGRectEqualToRect(w->frame,job->prior_frame) &&
         job->epoch==diag_epoch && job->mission==g_mission_control_reconcile_generation &&
         job->gesture==float_recovery_gesture_revision &&

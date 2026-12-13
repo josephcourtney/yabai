@@ -312,6 +312,7 @@ static int exercise(void)
         table_add(&wm->window,&w[i].id,&w[i]);
         if (!i && floating) {
             w->flags = WINDOW_FLOAT | (sticky ? WINDOW_STICKY : 0);
+            w->sticky_requested = sticky;
             w->float_origin = FLOAT_USER;
             if (CASE("float-local") || CASE("unstick-local")) locations[0] = target_sid;
             continue;
@@ -354,6 +355,8 @@ static int exercise(void)
         CHECK(!!window_check_flag(w, WINDOW_FLOAT) == (floating && !ok));
         CHECK(w->float_revision == (floating && ok));
         CHECK(!!window_check_flag(w, WINDOW_STICKY) == (sticky && !ok && !CASE("unstick-budget") && !CASE("unstick-anchor")));
+        CHECK(w->sticky_requested == window_check_flag(w, WINDOW_STICKY));
+        CHECK(w->sticky_revision == (sticky && !w->sticky_requested));
         CHECK(window_manager_find_managed_window(wm,w) == (ok ? &b : floating ? NULL : &a));
         CHECK(window_manager_find_managed_window(wm,w+1) == &a && window_manager_find_managed_window(wm,w+2) == &b);
         if (ok) {

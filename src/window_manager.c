@@ -309,7 +309,7 @@ bool window_manager_should_manage_window(struct window *window)
 {
     if (!window->is_root)                           return false;
     if (window_check_flag(window, WINDOW_FLOAT))    return false;
-    if (window_is_sticky(window->id))               return false;
+    if (window->sticky_requested || window_is_sticky(window->id)) return false;
     if (window_check_flag(window, WINDOW_MINIMIZE)) return false;
     if (window->application->is_hidden)             return false;
 
@@ -1662,7 +1662,7 @@ struct window *window_manager_register_window(struct space_manager *sm, struct w
             // A rule or scratchpad may already have supplied explicit intent.
             if (window->float_origin != FLOAT_NONE) goto out;
             unsigned reasons = float_policy_reasons(wm->manage,
-                window_is_sticky(window->id), window_can_move(window),
+                window->sticky_requested || window_is_sticky(window->id), window_can_move(window),
                 window_is_standard(window), window_level_is_standard(window),
                 window_can_resize(window), window_is_undersized(window),
                 window->frame.size.width > 0 && window->frame.size.height > 0);
@@ -2572,7 +2572,7 @@ static enum window_op_error managed_anchor_transfer(struct space_manager *sm, st
             !window_check_flag(moving,WINDOW_FLOAT)) goto uncertain;
         // Record a confirmed unstick even if the subsequent move fails.
         // Leave FLOAT set until the final layout commit.
-        if (requested) window_clear_flag(moving,WINDOW_STICKY);
+        if (requested) window_record_sticky_request(moving,false);
         send.src.view = table_find(&sm->view,&send.src.sid);
         send.src.uuid = send.src.view ? send.src.view->uuid : NULL;
     }
@@ -2988,11 +2988,11 @@ void window_manager_make_window_sticky(struct space_manager *sm, struct window_m
                 window_manager_remove_managed_window(wm, window->id);
                 window_manager_purify_window(wm, window);
             }
-            window_set_flag(window, WINDOW_STICKY);
+            window_record_sticky_request(window,true);
         }
     } else {
         if (scripting_addition_set_sticky(window->id, false)) {
-            window_clear_flag(window, WINDOW_STICKY);
+            window_record_sticky_request(window,false);
 
             if (!window->defer_active_space_tiling && !window_check_flag(window, WINDOW_FLOAT)) {
                 if ((window_manager_should_manage_window(window)) && (!window_manager_find_managed_window(wm, window))) {

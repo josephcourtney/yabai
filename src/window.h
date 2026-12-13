@@ -138,6 +138,8 @@ struct window
     bool live_resize_has_request;
     bool is_root;
     bool is_eligible;
+    bool sticky_requested;
+    uint64_t sticky_revision;
     enum float_origin float_origin;
     unsigned float_reasons, float_initial_reasons;
     uint64_t float_revision, float_changed_ns, float_probe_after_ns;
@@ -174,6 +176,16 @@ enum window_rule_flag
 static inline bool window_check_flag(struct window *w, enum window_flag x) { return w->flags & x; }
 static inline void window_clear_flag(struct window *w, enum window_flag x) { w->flags &= ~x; }
 static inline void window_set_flag(struct window *w, enum window_flag x) { w->flags |= x; }
+
+// An acknowledged request carries intent even if membership still reports
+// one Space. A sticky flag sampled at creation alone has no such authority.
+static inline void window_record_sticky_request(struct window *w, bool enabled)
+{
+    w->sticky_requested = enabled;
+    if (enabled) window_set_flag(w, WINDOW_STICKY);
+    else window_clear_flag(w, WINDOW_STICKY);
+    ++w->sticky_revision; // invalidate probes across an on/off cycle too
+}
 
 static inline bool window_check_rule_flag(struct window *w, enum window_rule_flag x) { return w->rule_flags & x; }
 static inline void window_clear_rule_flag(struct window *w, enum window_rule_flag x) { w->rule_flags &= ~x; }
