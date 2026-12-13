@@ -102,6 +102,7 @@ bool application_is_hidden(struct application *application);
 uint32_t application_main_window(struct application *application);
 uint32_t application_focused_window(struct application *application);
 CFArrayRef application_window_list(struct application *application);
+bool application_read_window_id(struct application *application, AXUIElementRef ref, uint32_t *wid);
 bool application_prepare_observer(struct application *application);
 void application_attach_observer(struct application *application);
 void application_detach_observer(struct application *application);

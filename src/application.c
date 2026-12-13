@@ -168,6 +168,24 @@ CFArrayRef application_window_list(struct application *application)
     return window_list_ref;
 }
 
+// A usable list row can still be Finder's desktop element (no window ID).
+// Return false for incomplete evidence, including errors with nonzero outputs.
+bool application_read_window_id(struct application *application, AXUIElementRef ref, uint32_t *wid)
+{
+    *wid = 0;
+    if (!ref || CFGetTypeID(ref) != AXUIElementGetTypeID()) return false;
+
+    uint32_t id = 0;
+    AXError status = diag_ax_id(ref, &id);
+    if (!id) return status == kAXErrorSuccess || status == kAXErrorNoValue;
+    if (status != kAXErrorSuccess) return false;
+
+    pid_t pid = 0;
+    if (diag_ax_pid(ref, &pid) != kAXErrorSuccess || pid != application->pid) return false;
+    *wid = id;
+    return true;
+}
+
 struct application *application_create(struct process *process)
 {
     struct application *application = malloc(sizeof(struct application));

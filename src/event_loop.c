@@ -1305,11 +1305,11 @@ static EVENT_HANDLER(WINDOW_CREATED)
 {
     struct window_refresh_event event = *(struct window_refresh_event *)context;
     free(context);
-    uint32_t window_id = event.id;
+    uint32_t window_id = event.id, observed_id;
     struct application *application = window_manager_find_application(&g_window_manager, event.pid);
     if (!application || application->reconcile_generation != event.generation ||
         window_manager_find_window(&g_window_manager, window_id) ||
-        ax_window_id(event.ref) != window_id || ax_window_pid(event.ref) != event.pid ||
+        !application_read_window_id(application, event.ref, &observed_id) || !observed_id || observed_id != window_id ||
         !creation_server_owner(window_id, event.pid) ||
         qualification_recovery_suppress(application,window_id)) {
         CFRelease(event.ref);

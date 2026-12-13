@@ -2331,7 +2331,11 @@ static bool queue_missing_application_windows(struct application *application, i
     CFIndex count = CFArrayGetCount(window_list);
     for (CFIndex i = 0; i < count; ++i) {
         AXUIElementRef ref = (AXUIElementRef) CFArrayGetValueAtIndex(window_list, i);
-        uint32_t wid = ax_window_id(ref);
+        uint32_t wid;
+        if (!application_read_window_id(application, ref, &wid)) {
+            complete = false;
+            continue;
+        }
         if (!wid || window_manager_find_window(&g_window_manager, wid)) continue;
 
         struct window_refresh_event *event = malloc(sizeof(*event));
