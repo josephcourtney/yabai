@@ -18,7 +18,7 @@ test-c:
     make -C tests
 
 # Full offline/local unit-test gate (no GitHub Actions).
-test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery test-geometry
+test-local: test-python test-c test-c1-portable test-c2-portable test-o1-portable test-p0-portable test-float-policy test-registration-recovery test-geometry test-native-tabs
 
 # Portable C2 transport/SA parser and sanitizer fixtures.
 test-c2-portable:
@@ -328,14 +328,19 @@ qualify-registration space_index space_id display_id output *options:
     python3 scripts/qualify_float_recovery.py --registration-only --allow-ui --space-index {{quote(space_index)}} --space-id {{quote(space_id)}} --display-id {{quote(display_id)}} --output {{quote(output)}} {{options}}
 
 # Pure split feasibility and exhaustive reference comparisons.
-test-geometry:
+test-geometry: (_test-policy "layout_geometry layout_learning")
+
+# Group identity and deferred visibility classification.
+test-native-tabs: (_test-policy "native_tabs")
+
+_test-policy units:
     #!/usr/bin/env bash
     set -euo pipefail
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     for flags in '-O2' '-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all'; do
-        for unit in layout_geometry layout_learning; do
-            clang -std=c11 -Wall -Wextra -Werror $flags "tests/portable/$unit.c" -lm -o "$tmp/geometry"
-            python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/geometry"
+        for unit in {{units}}; do
+            clang -std=c11 -Wall -Wextra -Werror $flags "tests/portable/$unit.c" -lm -o "$tmp/policy"
+            python3 -c 'import subprocess,sys; subprocess.run([sys.argv[1]], timeout=30, check=True)' "$tmp/policy"
         done
     done
