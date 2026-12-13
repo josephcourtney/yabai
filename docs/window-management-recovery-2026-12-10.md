@@ -50,3 +50,7 @@ Coverage: FQ1, FQ2, FQ3, FQ4, FQ5, FQ9 and FQ12 automated; FQ7 destroy/recreate 
 ### First FQ run: 2026-12-10
 
 The run reached FQ2: daemon management history records window 26649/token 64424536089 with automatic origin, initial reason 32 (small fixed), and no structural violations. The independent witness rejected movability; the original raw AX sample was not retained. Treat numeric CF Boolean boxing vs JSON boolean as the leading hypothesis, not a proven raw value. The driver now emits explicit JSON booleans and the runner accepts only boolean or integer 0/1 with AX success. Rejected samples retain raw AX status/value and exact fixture witness. Cleanup now requests graceful fixture quit, records target Space and CG obstruction identities/geometry, and retries only verified retiring fixture identity, never foreign membership. Native qualification remains required.
+
+### December 13 · FQ hold coverage
+
+At 9cb25b22 a 12.1-second first observation could certify a 12-second exclusion. A delayed wakeup could also leave the interval unobserved. Three clock controls failed in a Tart guest copy. The hold now measures from the first completed sample through the last, refusing observation gaps above three 600 ms poll intervals including the initial read. This conservative sampling limit still cannot exclude transitions between reads. Reports retain span, sample durations and maximum gap including the partial FQ7 control. All 27 float runner tests passed in the same guest copy. Live FQ requires the updated runner and a newly qualified checkout.

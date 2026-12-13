@@ -131,3 +131,37 @@ def test_registration_history_requires_exact_ordered_identity():
         verify_r1_history({"registration":dict(data["registration"],events=rows[::-1])},5,6,7,8)
     with pytest.raises(Refused):
         verify_r1_history({"registration":dict(data["registration"],candidates=[{"id":8,"pid":5}])},5,6,7,8)
+
+
+@pytest.mark.parametrize("delay", [12.1, 0.0])
+def test_hold_rejects_blind_interval(monkeypatch, delay):
+    import qualify_float_recovery as q
+    from types import SimpleNamespace
+
+    now = [0.0]
+    def advance(seconds):
+        now[0] += seconds
+    def sample(*args):
+        advance(delay)
+    monkeypatch.setattr(q, "time", SimpleNamespace(monotonic=lambda: now[0],
+                                                  sleep=lambda _: advance(12.1)))
+    with pytest.raises(Refused, match="observation gap"):
+        q.Session.hold(SimpleNamespace(sample=sample), {}, "user", True)
+
+
+def test_hold_spans_completed_observations(monkeypatch):
+    import qualify_float_recovery as q
+    from types import SimpleNamespace
+
+    now = [0.0]
+    completed = []
+    def advance(seconds):
+        now[0] += seconds
+    def sample(*args):
+        advance(0.5)
+        completed.append(now[0])
+    monkeypatch.setattr(q, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=advance))
+    result = q.Session.hold(SimpleNamespace(sample=sample), {}, "user", True, seconds=6)
+    assert completed[-1] - completed[0] >= 6
+    assert result["samples"] == len(completed)
+    assert result["span_seconds"] == pytest.approx(completed[-1] - completed[0])

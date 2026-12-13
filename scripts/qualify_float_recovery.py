@@ -471,18 +471,30 @@ class Session:
         return result
 
     def hold(self,fixture,origin,resizable,seconds=12,**kwargs):
-        deadline=time.monotonic()+seconds
-        samples=0; durations=[]
+        first=None
+        previous=time.monotonic()
+        durations=[]
+        max_gap=0
         while True:
             start=time.monotonic()
             # A missing or contradictory observation invalidates the hold,
             # rather than silently restarting its clock.
             self.sample(fixture,origin,resizable,**kwargs)
-            durations.append(round((time.monotonic()-start)*1000,3));samples+=1
-            if time.monotonic()>=deadline:
+            completed=time.monotonic()
+            gap=completed-previous
+            # More than three polling intervals blind cannot witness continuity.
+            if gap>1.8:
+                raise Refused(f"hold observation gap of {gap:.3f}s")
+            max_gap=max(max_gap,gap)
+            previous=completed
+            durations.append(round((completed-start)*1000,3))
+            if first is None:
+                first=completed
+            elif completed-first>=seconds:
                 break
             time.sleep(.6)
-        return {"samples":samples,"minimum_seconds":seconds,"observation_ms":durations}
+        return {"samples":len(durations),"minimum_seconds":seconds,"observation_ms":durations,
+                "span_seconds":completed-first,"max_gap_seconds":max_gap}
 
     def close(self):
         self.fixture_action("close")
@@ -634,8 +646,8 @@ class Session:
         new=self.fixture_action("normal",empty=True)
         new_state=self.await_state(new,"none",True)
         check_successor(old_state,new_state)
-        self.hold(new,"none",True,generation=new_state["internal"]["generation"],seconds=6)
-        self.report["phases"]["FQ7"].update(result="partial",old=old_state,new=new_state,
+        hold=self.hold(new,"none",True,generation=new_state["internal"]["generation"],seconds=6)
+        self.report["phases"]["FQ7"].update(result="partial",old=old_state,new=new_state,hold=hold,
             limitation="destroy/recreate verified; no deterministic in-flight observation barrier")
         self.checkpoint()
         self.close()
