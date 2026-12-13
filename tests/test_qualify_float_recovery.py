@@ -188,3 +188,22 @@ def test_guard_retains_first_bounded_obstruction_without_titles():
     with pytest.raises(Refused):
         Session.guard(session)
     assert session.report["scope_refusal"]["windows"][0]["id"] == 2
+
+
+def test_hold_poll_period_includes_probe_time(monkeypatch):
+    import qualify_float_recovery as q
+    from types import SimpleNamespace
+
+    now = [0.]
+    starts = []
+    def advance(delay):
+        now[0] += delay
+    def sample(*args):
+        starts.append(now[0])
+        advance(1.4 if len(starts)==2 else .4)
+    monkeypatch.setattr(q, "time", SimpleNamespace(monotonic=lambda:now[0], sleep=advance))
+    result = q.Session.hold(SimpleNamespace(sample=sample), {}, "rule", True, seconds=6)
+    assert starts[:4] == pytest.approx([0, .6, 2, 2.6])
+    assert result["max_gap_seconds"] == pytest.approx(1.6)
+    assert result["span_seconds"] >= 6
+    assert len(starts) <= 12

@@ -54,3 +54,7 @@ The run reached FQ2: daemon management history records window 26649/token 644245
 ### December 13 · FQ hold coverage
 
 At 9cb25b22 a 12.1-second first observation could certify a 12-second exclusion. A delayed wakeup could also leave the interval unobserved. Three clock controls failed in a Tart guest copy. The hold now measures from the first completed sample through the last, refusing observation gaps above three 600 ms poll intervals including the initial read. This conservative sampling limit still cannot exclude transitions between reads. Reports retain span, sample durations and maximum gap including the partial FQ7 control. All 27 float runner tests passed in the same guest copy. Live FQ requires the updated runner and a newly qualified checkout.
+
+### December 13 · FQ timing refusal in Tart
+
+At e41a979 the inset trial passed FQ2, FQ1, FQ9, FQ3 and FQ5. The validated FQ4 rule reads included a 2.213-second gap. The 1.8-second guard stopped the run. No contradictory sample was seen, but continuous exclusion remains unproven. The prior loop always added 600 ms after the read. The last two observation timestamps alone cannot attribute all elapsed time to a specific command. A simulated 400 ms first read and 1.4 s second read reproduced a two-second gap. The revised loop budgets the same 600 ms between starts, without catch-up bursts. It reports wait and probe separately on failure and keeps the maximum gap and full hold duration unchanged. The new control and all other focused runner tests passed in the VM. Confirm in a new combined run.

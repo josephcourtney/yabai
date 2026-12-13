@@ -536,7 +536,8 @@ class Session:
             gap=completed-previous
             # More than three polling intervals blind cannot witness continuity.
             if gap>1.8:
-                raise Refused(f"hold observation gap of {gap:.3f}s")
+                raise Refused(f"hold observation gap of {gap:.3f}s "
+                              f"(wait {start-previous:.3f}s, probe {completed-start:.3f}s)")
             max_gap=max(max_gap,gap)
             previous=completed
             durations.append(round((completed-start)*1000,3))
@@ -544,7 +545,11 @@ class Session:
                 first=completed
             elif completed-first>=seconds:
                 break
-            time.sleep(.6)
+            # Space starts by at least 600 ms. A slow read already consumed
+            # its interval. Do not add another full sleep or queue catch-up.
+            delay=.6-(completed-start)
+            if delay>0:
+                time.sleep(delay)
         return {"samples":len(durations),"minimum_seconds":seconds,"observation_ms":durations,
                 "span_seconds":completed-first,"max_gap_seconds":max_gap}
 
