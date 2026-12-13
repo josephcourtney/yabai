@@ -36,3 +36,5 @@ Git blob hashes for the tested extracts and inputs follow. The extracts are gene
 ## Remaining production gaps
 
 Critical overflow increments a process-local counter and immediately exits. No durable failure record, orderly cancellation, restart/reconciliation or outstanding client outcome is proven. The real dispatcher has no stop-and-join protocol. An abandoned reservation still prevents progress, and coalescing assumes the tap generation ordering guaranteed by joining the prior producer before replacement. This fixture measures neither actual handler effects nor daemon performance, starvation, or behavior under sustained traffic. Keep the broader C1 and matched latency gates open.
+
+The subsequent [P0.5 wake](p05-settlement.md) adds a disposable rejection and latch reset to the native fixture. The earlier blob identities describe the original dispatch qualification only.

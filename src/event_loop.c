@@ -3061,20 +3061,47 @@ static void layout_effect_write(struct window *w,unsigned index,AXError status)
     if(status!=kAXErrorSuccess) ++layout_effect_write_errors;
 }
 
+static bool layout_effect_wake_pending, layout_effect_work;
+#define LAYOUT_PUMP_NS UINT64_C(50000000)
+
+// At most one disposable wake in the timer or FIFO. The owner alone
+// observes pending effects, including when no AX notification follows.
+static void layout_effect_schedule(void)
+{
+    if (__atomic_exchange_n(&layout_effect_wake_pending,true,__ATOMIC_ACQ_REL)) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,LAYOUT_PUMP_NS),dispatch_get_main_queue(),^{
+        event_loop_post(&g_event_loop,LAYOUT_EFFECT_WAKE,NULL,0);
+    });
+}
+
+static EVENT_HANDLER(LAYOUT_EFFECT_WAKE)
+{
+    __atomic_store_n(&layout_effect_wake_pending,false,__ATOMIC_RELEASE);
+}
+
 static void layout_effect_end(struct window *w)
 {
-    if(diag_owner && w->layout_effect.state==LAYOUT_EFFECT_PENDING && !w->layout_effect.started)
+    if(diag_owner && w->layout_effect.state==LAYOUT_EFFECT_PENDING && !w->layout_effect.started) {
         w->layout_effect.started=diag_now();
+        if (!w->layout_effect.started) {
+            w->layout_effect.state=LAYOUT_EFFECT_UNOBSERVABLE;
+            ++layout_effect_unobservable;
+            return;
+        }
+        layout_effect_work=true;
+        layout_effect_schedule();
+    }
 }
 
 static bool layout_effect_scope(struct window *w,struct view **out)
 {
-    if(!w || !w->application || w->application->is_hidden ||
+    if(!w || !w->ref || !w->event_token || !w->application || w->application->is_hidden ||
+       __atomic_load_n(&w->id_ptr,__ATOMIC_ACQUIRE)!=&w->id ||
        window_check_flag(w,WINDOW_MINIMIZE|WINDOW_FULLSCREEN|WINDOW_FLOAT|WINDOW_STICKY) ||
        g_mission_control_mode || g_mouse_state.current_action!=MOUSE_MODE_NONE ||
        g_mouse_state.preview_resize_active || g_window_manager.window_animation_duration) return false;
     struct view *v=window_manager_find_managed_window(&g_window_manager,w);
-    if(!v || v->layout!=VIEW_BSP || !space_is_visible(v->sid) || window_space(w->id)!=v->sid) return false;
+    if(!v || v->layout!=VIEW_BSP || !v->sid || !space_is_visible(v->sid) || window_single_space(w->id)!=v->sid) return false;
     struct window_node *n=view_find_window_node(v,w->id);
     if(!n || n->zoom || n->window_count!=1) return false;
     struct layout_effect_frame target={n->area.x,n->area.y,n->area.w,n->area.h};
@@ -3099,6 +3126,10 @@ static bool layout_effect_cg_frame(struct layout_effect_job *job)
 {
     CFArrayRef list=CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,job->wid);
     if(!list) return false;
+    if(CFGetTypeID(list)!=CFArrayGetTypeID() || CFArrayGetCount(list)!=1) {
+        CFRelease(list);
+        return false;
+    }
     bool ok=false;
     for(CFIndex i=0;i<CFArrayGetCount(list);++i) {
         CFDictionaryRef d=CFArrayGetValueAtIndex(list,i);
@@ -3107,6 +3138,7 @@ static bool layout_effect_cg_frame(struct layout_effect_job *job)
         CFDictionaryRef bounds=CFDictionaryGetValue(d,kCGWindowBounds);
         int64_t actual=0,owner=0;
         if(id&&pid&&bounds&&CFGetTypeID(id)==CFNumberGetTypeID()&&CFGetTypeID(pid)==CFNumberGetTypeID()&&
+           !CFNumberIsFloatType(id)&&!CFNumberIsFloatType(pid)&&
            CFGetTypeID(bounds)==CFDictionaryGetTypeID()&&CFNumberGetValue(id,kCFNumberSInt64Type,&actual)&&
            CFNumberGetValue(pid,kCFNumberSInt64Type,&owner)&&actual==job->wid&&owner==job->pid) {
             ok=CGRectMakeWithDictionaryRepresentation(bounds,&job->cg)&&layout_effect_valid(layout_effect_rect(job->cg));
@@ -3133,10 +3165,14 @@ static void layout_effect_observe(struct layout_effect_job *job)
 
 static void layout_effect_pump(void)
 {
-    if(diag_level()<DIAG_STANDARD || layout_effect_pending) return;
+    if(diag_level()<DIAG_STANDARD || !layout_effect_work) return;
     uint64_t now=diag_now();
-    if(diag_elapsed(layout_effect_last_pump,now)<UINT64_C(50000000) && layout_effect_last_pump) return;
+    if (layout_effect_last_pump && now>=layout_effect_last_pump && now-layout_effect_last_pump<LAYOUT_PUMP_NS) {
+        layout_effect_schedule();
+        return;
+    }
     layout_effect_last_pump=now;
+    layout_effect_work=false;
     struct window *candidate=NULL;
     struct view *candidate_view=NULL;
     table_for(struct window *w,g_window_manager.window,{
@@ -3145,16 +3181,23 @@ static void layout_effect_pump(void)
         if(now<e->started || now-e->started>=LAYOUT_EFFECT_DEADLINE_NS) {
             e->state=LAYOUT_EFFECT_UNOBSERVABLE; ++layout_effect_unobservable; continue;
         }
-        if(now-e->started<LAYOUT_EFFECT_SETTLE_NS ||
+        layout_effect_work=true;
+        if(layout_effect_pending || now-e->started<LAYOUT_EFFECT_SETTLE_NS ||
            (e->last_ns && now-e->last_ns<LAYOUT_EFFECT_SETTLE_NS)) continue;
         if(e->epoch!=diag_epoch) {
             e->state=LAYOUT_EFFECT_SUPERSEDED; ++layout_effect_stale; continue;
         }
-        if(!candidate || e->serial<candidate->layout_effect.serial) candidate=w;
+        if(!candidate || e->last_ns<candidate->layout_effect.last_ns ||
+           (e->last_ns==candidate->layout_effect.last_ns && e->serial<candidate->layout_effect.serial)) candidate=w;
     })
+    if(layout_effect_work) layout_effect_schedule();
     if(!candidate) return;
     if(!layout_effect_scope(candidate,&candidate_view)) {
         candidate->layout_effect.state=LAYOUT_EFFECT_SUPERSEDED; ++layout_effect_stale; return;
+    }
+    now=diag_now();
+    if (now<candidate->layout_effect.started || now-candidate->layout_effect.started>=LAYOUT_EFFECT_DEADLINE_NS) {
+        candidate->layout_effect.state=LAYOUT_EFFECT_UNOBSERVABLE; ++layout_effect_unobservable; return;
     }
     if(!layout_effect_worker) layout_effect_worker=dispatch_queue_create("yabai.layout.readback",DISPATCH_QUEUE_SERIAL);
     struct layout_effect_job *job=layout_effect_worker?calloc(1,sizeof(*job)):NULL;
@@ -3175,7 +3218,7 @@ static EVENT_HANDLER(LAYOUT_EFFECT_RESULT)
     struct window *w=window_manager_find_window(&g_window_manager,job->wid);
     struct view *v=NULL;
     enum layout_effect_state result=LAYOUT_EFFECT_SUPERSEDED;
-    if(diag_level()>=DIAG_STANDARD && w && w->ref==job->ref &&
+    if(diag_level()>=DIAG_STANDARD && w && w->application && w->ref==job->ref &&
        w->application->pid==job->pid && w->layout_effect.state==LAYOUT_EFFECT_PENDING &&
        layout_effect_scope(w,&v) &&
        layout_effect_current(job->token,w->event_token,job->serial,w->layout_effect.serial,
@@ -3482,7 +3525,8 @@ static bool event_loop_try_post(struct event_loop *event_loop, enum event_type t
     // Only retryable work may be refused at the reserve threshold. A
     // rejected context is disposed here, regardless of the caller.
     bool expendable = type == MOUSE_MOVED || type == DAEMON_MESSAGE ||
-                      type == DIAGNOSTIC_TICK || type == MOUSE_TAP_RETRY || type == WINDOW_CREATED;
+                      type == DIAGNOSTIC_TICK || type == LAYOUT_EFFECT_WAKE ||
+                      type == MOUSE_TAP_RETRY || type == WINDOW_CREATED;
     uint64_t limit = expendable ? EVENT_QUEUE_CAPACITY - EVENT_QUEUE_CRITICAL_RESERVE
                                 : EVENT_QUEUE_CAPACITY;
     if ((type == APPLICATION_FRONT_SWITCHED || type == WINDOW_FOCUSED) && !param1)
@@ -3504,6 +3548,11 @@ static bool event_loop_try_post(struct event_loop *event_loop, enum event_type t
         if (type == MOUSE_TAP_RETRY) {
             __atomic_add_fetch(&g_mouse_state.retry_refusals, 1, __ATOMIC_RELAXED);
             __atomic_store_n(&g_mouse_state.retry_pending, false, __ATOMIC_RELEASE);
+            return false;
+        }
+        if (type == LAYOUT_EFFECT_WAKE) {
+            __atomic_add_fetch(&diag_tick_skipped,1,__ATOMIC_RELAXED);
+            __atomic_store_n(&layout_effect_wake_pending,false,__ATOMIC_RELEASE);
             return false;
         }
         if (type == DIAGNOSTIC_TICK) {

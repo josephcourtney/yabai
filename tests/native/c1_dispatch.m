@@ -17,6 +17,7 @@ struct { int threads[4]; } g_message_loop;
 static struct event_loop loop;
 static struct process process = {.references = 1};
 static struct { unsigned generation, stale_samples, retry_refusals; bool retry_pending; } g_mouse_state;
+static bool layout_effect_wake_pending;
 static bool diag_owner, diag_own_request, diag_timer_pending;
 static unsigned diag_current_event, diag_revision, diag_epoch, diag_tick_skipped;
 static unsigned float_recovery_gesture_revision, g_reconcile_metadata_revision, diag_title_events_aggregated;
@@ -165,6 +166,9 @@ static void reject_expendable(void)
     diag_timer_pending = g_mouse_state.retry_pending = true;
     assert(!event_loop_try_post(&loop, DIAGNOSTIC_TICK, NULL, 0));
     assert(!diag_timer_pending && diag_tick_skipped == 1);
+    layout_effect_wake_pending = true;
+    assert(!event_loop_try_post(&loop, LAYOUT_EFFECT_WAKE, NULL, 0));
+    assert(!layout_effect_wake_pending && diag_tick_skipped == 2);
     assert(!event_loop_try_post(&loop, MOUSE_TAP_RETRY, NULL, 0));
     assert(!g_mouse_state.retry_pending && g_mouse_state.retry_refusals == 1);
     struct message_request *request = message_request_create();
