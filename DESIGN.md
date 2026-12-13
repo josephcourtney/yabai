@@ -1,6 +1,6 @@
 # DESIGN — Intent-driven window organization and runtime diagnostics
 
-[December 13 development evidence](docs/integration-2026-12-13.md) records the signed 82defdc7 checkpoint, including owner memory bounds, private socket publication, startup management and coalesced membership probes. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
+[December 13 development evidence](docs/integration-2026-12-13.md) records the signed 7506a7e5 checkpoint, including swap revalidation, failed AX reads, private evidence verification and the opt-in image worker under synthetic tests. New controls cover exact membership, transfer withdrawal, delayed admission, paged AX failures, quiet settlement, observer identity and off-owner responses. N1 and G2 remain offline policies. Preflight verified candidate Accessibility and refused a competing daemon. Live, comparative and promotion gates remain open.
 
 **Status** — Intent migration remains proposed. Diagnostic clients and isolated geometry and identity policies have development implementations.
 **Date:** 2026-11-06  
