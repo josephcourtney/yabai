@@ -51,13 +51,46 @@ static bool frame(AXUIElementRef el,CGRect *r) {
 }
 static NSArray *rectjson(CGRect r) { return @[@(r.origin.x),@(r.origin.y),@(r.size.width),@(r.size.height)]; }
 static bool front(pid_t pid) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid; }
-static NSArray *cglist(void) {
-    return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
-        kCGWindowListExcludeDesktopElements,kCGNullWindowID));
-}
 static bool cgrect(NSDictionary *d,CGRect *r) {
     id b=d[(__bridge NSString *)kCGWindowBounds];
-    return b && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)b,r);
+    if(![b isKindOfClass:NSDictionary.class]) return false;
+    for (NSString *key in @[@"X",@"Y",@"Width",@"Height"]) {
+        id value=b[key];
+        if(!value || CFGetTypeID((__bridge CFTypeRef)value)!=CFNumberGetTypeID()) return false;
+    }
+    return CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)b,r) &&
+        isfinite(r->origin.x)&&isfinite(r->origin.y)&&isfinite(r->size.width)&&
+        isfinite(r->size.height)&&r->size.width>=0&&r->size.height>=0;
+}
+
+static bool cgint(id value,int64_t low,int64_t high) {
+    if(!value || CFGetTypeID((__bridge CFTypeRef)value)!=CFNumberGetTypeID()) return false;
+    CFNumberRef number=(__bridge CFNumberRef)value;
+    int64_t result=0;
+    return !CFNumberIsFloatType(number) && CFNumberGetValue(number,kCFNumberSInt64Type,&result) &&
+        result>=low && result<=high;
+}
+
+static NSArray *cglist(void) {
+    id list=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
+        kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+    if(![list isKindOfClass:NSArray.class] || [list count]>4096) return nil;
+    NSMutableSet *seen=[NSMutableSet set];
+    for(id row in list) {
+        if(![row isKindOfClass:NSDictionary.class]) return nil;
+        id number=row[(__bridge NSString *)kCGWindowNumber];
+        id owner=row[(__bridge NSString *)kCGWindowOwnerName];
+        id alpha=row[(__bridge NSString *)kCGWindowAlpha];
+        CGRect bounds;
+        if(!cgint(number,1,UINT32_MAX) || [seen containsObject:number] ||
+           !cgint(row[(__bridge NSString *)kCGWindowOwnerPID],1,INT32_MAX) ||
+           !cgint(row[(__bridge NSString *)kCGWindowLayer],INT32_MIN,INT32_MAX) ||
+           (owner && ![owner isKindOfClass:NSString.class]) ||
+           (alpha && (CFGetTypeID((__bridge CFTypeRef)alpha)!=CFNumberGetTypeID() ||
+                      !isfinite([alpha doubleValue]))) || !cgrect(row,&bounds)) return nil;
+        [seen addObject:number];
+    }
+    return list;
 }
 static bool dock_overlay(int owner,int layer) {
     if(owner<=0 || layer!=20) return false;
@@ -73,7 +106,8 @@ static bool point_owned(CGPoint p,pid_t pid,uint32_t wid) {
     unsigned overlays=0;
     for(NSDictionary *d in cglist()) {
         CGRect r;
-        if(!cgrect(d,&r)||!CGRectContainsPoint(r,p)) continue;
+        if(!cgrect(d,&r)) return false;
+        if(!CGRectContainsPoint(r,p)) continue;
         int owner=[d[(__bridge NSString *)kCGWindowOwnerPID] intValue];
         unsigned number=[d[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
         int layer=[d[(__bridge NSString *)kCGWindowLayer] intValue];
@@ -139,9 +173,18 @@ static uint32_t focused(AXUIElementRef app) {
     id w=attr(app,kAXFocusedWindowAttribute);
     return axelement(w)?axid((__bridge AXUIElementRef)w):0;
 }
-static id findwindow(NSArray *wins,uint32_t wid) {
+static bool owned_window(id v,pid_t pid) {
+    pid_t owner=0;
+    return axelement(v) && AXUIElementGetPid((__bridge AXUIElementRef)v,&owner)==kAXErrorSuccess &&
+        owner==pid;
+}
+static id findwindow(NSArray *wins,pid_t pid,uint32_t wid) {
     id found=nil;
-    for(id v in wins) if(axelement(v)&&axid((__bridge AXUIElementRef)v)==wid) {
+    for(id v in wins) {
+        if(!owned_window(v,pid)) return nil;
+        uint32_t candidate=axid((__bridge AXUIElementRef)v);
+        if(!candidate) return nil;
+        if(candidate!=wid) continue;
         if(found) return nil; found=v;
     }
     return found;
@@ -692,6 +735,13 @@ static int space_step(const char *direction) {
     CFRelease(down); CFRelease(up);
     return printjson(@{@"submitted":@YES});
 }
+static bool valid_window_action(NSString *action,int argc,char **argv) {
+    if(argc==3) return [action isEqualToString:@"inspect"];
+    if(argc==4) return [@[@"inspect-chrome",@"new-window",@"close"] containsObject:action];
+    if(argc!=5 || !argv[4][0] || ![NSString stringWithUTF8String:argv[4]]) return false;
+    return [@[@"navigate",@"new-tab",@"new-tab-keyboard",@"select",@"detach"] containsObject:action];
+}
+
 int main(int argc,char **argv) {
     @autoreleasepool {
         signal(SIGINT,interrupt_handler); signal(SIGTERM,interrupt_handler);
@@ -732,6 +782,8 @@ int main(int argc,char **argv) {
         }
         uint32_t rawpid=0,wid=0;
         if(argc<3||!parse_positive(argv[2],&rawpid)||rawpid>INT32_MAX) return fail("invalid pid");
+        NSString *action=[NSString stringWithUTF8String:argv[1]];
+        if(!action||!valid_window_action(action,argc,argv)||interrupted) return fail("invalid fixture action");
         pid_t pid=(pid_t)rawpid;
         NSRunningApplication *running=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
         if(!AXIsProcessTrusted()||!running||running.terminated) return fail("AX trust or fixture process unavailable");
@@ -753,12 +805,11 @@ int main(int argc,char **argv) {
         }
         NSArray *wins=CFBridgingRelease(raw_windows);
         if(wins.count>64) { CFRelease(app); return fail("AX window inventory exceeds cap"); }
-        NSString *action=[NSString stringWithUTF8String:argv[1]];
         if([action isEqualToString:@"inspect"]&&argc==3) {
             NSMutableArray *ax=[NSMutableArray array],*cg=[NSMutableArray array];
             bool complete=true;
             for(id v in wins) {
-                if(!axelement(v)) {complete=false;continue;}
+                if(!owned_window(v,pid)) {complete=false;continue;}
                 AXUIElementRef el=(__bridge AXUIElementRef)v;
                 uint32_t idnum=axid(el); CGRect r;
                 if(!idnum||!frame(el,&r)) {complete=false;continue;}
@@ -784,14 +835,14 @@ int main(int argc,char **argv) {
         if(argc<4||!parse_positive(argv[3],&wid)||!CGPreflightPostEventAccess()) {
             CFRelease(app);return fail("invalid action/window or event posting unavailable");
         }
-        id v=findwindow(wins,wid);
+        id v=findwindow(wins,pid,wid);
         if(!v) { CFRelease(app);return fail("fixture AX window not uniquely found"); }
         AXUIElementRef win=(__bridge AXUIElementRef)v;
         if([action isEqualToString:@"inspect-chrome"]&&argc==4) {
             NSDictionary *snapshot=chrome_snapshot(app,win,pid,wid);
             CFRelease(app); return printjson(snapshot);
         }
-        bool ok=focuswindow(pid,app,win,wid);
+        bool ok=!interrupted&&focuswindow(pid,app,win,wid);
         if(ok&&[action isEqualToString:@"new-window"]&&argc==4) ok=new_window_menu(pid,app,wid);
         else if(ok&&[action isEqualToString:@"navigate"]&&argc==5) {
             ok=navigate(pid,app,wid,[NSString stringWithUTF8String:argv[4]],nil);
@@ -839,7 +890,7 @@ int main(int argc,char **argv) {
             }
         } else if(ok&&[action isEqualToString:@"close"]&&argc==4) {
             id button=attr(win,kAXCloseButtonAttribute);
-            ok=axelement(button)&&AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
+            ok=!interrupted&&owned_window(button,pid)&&front(pid)&&focused(app)==wid&&AXUIElementPerformAction((__bridge AXUIElementRef)button,kAXPressAction)==kAXErrorSuccess;
         } else ok=false;
         CFRelease(app);
         return ok?printjson(@{@"submitted":@YES}):fail("fixture action refused or unsupported");

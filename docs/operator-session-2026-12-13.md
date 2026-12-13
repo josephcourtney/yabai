@@ -127,3 +127,7 @@ Offline checks passed on five original December 11 local RQ pairs (on 163756, 16
 The shared driver and capture preflights no longer interpret a nonempty string as a grant. UI driver permission checks accept booleans and legacy CF Boolean integers 0 and 1 only. A malformed or missing capability remains unobservable. The Swift screenshot probe requires true booleans and rejects ambiguous display inventories. Duplicate observation fields are refused. Managed Zen, fixture-only Zen, registration and floating checks now announce partial coverage distinctly and require verified cleanup for successful completion announcements. Check report coverage even on process exit zero.
 
 Nine controls initially failed across invalid capture authority and inaccurate completion messages. The qualification suite passed 235 tests after correction. This synthetic evidence cannot establish native permission behavior.
+
+### Driver targeting controls
+
+A synthetic foreground row with unreadable bounds previously exposed the fixture behind it to a click. The driver now requires a bounded, well-formed CG inventory before hit testing and rejects ambiguous AX rows, foreign owners and invalid action arguments before acting. The close control must belong to the same process and focus must still match. All 236 qualification-related tests passed including the sanitized synthetic driver. No input was sent. Observation and dispatch remain separate OS calls, so isolation is still essential.
