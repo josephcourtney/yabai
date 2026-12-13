@@ -79,6 +79,7 @@ void window_reconciliation_tick(void);
 static bool window_reconciliation_activate(struct application *app);
 volatile bool __pending_window_focus;
 volatile bool __pending_gesture;
+static uint64_t horizontal_swipe_ns;
 volatile uint64_t __last_gesture_time;
 volatile uint64_t __last_cmd_tab_time;
 
@@ -2035,6 +2036,7 @@ static EVENT_HANDLER(SPACE_CHANGED)
     uint64_t sid=space_manager_active_space();
     uint32_t did=sid?space_display_id(sid):0;
     if(!sid || !did || mission_control_space_known(sid) || display_space_id(did)!=sid) return;
+    space_manager_gesture_observe(did,sid);
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
     if(g_display_manager.current_display_id!=did) {
         g_display_manager.last_display_id=g_display_manager.current_display_id;
@@ -2084,6 +2086,7 @@ static EVENT_HANDLER(DISPLAY_CHANGED)
     uint64_t new_sid=new_did?display_space_id(new_did):0;
     // Validate the pair before publishing either cached field.
     if(!new_did || !new_sid || mission_control_space_known(new_sid) || space_display_id(new_sid)!=new_did) return;
+    space_manager_gesture_observe(new_did,new_sid);
     if(g_display_manager.current_display_id==new_did && g_space_manager.current_space_id==new_sid) return;
     mouse_abort_bsp_preview_gesture(&g_mouse_state);
     if(g_display_manager.current_display_id!=new_did) {

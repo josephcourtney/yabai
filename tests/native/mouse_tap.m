@@ -51,6 +51,8 @@ static long mock_wait(dispatch_semaphore_t semaphore, dispatch_time_t deadline)
 #define CFMachPortCreateRunLoopSource(a,b,c) mock_source()
 #define CFMachPortIsValid(port) valid
 #define CFMachPortInvalidate(port) (valid = false)
+static int synthetic_phase;
+#define CGEventGetIntegerValueField(event,field) ((field)==110?23:(field)==123?1:(field)==132?synthetic_phase:0)
 #define CGEventGetFlags(event) flags
 #define CGEventGetType(event) event_type
 #define CGEventTapPostEvent(proxy,event) (++reposts)
@@ -134,6 +136,18 @@ int main(int argc, char **argv)
     assert(state->handle && !state->retry_at && !state->failures);
     assert(requested == (MOUSE_EVENT_MASK_FFM) && !strcmp(mouse_handler_status(state), "enabled"));
 
+    for (int end = 4; end <= 8; end *= 2) {
+        synthetic_phase = 1;
+        assert(mouse_handler(NULL, 30, sample, state) == sample);
+        assert(horizontal_swipe_ns && __pending_gesture && space_manager_gesture_busy());
+        synthetic_phase = 2;
+        assert(mouse_handler(NULL, 30, sample, state) == sample);
+        assert(space_manager_gesture_busy());
+        synthetic_phase = end;
+        assert(mouse_handler(NULL, 30, sample, state) == sample);
+        assert(!horizontal_swipe_ns && !__pending_gesture && !space_manager_gesture_busy());
+        empty();
+    }
     event_type = kCGEventLeftMouseDown;
     assert(mouse_handler(NULL, event_type, sample, state) == sample);
     CFRelease(take(MOUSE_DOWN).context);

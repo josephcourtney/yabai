@@ -890,11 +890,54 @@ enum space_op_error space_manager_move_space_to_display(struct space_manager *sm
     return SPACE_OP_ERROR_SCRIPTING_ADDITION;
 }
 
+// Only one synthetic batch may be in flight, across all displays. Validate
+// settlement on a real event or lazily on demand if the event was missed.
+#define SPACE_GESTURE_NS UINT64_C(2000000000)
+static struct {
+    uint64_t sid, started, submitted, confirmed, expired, refused;
+    uint32_t did;
+} space_gesture;
+
+static bool space_manager_gesture_expire(uint64_t now)
+{
+    if (!space_gesture.sid) return false;
+    if (now && (now < space_gesture.started || now-space_gesture.started >= SPACE_GESTURE_NS)) {
+        ++space_gesture.expired;
+        space_gesture.sid = 0;
+        return false;
+    }
+    return true;
+}
+
+static void space_manager_gesture_observe(uint32_t did, uint64_t sid)
+{
+    if (!space_gesture.sid || sid != space_gesture.sid || did != space_gesture.did ||
+        !space_manager_gesture_expire(diag_now()) || mission_control_is_active() ||
+        display_manager_display_is_animating(did)) return;
+    ++space_gesture.confirmed;
+    space_gesture.sid = 0;
+}
+
+static bool space_manager_gesture_busy(void)
+{
+    uint64_t swipe = __atomic_load_n(&horizontal_swipe_ns, __ATOMIC_ACQUIRE);
+    if (!swipe && !space_gesture.sid) return false;
+    uint64_t now = diag_now();
+    if (space_manager_gesture_expire(now) && display_space_id(space_gesture.did) == space_gesture.sid &&
+        space_display_id(space_gesture.sid) == space_gesture.did)
+        space_manager_gesture_observe(space_gesture.did,space_gesture.sid);
+    if (space_gesture.sid || (swipe && (!now || now < swipe || now-swipe < SPACE_GESTURE_NS))) {
+        ++space_gesture.refused;
+        return true;
+    }
+    return false;
+}
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 static bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t new_sid, ProcessSerialNumber *implicit_psn)
 {
-    if (!new_did || !new_sid || mission_control_is_active() || space_display_id(new_sid) != new_did ||
+    if (space_manager_gesture_busy() || !new_did || !new_sid || mission_control_is_active() || space_display_id(new_sid) != new_did ||
         display_manager_display_is_animating(new_did)) return false;
     uint64_t visible = display_space_id(new_did);
     if (!visible) return false;
@@ -927,11 +970,16 @@ static bool space_manager_focus_space_using_gesture(uint32_t new_did, uint64_t n
 
     CGEventRef event_dock_control = CGEventCreate(NULL);
     if (!event_dock_control) return false;
-    if (display_space_id(new_did) != visible ||
+    uint64_t started = diag_now();
+    if (!started || display_space_id(new_did) != visible ||
         (implicit_psn && SLSSpaceSetFrontPSN(g_connection, new_sid, *implicit_psn) != kCGErrorSuccess)) {
         CFRelease(event_dock_control);
         return false;
     }
+    space_gesture.did = new_did;
+    space_gesture.sid = new_sid;
+    space_gesture.started = started;
+    ++space_gesture.submitted;
     if (focus_display) CGWarpMouseCursorPosition(point);
 
     float sign = (new_index - cur_index) > 0 ? 1.0 : -1.0;
@@ -993,6 +1041,7 @@ void space_manager_follow_focus(struct window *window, int generation)
 
 enum space_op_error space_manager_focus_space(uint64_t sid)
 {
+    if (space_manager_gesture_busy()) return SPACE_OP_ERROR_GESTURE_PENDING;
     bool is_in_mc = mission_control_is_active();
     if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
 
@@ -1032,6 +1081,7 @@ enum space_op_error space_manager_focus_space(uint64_t sid)
 
 enum space_op_error space_manager_switch_space(uint64_t sid)
 {
+    if (space_manager_gesture_busy()) return SPACE_OP_ERROR_GESTURE_PENDING;
     bool is_in_mc = mission_control_is_active();
     if (is_in_mc) return SPACE_OP_ERROR_IN_MISSION_CONTROL;
 

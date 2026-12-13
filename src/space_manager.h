@@ -42,8 +42,11 @@ enum space_op_error
     SPACE_OP_ERROR_DISPLAY_IS_ANIMATING = 8,
     SPACE_OP_ERROR_IN_MISSION_CONTROL   = 9,
     SPACE_OP_ERROR_SCRIPTING_ADDITION   = 10,
+    SPACE_OP_ERROR_GESTURE_PENDING      = 11,
 };
 
+static bool space_manager_gesture_busy(void);
+static void space_manager_gesture_observe(uint32_t did, uint64_t sid);
 bool space_manager_query_space(FILE *rsp, uint64_t sid, uint64_t flags);
 bool space_manager_query_spaces_for_window(FILE *rsp, struct window *window, uint64_t flags);
 bool space_manager_query_spaces_for_display(FILE *rsp, uint32_t did, uint64_t flags);

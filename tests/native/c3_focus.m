@@ -24,6 +24,11 @@ static void dispatch_pair(int expected)
     if (gestures) visible_space = membership;
     assert(event_queue_pop(&g_event_loop.queue, &item) && item.type == WINDOW_FOCUSED);
     EVENT_HANDLER_WINDOW_FOCUSED(item.context, item.param1);
+    if (gestures) {
+        assert(space_gesture.sid == membership);
+        visible_space = membership;
+        assert(!space_manager_gesture_busy());
+    }
     visible_space = before;
     assert(!event_queue_pop(&g_event_loop.queue, &item));
     assert(notifications == 2 && proc.references == 1);
@@ -106,6 +111,42 @@ int main(void)
         assert(!assignments && !warps && !gestures);
         BLOCKED(assignment_failed, true, false);
         assert(assignments == 1 && !warps && !gestures);
+        assert(!space_gesture.sid);
+        gestures = assignments = warps = 0;
+        uint64_t confirmed = space_gesture.confirmed;
+        space_manager_follow_focus(&win,stamp);
+        assert(gestures == 2 && assignments == 1 && space_gesture.sid == 3);
+        space_manager_follow_focus(&win,stamp);
+        assert(gestures == 2 && assignments == 1);
+        space_manager_gesture_observe(1,2);
+        space_manager_gesture_observe(2,3);
+        assert(space_manager_gesture_busy());
+        command(false, "--focus\0" "1\0", false);
+        command(false, "--switch\0" "1\0", false);
+        command(true, "--focus\0" "2\0", false);
+        command(true, "--space\0" "2\0", false);
+        assert(visible_space == 2);
+        visible_space = 3;
+        animating = true;
+        assert(space_manager_gesture_busy());
+        animating = false;
+        space_manager_gesture_observe(1,3);
+        assert(space_gesture.confirmed == confirmed+1 && !space_manager_gesture_busy());
+        visible_space = 2;
+        space_manager_follow_focus(&win,stamp);
+        fake_ns += SPACE_GESTURE_NS-1;
+        assert(space_manager_gesture_busy());
+        ++fake_ns;
+        assert(!space_manager_gesture_busy() && space_gesture.expired == 1);
+        assert(space_gesture.confirmed == confirmed+1);
+        horizontal_swipe_ns = fake_ns;
+        space_manager_follow_focus(&win,stamp);
+        assert(gestures == 4);
+        fake_ns += SPACE_GESTURE_NS;
+        space_manager_follow_focus(&win,stamp);
+        assert(gestures == 6);
+        visible_space = 3;
+        assert(!space_manager_gesture_busy() && space_gesture.confirmed == confirmed+2);
         dispatch_release(g_event_loop.semaphore);
     }
 }

@@ -22,6 +22,7 @@ static void mouse_forget_input(struct mouse_state *state)
     state->consumed_event = NULL;
     state->consume_mouse_click = false;
     state->drag_detected = false;
+    __atomic_store_n(&horizontal_swipe_ns, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&__pending_gesture, false, __ATOMIC_RELEASE);
 }
 
@@ -104,6 +105,10 @@ static MOUSE_HANDLER(mouse_handler)
             int motion = CGEventGetIntegerValueField(event, /* kCGEventGestureSwipeMotion */ 123);
             if (motion == /* kCGGestureMotionHorizontal */ 1) {
                 int phase = CGEventGetIntegerValueField(event, /* kCGEventGesturePhase */ 132);
+                if (phase == 1 || phase == 2)
+                    __atomic_store_n(&horizontal_swipe_ns, diag_now(), __ATOMIC_RELEASE);
+                else if (phase == 4 || phase == 8)
+                    __atomic_store_n(&horizontal_swipe_ns, 0, __ATOMIC_RELEASE);
                 if (phase == /* kCGSGesturePhaseBegan */ 1) {
                     __atomic_store_n(&__pending_gesture, true, __ATOMIC_RELEASE);
                 } else if (phase == /* kCGSGesturePhaseEnded */ 4 || phase == /* kCGSGesturePhaseCancelled */ 8) {

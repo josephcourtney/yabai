@@ -38,7 +38,10 @@ static bool sa_focus(uint64_t sid)
 #define CGEventSetDoubleValueField(...) ((void)0)
 #define CGEventPost(...) (++gestures)
 #define CGWarpMouseCursorPosition(point) (++warps)
+static uint64_t fake_ns = 100;
+#define diag_now() fake_ns
 #include "space_manager.c"
+#undef diag_now
 #undef CGWarpMouseCursorPosition
 #undef CGEventPost
 #undef CGEventSetDoubleValueField

@@ -1886,6 +1886,10 @@ static void handle_domain_display(FILE *rsp, struct token domain, char *message)
         if (selector.did_parse && selector.did) {
             if (acting_did != selector.did) {
                 uint64_t sid = display_space_id(selector.did);
+                if (space_manager_gesture_busy()) {
+                    daemon_fail(rsp, "cannot focus display while a Space gesture is pending.\n");
+                    return;
+                }
                 bool focused = sid && display_manager_focus_display(selector.did, sid);
                 space_manager_record_explicit_focus(focused);
                 if (!focused)
@@ -1897,6 +1901,10 @@ static void handle_domain_display(FILE *rsp, struct token domain, char *message)
     } else if (token_equals(command, COMMAND_DISPLAY_SPACE)) {
         struct selector selector = parse_space_selector(rsp, &message, display_space_id(acting_did), false);
         if (selector.did_parse && selector.sid) {
+            if (space_manager_gesture_busy()) {
+                daemon_fail(rsp, "cannot focus space while a Space gesture is pending.\n");
+                return;
+            }
             enum space_op_error result = display_manager_focus_space(acting_did, selector.sid);
             space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
             if (result == SPACE_OP_ERROR_SAME_DISPLAY) {
@@ -1951,7 +1959,9 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_focus_space(selector.sid);
                 space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
-                if (result == SPACE_OP_ERROR_SAME_SPACE) {
+                if (result == SPACE_OP_ERROR_GESTURE_PENDING) {
+                    daemon_fail(rsp, "cannot focus space while a Space gesture is pending.\n");
+                } else if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot focus an already focused space.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
                     daemon_fail(rsp, "cannot focus space because the display is in the middle of an animation.\n");
@@ -1966,7 +1976,9 @@ static void handle_domain_space(FILE *rsp, struct token domain, char *message)
             if (selector.did_parse && selector.sid) {
                 enum space_op_error result = space_manager_switch_space(selector.sid);
                 space_manager_record_explicit_focus(result == SPACE_OP_ERROR_SUCCESS);
-                if (result == SPACE_OP_ERROR_SAME_SPACE) {
+                if (result == SPACE_OP_ERROR_GESTURE_PENDING) {
+                    daemon_fail(rsp, "cannot focus space while a Space gesture is pending.\n");
+                } else if (result == SPACE_OP_ERROR_SAME_SPACE) {
                     daemon_fail(rsp, "cannot focus an already focused space.\n");
                 } else if (result == SPACE_OP_ERROR_DISPLAY_IS_ANIMATING) {
                     daemon_fail(rsp, "cannot focus space because the display is in the middle of an animation.\n");
